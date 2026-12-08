@@ -179,7 +179,7 @@ The UI animates the playhead itself; the engine only says where a deck was and h
   "position_us": 61234000, "at_ms": 912345.25,
   "rate": 1.0,                   // 1 while playing, 0 when stopped or waiting for the decoder
   "duration_us": 306000000,      // an estimate while `loading`
-  "auto_gain_db": -1.5 }         // the gain it plays at (the track's auto gain, capped ±12 dB)
+  "auto_gain_db": -1.5 }         // the gain it plays at (the track's auto gain: a TuneOx trim as saved, an imported gain capped ±12 dB)
 ```
 
 ### Commands (`crates/tuneox-commands/src/decks.rs`)
@@ -188,11 +188,11 @@ New effect class **`playback`**: controls audio, doesn't change the library. MCP
 
 **Effect classes.** A command that can write the library is **`edit`**, even if it also plays: `deck_hot_cue` (an empty pad saves the hot cue it stores), `deck_hot_cue_delete`, `deck_memory_cue_set`, `deck_memory_cue_delete` and `mixer_set` (an `auto_gain_db` change on a loaded deck saves the trim). The rest are `playback`; `player_status` is `read`. The MCP annotations for `edit` and `playback` are the same. Every one of them is a player command (`player: true`), which is what the desktop routes on.
 
-**Saving cue edits** (as rekordbox does): the edit goes to the engine first, then to the deck's track in the library through single-cue calls that leave the track's other cues alone (`Library::add_cue`, `delete_hot_cue`, `delete_memory_cue`; imports keep `replace_cues`). A hot cue stored on a pad replaces the slot's library cue; a memory cue is deleted by its start (and end). A-GAIN trims are saved as the track's `auto_gain_db`, the same field rekordbox's analysed gain imports into (rekordbox also overwrites its gain with the trim), so a reload or a preview plays at the trim. A later re-import from rekordbox overwrites both (known gap). The write is synchronous (a single-row SQLite write); the UI shows edits before the reply.
+**Saving cue edits** (as rekordbox does): the edit goes to the engine first, then to the deck's track in the library through single-cue calls that leave the track's other cues alone (`Library::add_cue`, `delete_hot_cue`, `delete_memory_cue`; imports keep `replace_cues`). A hot cue stored on a pad replaces the slot's library cue; a memory cue is deleted by its start (and end). A-GAIN trims are saved as the track's `auto_gain_db`, the same field rekordbox's analysed gain imports into (rekordbox also overwrites its gain with the trim), so a reload or a preview plays at the trim. A later re-import from rekordbox keeps both (I01). In the desktop the write goes through a background saver (I02); a failed one resets the decks (I03).
 
 | Command | Input | Does |
 | --- | --- | --- |
-| `deck_load` | `deck` (1 or 2), `track_id`, optional `auto_gain_db` | Loads with grid, hot cues and memory cues; parks at 0:00, paused, no cue, no loop. Master passes to the other deck if this one was master. Channel auto gain = `auto_gain_db` or the track's (saved trims included, capped ±12 dB) or 0 dB. |
+| `deck_load` | `deck` (1 or 2), `track_id`, optional `auto_gain_db` | Loads with grid, hot cues and memory cues; parks at 0:00, paused, no cue, no loop. Master passes to the other deck if this one was master. Channel auto gain = `auto_gain_db` or the track's (a trim saved in TuneOx as set; an imported gain capped ±12 dB) or 0 dB. |
 | `deck_play` / `deck_pause` | `deck` | |
 | `deck_cue` | `deck`, `action`: `press` / `release` | §2.1 rules below. |
 | `deck_hot_cue` | `deck`, `slot` (0 = A … 7 = H), `action` | Stored pad: jump and play (also from pause). Empty pad: store position or playing loop, **and save it to the track** (effect `edit`). |
@@ -265,7 +265,7 @@ Each rule is one small function in `crates/tuneox-audio` (named in the right col
 | 2 | **Crossfader curve**: constant power (both −3 dB in the middle); rekordbox's EXPORT curve is unknown (open question 6). | `mixer::crossfader_gains` |
 | 3 | **Defaults**: quantize on, half/double sync always on, hot cue jumps immediate with phase kept (not "wait for next beat"); rekordbox's defaults weren't decoded (open question 7). | `Deck::default`, `Core::sync_target` |
 | 4 | **Memory cue call sets the cue point** to the called cue (CDJ convention); the research says jump and pause but not whether the cue moves. | `Deck::memory_cue_call` |
-| 5 | **Auto gain range** −24…+24 dB in the engine: rekordbox's knob looks like ±10 dB but stored gains reach +14.4 dB (open question 6). A track's stored gain (imported or a saved trim) applies on load and in the preview, capped at ±12 dB; the UI's knob is ±12 dB. | `mixer::AUTO_GAIN_*`, `decks::MAX_TRACK_GAIN_DB` |
+| 5 | **Auto gain range** −24…+24 dB in the engine: rekordbox's knob looks like ±10 dB but stored gains reach +14.4 dB (open question 6). A trim saved in TuneOx applies on load and in the preview as saved, so a reload gives back what was set (I07); a gain imported from rekordbox is capped at ±12 dB. The UI's knob is ±12 dB, so trims beyond that come only from `mixer_set` (CLI/MCP), and the knob's double-click reset caps at ±12. | `mixer::AUTO_GAIN_*`, `decks::MAX_IMPORTED_GAIN_DB` |
 | 6 | **Resolved (2026-10-12):** rekordbox doesn't trim MP3 encoder delay, but it plays a non-FFmpeg Xing/Info header frame as one frame of silence. TuneOx now does the same (`mp3_lead_in_frames`), so all 40 MP3s measured line up with rekordbox's decode within a few ms. See [research/mp3-timing.md](../research/mp3-timing.md). | `decode::mp3_lead_in_frames` |
 | 7 | **Extras' details**: the channel fader and master volume are linear gain; the EQ is an isolator (Linkwitz-Riley 24 dB/oct, crossovers 250 Hz / 2.5 kHz). Not part of the DUAL PLAYER, so no rekordbox reference. | `Mixer::process`, `mixer::LOW_MID_HZ` |
 | 8 | **Track end**: the deck stops at the end; PLAY there does nothing until the deck is moved. | `Deck::render`, `Deck::play` |
