@@ -19,6 +19,7 @@ mod import_rekordbox;
 mod library;
 mod playlists;
 mod saves;
+mod stick_manifest;
 mod trash;
 mod waveform;
 

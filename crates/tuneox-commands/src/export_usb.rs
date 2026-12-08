@@ -10,7 +10,7 @@
 //! OneLibrary that would now be out of date) is moved to
 //! `PIONEER/TuneOx/backup-<time>/`, never deleted.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use schemars::JsonSchema;
@@ -20,7 +20,7 @@ use tuneox_pioneer::anlz::AnlzFile;
 use tuneox_pioneer::pdb::{DeviceLibrary, PdbPlaylist, PdbTrack};
 use tuneox_pioneer::{onelibrary, pdb_write};
 
-use crate::{Command, Context, Effect, Error, Result};
+use crate::{Command, Context, Effect, Error, Result, stick_manifest};
 
 pub(crate) const REKORDBOX_DIR: &str = "PIONEER/rekordbox";
 pub(crate) const MARKER: &str = "PIONEER/TuneOx/stick.json";
@@ -70,6 +70,9 @@ pub struct ExportUsbOutput {
     /// Plays from the stick's history brought home first (the new library
     /// on the stick starts with no history).
     pub history_plays: u32,
+    /// Audio and analysis files only an earlier export needed, removed from
+    /// the stick.
+    pub removed: usize,
 }
 
 pub struct ExportUsb;
@@ -100,6 +103,10 @@ impl Command for ExportUsb {
             .into_iter()
             .filter(|f| root.join(REKORDBOX_DIR).join(f).is_file())
             .collect();
+        // What TuneOx wrote here last time, so unchanged audio isn't copied
+        // again and files no longer needed can go.
+        let before = ours.then(|| stick_manifest::read(&root)).flatten();
+        let mut files = BTreeMap::new();
         if !ours && !existing.is_empty() && !input.replace_existing {
             return Err(Error::InvalidInput(format!(
                 "{} already has a library that TuneOx didn't write ({}). Export with replace_existing to replace it; it will be backed up on the stick first.",
@@ -166,6 +173,7 @@ impl Command for ExportUsb {
             backup: None,
             newer_players: newer,
             history_plays,
+            removed: 0,
         };
         let mut stick_ids: HashMap<TrackId, u32> = HashMap::new();
         let mut tracks = Vec::new();
@@ -206,8 +214,13 @@ impl Command for ExportUsb {
                     }
                     let stick_id = tracks.len() as u32 + 1;
                     let dest = stick_path(&track, &mut used_paths);
-                    let copied =
-                        copy_if_changed(Path::new(&track.info.path), &on_stick(&root, &dest))?;
+                    let (copied, record) = stick_manifest::copy_audio(
+                        Path::new(&track.info.path),
+                        &root,
+                        &dest,
+                        before.as_ref().and_then(|m| m.files.get(&dest)),
+                    )?;
+                    files.insert(dest.clone(), record);
                     if let Some(bytes) = copied {
                         out.audio_copied += 1;
                         out.bytes_copied += bytes;
@@ -218,6 +231,17 @@ impl Command for ExportUsb {
                         .and_then(|dir| copy_analysis(Path::new(&dir), &root, &dest).transpose())
                         .transpose()?;
                     out.analysed += analysis.is_some() as usize;
+                    for ext in ["DAT", "EXT", "2EX"] {
+                        let stored = analysis
+                            .as_ref()
+                            .map(|dat| dat.replace(".DAT", &format!(".{ext}")));
+                        if let Some(w) = stored
+                            .as_deref()
+                            .and_then(|s| stick_manifest::written(&root, s))
+                        {
+                            files.insert(stored.unwrap(), w);
+                        }
+                    }
                     tracks.push(pdb_track(stick_id, &track, dest, analysis));
                     stick_ids.insert(id, stick_id);
                     track_ids.push(stick_id);
@@ -274,6 +298,7 @@ impl Command for ExportUsb {
             .flat_map(|t| [Some(t.path.clone()), t.analysis_path.clone()])
             .flatten()
             .collect();
+        let written_playlists = playlists.iter().map(|p| (p.id, p.name.clone())).collect();
         let lib = DeviceLibrary {
             tracks,
             playlists,
@@ -288,18 +313,26 @@ impl Command for ExportUsb {
             onelibrary::write(db_dir.join("exportLibrary.db"), &lib)
                 .map_err(|e| Error::InvalidInput(e.to_string()))?;
         }
-        let marker = root.join(MARKER);
-        std::fs::create_dir_all(marker.parent().unwrap())?;
-        write_atomic(
-            &marker,
-            format!(
-                "{{\n  \"written_by\": \"TuneOx {}\",\n  \"formats\": [\"device_library\"{}],\n  \"exported_at\": \"{}\"\n}}\n",
-                env!("CARGO_PKG_VERSION"),
-                if newer { ", \"onelibrary\"" } else { "" },
-                timestamp()
-            )
-            .as_bytes(),
-        )?;
+        let manifest = stick_manifest::Manifest {
+            written_by: format!("TuneOx {}", env!("CARGO_PKG_VERSION")),
+            formats: ["device_library", "onelibrary"][..1 + newer as usize]
+                .iter()
+                .map(|f| f.to_string())
+                .collect(),
+            exported_at: timestamp(),
+            stick_id: before
+                .as_ref()
+                .map(|m| m.stick_id.clone())
+                .filter(|id| !id.is_empty())
+                .unwrap_or_else(|| uuid::Uuid::now_v7().to_string()),
+            files,
+            playlists: written_playlists,
+        };
+        stick_manifest::write(&root, &manifest)?;
+        // The databases no longer list them, so a pulled stick is fine.
+        if let Some(before) = &before {
+            out.removed = stick_manifest::remove_stale(&root, before, &manifest);
+        }
         for stored in written.iter().map(String::as_str).chain([
             "/PIONEER/rekordbox/export.pdb",
             "/PIONEER/rekordbox/exportExt.pdb",
@@ -659,6 +692,67 @@ pub(crate) mod tests {
         // doesn't back up TuneOx's own files.
         let again = run(&mut ctx);
         assert_eq!((again.audio_copied, again.backup), (0, None));
+    }
+
+    #[test]
+    fn export_is_incremental() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (music, stick) = (tmp.path().join("music"), tmp.path().join("STICK"));
+        std::fs::create_dir_all(&music).unwrap();
+        std::fs::create_dir_all(&stick).unwrap();
+        let mut ctx = setup(&music);
+        let saturday = ctx
+            .library
+            .playlists()
+            .unwrap()
+            .into_iter()
+            .find(|p| p.name == "Saturday")
+            .unwrap()
+            .id;
+        let run = |ctx: &mut Context, only: Option<Vec<PlaylistId>>| {
+            ExportUsb::run(
+                ctx,
+                ExportUsbInput {
+                    path: stick.display().to_string(),
+                    playlist_ids: only,
+                    replace_existing: false,
+                    newer_players: Some(false),
+                },
+            )
+            .unwrap()
+        };
+        let first = run(&mut ctx, None);
+        assert_eq!((first.audio_copied, first.removed), (2, 0));
+        let m = stick_manifest::read(&stick).unwrap();
+        let a = "/Contents/Art_ist/UnknownAlbum/a.mp3";
+        assert!(!m.stick_id.is_empty());
+        assert_eq!(m.files[a].size, 4);
+        assert!(m.files.keys().any(|f| f.ends_with("ANLZ0000.DAT")));
+        assert_eq!(
+            m.playlists.values().collect::<Vec<_>>(),
+            ["Gigs", "Friday", "Saturday"]
+        );
+
+        // Nothing changed: nothing copied, same stick.
+        let again = run(&mut ctx, None);
+        assert_eq!((again.audio_copied, again.removed), (0, 0));
+        assert_eq!(stick_manifest::read(&stick).unwrap().stick_id, m.stick_id);
+
+        // The file changed but kept its size: it's copied again.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(music.join("a.mp3"), "AAAA").unwrap();
+        assert_eq!(run(&mut ctx, None).audio_copied, 1);
+        assert_eq!(std::fs::read(on_stick(&stick, a)).unwrap(), b"AAAA");
+
+        // A track no longer exported goes, with its analysis and folders;
+        // a file TuneOx didn't write stays.
+        std::fs::write(stick.join("Contents/Art_ist/mine.txt"), "x").unwrap();
+        let only_b = run(&mut ctx, Some(vec![saturday]));
+        assert_eq!(only_b.removed, 2, "a.mp3 and its .DAT");
+        assert!(!stick.join("Contents/Art_ist/UnknownAlbum").exists());
+        assert!(stick.join("Contents/Art_ist/mine.txt").exists());
+        assert!(!stick.join(&analysis_dir(a)[1..]).exists());
+        assert!(stick.join("Contents/Two/UnknownAlbum/b_c.mp3").exists());
     }
 
     #[test]
