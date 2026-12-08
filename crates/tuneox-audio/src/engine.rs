@@ -125,6 +125,8 @@ struct DeckMeta {
     path: Option<PathBuf>,
     pcm: Option<Arc<TrackPcm>>,
     has_grid: bool,
+    /// The beat grid loaded with the track, or set by a grid edit since.
+    beat_grid: Option<BeatGrid>,
     /// Colour and comment of the library cues loaded with the track, by
     /// [`HotCue::tag`] − 1. Strings stay here, off the audio thread.
     cue_meta: Vec<CueMeta>,
@@ -682,6 +684,7 @@ impl Engine {
             meta.path = path;
             meta.pcm = Some(pcm.clone());
             meta.has_grid = grid.is_some();
+            meta.beat_grid = request.beat_grid.clone();
             meta.cue_meta = cue_meta;
             (pcm, meta.load_id)
         };
@@ -875,6 +878,39 @@ impl Engine {
             })?;
         }
         Ok(())
+    }
+
+    /// The beat grid on a deck, as loaded or last set by `set_grid`. `None`
+    /// if the track has none (it may still beat-sync on its BPM).
+    pub fn beat_grid(&self, deck: u8) -> Result<Option<BeatGrid>> {
+        let index = Self::deck_index(deck)?;
+        Ok(lock(&self.inner.shared.decks)[index].beat_grid.clone())
+    }
+
+    /// Puts `grid` on every deck holding `track` (`None` removes it). Returns
+    /// those decks (1 or 2).
+    pub fn set_grid(&self, track: TrackId, grid: Option<&BeatGrid>) -> Result<Vec<u8>> {
+        let targets: Vec<(usize, u64)> = {
+            let mut decks = lock(&self.inner.shared.decks);
+            decks
+                .iter_mut()
+                .enumerate()
+                .filter(|(_, d)| d.track_id == Some(track))
+                .map(|(i, d)| {
+                    d.beat_grid = grid.cloned();
+                    d.has_grid = grid.is_some_and(|g| Grid::from_beats(&g.beats).is_some());
+                    (i, d.load_id)
+                })
+                .collect()
+        };
+        for &(deck, load_id) in &targets {
+            self.send(Control::SetGrid {
+                deck,
+                load_id,
+                grid: grid.and_then(|g| Grid::from_beats(&g.beats)).map(Box::new),
+            })?;
+        }
+        Ok(targets.iter().map(|&(i, _)| i as u8 + 1).collect())
     }
 
     /// The decks (1 or 2) holding `track`.

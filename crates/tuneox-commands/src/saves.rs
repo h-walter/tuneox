@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 use tuneox_audio::{Engine, MixerSettingsUpdate};
-use tuneox_core::{Cue, TrackId};
+use tuneox_core::{BeatGrid, Cue, TrackId};
 use tuneox_library::Library;
 
 use crate::Result;
@@ -41,6 +41,10 @@ pub enum Save {
         track: TrackId,
         db: Option<f64>,
     },
+    SetGrid {
+        track: TrackId,
+        grid: Option<BeatGrid>,
+    },
 }
 
 impl Save {
@@ -49,7 +53,8 @@ impl Save {
             Save::AddCue { track, .. }
             | Save::DeleteHotCue { track, .. }
             | Save::DeleteMemoryCue { track, .. }
-            | Save::SetGain { track, .. } => track,
+            | Save::SetGain { track, .. }
+            | Save::SetGrid { track, .. } => track,
         }
     }
 
@@ -65,6 +70,7 @@ impl Save {
                 .delete_memory_cue(*track, *start_us, *end_us)
                 .map(drop),
             Save::SetGain { track, db } => library.set_auto_gain(*track, *db).map(drop),
+            Save::SetGrid { track, grid } => library.edit_beat_grid(*track, grid.as_ref()),
         }
     }
 
@@ -88,6 +94,7 @@ impl Save {
                 format!("deleting the memory cue at {}", at(*start_us))
             }
             Save::SetGain { .. } => "the gain trim".to_string(),
+            Save::SetGrid { .. } => "the beat grid edit".to_string(),
         }
     }
 }
@@ -99,7 +106,7 @@ pub struct SaveFailure {
     /// What wasn't saved, e.g. "hot cue B".
     pub what: String,
     pub error: String,
-    /// Decks (1 or 2) put back to the track's saved cues or gain.
+    /// Decks (1 or 2) put back to the track's saved cues, gain or grid.
     pub reset_decks: Vec<u8>,
 }
 
@@ -206,6 +213,10 @@ fn reset(library: &Library, engine: &Engine, save: &Save) -> Vec<u8> {
                     })
                     .is_ok()
             })
+        }
+        Save::SetGrid { .. } => {
+            let grid = library.beat_grid(track).ok().flatten();
+            engine.set_grid(track, grid.as_ref()).is_ok()
         }
         _ => {
             let cues = library.cues(track).unwrap_or_default();

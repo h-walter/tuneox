@@ -82,6 +82,13 @@ pub(crate) enum Control {
         deck: usize,
         index: usize,
     },
+    /// Replaces a deck's beat grid, e.g. after a grid edit. Ignored if the
+    /// deck has loaded another track since.
+    SetGrid {
+        deck: usize,
+        load_id: u64,
+        grid: Option<Box<Grid>>,
+    },
     Scrub {
         deck: usize,
         phase: ScrubPhase,
@@ -405,6 +412,20 @@ impl Core {
                 }
             }
             Control::MemoryCueDelete { deck, index } => self.decks[deck].memory_cue_delete(index),
+            Control::SetGrid {
+                deck,
+                load_id,
+                grid,
+            } => {
+                let unused = if self.decks[deck].load_id == load_id {
+                    std::mem::replace(&mut self.decks[deck].grid, grid)
+                } else {
+                    grid
+                };
+                if let Some(grid) = unused {
+                    self.discard(Garbage::Grid(grid));
+                }
+            }
             Control::Scrub {
                 deck,
                 phase,

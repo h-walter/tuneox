@@ -4,12 +4,14 @@
 // show as toasts; nothing waits on the engine.
 
 import { positionAt, tempoFactor } from "./clock";
-import { commands, type MixerInput } from "./commands";
+import { commands, type GridEdit, type MixerInput } from "./commands";
 import { memoryCueAt, withoutHotCue, withoutMemoryCue } from "./cues";
-import { FINE_JUMP_US, LOOP_SIZES, jumpBeats } from "./grid";
+import { FINE_JUMP_US, LOOP_SIZES, TAP_RESET_MS, jumpBeats, tapBpm } from "./grid";
 import { settings, ZOOM_SPANS, DEFAULT_ZOOM, type QuantizeValue, type SyncPhase } from "./settings";
 import { store } from "./store";
 import { toast } from "./toast";
+import { trackData } from "./trackData";
+import { pushUndo } from "../undo";
 import type { BendDirection, DeckId, DeckState, MixerState } from "./types";
 
 const engineNow = () => store.clock.engineNow(performance.now());
@@ -377,6 +379,61 @@ export function applyPlayerSettings(status: { quantize_beats: number; sync_phase
   const s = settings.get();
   if (status.quantize_beats !== s.quantizeBeats) commands.quantizeValue(s.quantizeBeats).catch(toast);
   if (status.sync_phase !== s.syncPhase) commands.syncPhase(s.syncPhase).catch(toast);
+}
+
+// ── Beat grid edits ─────────────────────────────────────────────────────────
+
+/** Runs a grid edit on `deck`'s track: the waveform and BPM update at once,
+ *  and Undo puts the old grid back. */
+async function gridEdit(label: string, edit: Promise<GridEdit>): Promise<void> {
+  try {
+    const r = await edit;
+    trackData.setGrid(r.track_id, r.beats);
+    refreshDecks();
+    pushUndo(label, async () => {
+      await commands.setBeatGrid(r.track_id, r.previous);
+      trackData.setGrid(r.track_id, r.previous);
+      refreshDecks();
+    });
+  } catch (e) {
+    toast(e);
+  }
+}
+
+function refreshDecks() {
+  commands
+    .status()
+    .then((s) => s.decks.forEach((d) => store.applyDeck(d)))
+    .catch(() => {});
+}
+
+export function gridSetDownbeat(deck: DeckId): void {
+  if (loaded(deck)) gridEdit("Downbeat set at the playhead", commands.gridSetDownbeat(deck));
+}
+
+/** Moves the grid `ms` later (negative: earlier). */
+export function gridShift(deck: DeckId, ms: number): void {
+  if (loaded(deck)) gridEdit(`Grid moved ${ms > 0 ? "later" : "earlier"} ${Math.abs(ms)} ms`, commands.gridShift(deck, ms));
+}
+
+export function gridSetBpm(deck: DeckId, bpm: number): void {
+  if (loaded(deck)) gridEdit(`Grid set to ${bpm.toFixed(2)} BPM`, commands.gridSetBpm(deck, bpm));
+}
+
+export function gridScale(deck: DeckId, factor: "double" | "half"): void {
+  if (!loaded(deck)) return;
+  gridEdit(factor === "double" ? "Grid BPM doubled" : "Grid BPM halved", factor === "double" ? commands.gridDouble(deck) : commands.gridHalve(deck));
+}
+
+/** Tap tempo: the BPM of the taps so far (see `tapBpm`), or null. */
+const taps = new Map<DeckId, number[]>();
+export function tapTempo(deck: DeckId, now = performance.now()): number | null {
+  const list = taps.get(deck) ?? [];
+  if (list.length && now - list[list.length - 1] > TAP_RESET_MS) list.length = 0;
+  list.push(now);
+  if (list.length > 16) list.shift();
+  taps.set(deck, list);
+  return tapBpm(list);
 }
 
 export function toggleQuantize(deck: DeckId): void {

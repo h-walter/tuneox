@@ -107,3 +107,13 @@ export const DEFAULT_LOOP_BEATS = 4;
 export function formatBeats(beats: number): string {
   return beats >= 1 ? String(beats) : `1/${Math.round(1 / beats)}`;
 }
+
+/** A pause longer than this starts a new round of taps. */
+export const TAP_RESET_MS = 2000;
+
+/** BPM from tap times in ms (4 taps or more), to 0.01; null before that. */
+export function tapBpm(times: number[]): number | null {
+  if (times.length < 4) return null;
+  const span = times[times.length - 1] - times[0];
+  return span > 0 ? Math.round((60000 * (times.length - 1) * 100) / span) / 100 : null;
+}

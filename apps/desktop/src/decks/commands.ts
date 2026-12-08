@@ -36,6 +36,15 @@ export interface MixerInput {
 
 const deck = (name: string) => (d: DeckId) => run<DeckState>(name, { deck: d });
 
+/** A beat grid edit's result: the grid now and the one it replaced (for undo). */
+export interface GridEdit {
+  track_id: number;
+  bpm: number | null;
+  first_beat_us: number | null;
+  beats: Beat[];
+  previous: Beat[];
+}
+
 export const commands = {
   load: (d: DeckId, trackId: number) => run<DeckState>("deck_load", { deck: d, track_id: trackId }),
   play: deck("deck_play"),
@@ -79,6 +88,12 @@ export const commands = {
   waveform: (trackId: number, style: WaveformStyle, resolution: WaveformResolution) =>
     run<WaveformResponse>("get_waveform", { track_id: trackId, style, resolution }),
   beatGrid: (trackId: number) => run<{ track_id: number; beats: Beat[] }>("get_beat_grid", { track_id: trackId }),
+  gridSetDownbeat: (d: DeckId) => run<GridEdit>("grid_set_downbeat", { deck: d }),
+  gridShift: (d: DeckId, ms: number) => run<GridEdit>("grid_shift", { deck: d, ms }),
+  gridSetBpm: (d: DeckId, bpm: number) => run<GridEdit>("grid_set_bpm", { deck: d, bpm }),
+  gridDouble: (d: DeckId) => run<GridEdit>("grid_double", { deck: d }),
+  gridHalve: (d: DeckId) => run<GridEdit>("grid_halve", { deck: d }),
+  setBeatGrid: (trackId: number, beats: Beat[]) => run<{ decks: number[] }>("set_beat_grid", { track_id: trackId, beats }),
 };
 
 export function onDeckEvent(handler: (event: DeckEvent) => void): Promise<UnlistenFn> {

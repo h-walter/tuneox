@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { barBeat, beatIndexAt, formatBars, formatBeats, jumpBeats, lowerBound, toBeatGrid } from "./grid";
+import { barBeat, beatIndexAt, formatBars, formatBeats, jumpBeats, lowerBound, tapBpm, toBeatGrid } from "./grid";
 import type { Beat } from "./types";
 
 /** A steady grid: `count` beats every `interval` µs from `first`, bar positions from `firstBar`. */
@@ -69,4 +69,12 @@ test("beat jump sizes and loop labels", () => {
   expect(jumpBeats("fine")).toBe(0);
   expect(formatBeats(4)).toBe("4");
   expect(formatBeats(1 / 4)).toBe("1/4");
+});
+
+describe("tapBpm", () => {
+  test("needs four taps, then averages them", () => {
+    expect(tapBpm([0, 500, 1000])).toBeNull();
+    expect(tapBpm([0, 500, 1000, 1500])).toBe(120);
+    expect(tapBpm([0, 470, 940, 1410, 1880])).toBe(127.66);
+  });
 });

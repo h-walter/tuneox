@@ -13,11 +13,17 @@ import { DeckButton, HoldButton } from "./controls";
 
 export function DeckHeader({ deck }: { deck: DeckId }) {
   const { state } = useDeck(deck);
+  const [gridMode, setGridMode] = useState(false);
+  const toggleGrid = () => setGridMode((on) => !on);
   return (
     <div className={`deck-head deck-${deck}`} data-deck={deck}>
       <InfoRow deck={deck} state={state} />
       <Overview deck={deck} />
-      <FunctionRow deck={deck} state={state} />
+      {gridMode ? (
+        <GridRow deck={deck} state={state} onDone={toggleGrid} />
+      ) : (
+        <FunctionRow deck={deck} state={state} onGrid={toggleGrid} />
+      )}
     </div>
   );
 }
@@ -122,7 +128,7 @@ function Overview({ deck }: { deck: DeckId }) {
   );
 }
 
-function FunctionRow({ deck, state }: { deck: DeckId; state: DeckState }) {
+function FunctionRow({ deck, state, onGrid }: { deck: DeckId; state: DeckState; onGrid: () => void }) {
   const settings = useSettings();
   const size = settings.loopBeats[deck - 1];
   const loaded = state.track_id != null;
@@ -138,6 +144,9 @@ function FunctionRow({ deck, state }: { deck: DeckId; state: DeckState }) {
         onClick={() => act.memoryCueSet(deck)}
       >
         MEMORY
+      </DeckButton>
+      <DeckButton className="txt" disabled={!loaded} title="Edit the beat grid" onClick={onGrid}>
+        GRID
       </DeckButton>
       <div className="group">
         <DeckButton className="txt" disabled={!loaded} active={state.loop_in_us != null && !loopActive} title="Loop in (I)" onClick={() => act.loopIn(deck)}>
@@ -214,6 +223,94 @@ function FunctionRow({ deck, state }: { deck: DeckId; state: DeckState }) {
         Q
       </DeckButton>
     </div>
+  );
+}
+
+/** Grid edit mode, in place of the function row: nudge the grid, set the
+ *  downbeat at the playhead, tap or type the BPM, double or halve it. */
+function GridRow({ deck, state, onDone }: { deck: DeckId; state: DeckState; onDone: () => void }) {
+  const loaded = state.track_id != null;
+  const [tapped, setTapped] = useState<number | null>(null);
+  const applyTap = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(applyTap.current), []);
+  const tap = () => {
+    const bpm = act.tapTempo(deck);
+    setTapped(bpm);
+    clearTimeout(applyTap.current);
+    // Applied once the tapping stops.
+    if (bpm != null)
+      applyTap.current = setTimeout(() => {
+        act.gridSetBpm(deck, bpm);
+        setTapped(null);
+      }, 1500);
+  };
+  const shiftTitle = (way: string) => `Move the grid ${way} 1 ms (⇧-click: 10 ms)`;
+  return (
+    <div className="deck-func grid-edit">
+      <DeckButton className="txt" active title="Done editing the grid" onClick={onDone}>
+        GRID
+      </DeckButton>
+      <div className="group">
+        <DeckButton className="arrow" disabled={!loaded} title={shiftTitle("earlier")} onClick={(e) => act.gridShift(deck, e.shiftKey ? -10 : -1)}>
+          ‹
+        </DeckButton>
+        <DeckButton className="arrow" disabled={!loaded} title={shiftTitle("later")} onClick={(e) => act.gridShift(deck, e.shiftKey ? 10 : 1)}>
+          ›
+        </DeckButton>
+      </div>
+      <DeckButton className="txt" disabled={!loaded} title="Put a downbeat (beat 1 of a bar) at the playhead; pause on the kick first" onClick={() => act.gridSetDownbeat(deck)}>
+        SET 1
+      </DeckButton>
+      <div className="group tempo">
+        <DeckButton className="txt" disabled={!loaded} title="Halve the grid BPM" onClick={() => act.gridScale(deck, "half")}>
+          ½
+        </DeckButton>
+        <GridBpmField deck={deck} bpm={state.original_bpm} loaded={loaded} />
+        <DeckButton className="txt" disabled={!loaded} title="Double the grid BPM" onClick={() => act.gridScale(deck, "double")}>
+          ×2
+        </DeckButton>
+      </div>
+      <DeckButton className="txt tap" disabled={!loaded} active={tapped != null} title="Tap along to the beat (4+ taps); the grid takes the BPM when you stop" onClick={tap}>
+        {tapped != null ? tapped.toFixed(2) : "TAP"}
+      </DeckButton>
+    </div>
+  );
+}
+
+/** The grid's own BPM in grid edit mode; double-click to type a new one. */
+function GridBpmField({ deck, bpm, loaded }: { deck: DeckId; bpm: number | null; loaded: boolean }) {
+  const [editing, setEditing] = useState<string | null>(null);
+  if (editing !== null) {
+    const commit = () => {
+      const value = parseFloat(editing.replace(",", "."));
+      setEditing(null);
+      if (Number.isFinite(value)) act.gridSetBpm(deck, value);
+    };
+    return (
+      <input
+        className="bpm-input"
+        autoFocus
+        value={editing}
+        inputMode="decimal"
+        onFocus={(e) => e.target.select()}
+        onChange={(e) => setEditing(e.target.value)}
+        onBlur={() => setEditing(null)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") commit();
+          if (e.key === "Escape") setEditing(null);
+          e.stopPropagation();
+        }}
+      />
+    );
+  }
+  return (
+    <span
+      className={`bpm-field${bpm != null ? "" : " empty"}`}
+      title="The grid's BPM. Double-click to type a new one."
+      onDoubleClick={() => loaded && setEditing(bpm != null ? bpm.toFixed(2) : "")}
+    >
+      {bpm != null ? bpm.toFixed(2) : "--.--"}
+    </span>
   );
 }
 

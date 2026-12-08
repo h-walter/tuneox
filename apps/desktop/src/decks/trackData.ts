@@ -5,7 +5,7 @@
 import { api, type TrackDetails } from "../api";
 import { commands } from "./commands";
 import { toBeatGrid, type BeatGrid } from "./grid";
-import type { WaveformResolution, WaveformStyle } from "./types";
+import type { Beat, WaveformResolution, WaveformStyle } from "./types";
 import { overviewSource, toWaveform, type Waveform } from "./waveform";
 
 export interface TrackData {
@@ -44,6 +44,11 @@ class TrackDataCache {
   /** Drops a track's cached data (e.g. it was just analysed); the next use loads it again. */
   forget(trackId: number) {
     if (this.entries.delete(trackId)) this.emit();
+  }
+
+  /** Uses `beats` as the track's grid at once, e.g. right after a grid edit. */
+  setGrid(trackId: number, beats: Beat[]) {
+    if (this.entries.has(trackId)) this.change(trackId, () => ({ grid: beats.length ? toBeatGrid(beats) : null }));
   }
 
   /** Starts loading a track's details and grid if needed. */
