@@ -90,9 +90,8 @@
   position: relative;
   display: flex;
   flex-shrink: 0;
-  height: clamp(380px, 50vh, 470px);
+  height: var(--decks-h, clamp(380px, 50vh, 470px));
   background: var(--d-bg);
-  border-bottom: 1px solid var(--border);
   font-size: 11px;
 }
 
@@ -127,9 +126,8 @@
 }
 
 .sub-col {
-  width: 212px;
+  width: var(--cue-w, 212px);
   flex-shrink: 0;
-  border-left: 1px solid var(--d-line);
 }
 
 /* Buttons */

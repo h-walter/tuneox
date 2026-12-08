@@ -14,6 +14,7 @@ import { Sidebar, type View } from "./components/Sidebar";
 import { TrackTable } from "./components/TrackTable";
 import { TrackDetail } from "./components/TrackDetail";
 import { DualPlayer } from "./components/decks/DualPlayer";
+import { Splitter } from "./components/Splitter";
 import { Toasts, TrackMenu, type MenuRequest } from "./components/decks/Overlays";
 import { loadToFreeDeck, setQuantizeValue, setSyncPhase } from "./decks/actions";
 import { beginTrackDrag } from "./decks/drag";
@@ -128,33 +129,31 @@ export default function App() {
     };
   }, []);
 
-  // Read a stick when it's opened.
+  // Read a stick when it's opened, and import its tracks so preview, waveforms,
+  // drag and the detail panel work on them like on any library track. The
+  // library keeps stick-only tracks out of the collection.
   const devicePath = view.kind === "device" ? view.path : null;
   useEffect(() => {
     if (devicePath === null) return;
     let current = true;
     setUsb(null);
-    api
-      .usbLibrary(devicePath)
-      .then((library) => current && setUsb({ path: devicePath, library }))
-      .catch((e) => current && setError(`Couldn't read the USB stick: ${e}`));
+    (async () => {
+      const library = await api.usbLibrary(devicePath);
+      const ids = await api.importUsbTracks(devicePath, library.tracks.map((t) => t.id));
+      const toLibrary = new Map(library.tracks.map((t, i) => [t.id, ids[i]]));
+      const mapped: UsbLibrary = {
+        ...library,
+        tracks: library.tracks.map((t) => ({ ...t, id: toLibrary.get(t.id)! })),
+        playlists: library.playlists.map((p) => ({ ...p, track_ids: p.track_ids.flatMap((id) => toLibrary.get(id) ?? []) })),
+      };
+      if (current) setUsb({ path: devicePath, library: mapped });
+    })().catch((e) => current && setError(`Couldn't read the USB stick: ${e}`));
     return () => {
       current = false;
     };
   }, [devicePath]);
 
   const usbRows = useMemo(() => new Map((usb?.library.tracks ?? []).map((t) => [t.id, toRow(t)])), [usb]);
-
-  const loadFromStick = async (stickTrackId: number) => {
-    if (!usb) return;
-    try {
-      const [id] = await api.importUsbTracks(usb.path, [stickTrackId]);
-      loadToFreeDeck(id);
-      load();
-    } catch (e) {
-      setError(`Couldn't load the track from the USB stick: ${e}`);
-    }
-  };
 
   // Cmd/Ctrl+F focuses search.
   useEffect(() => {
@@ -341,7 +340,12 @@ export default function App() {
         </div>
       )}
 
-      {decks.decksVisible && <DualPlayer />}
+      {decks.decksVisible && (
+        <>
+          <DualPlayer />
+          <Splitter name="decks-h" axis="y" resizes="before" min={260} max={900} />
+        </>
+      )}
 
       <div className="body">
         <Sidebar
@@ -360,6 +364,7 @@ export default function App() {
             </button>
           }
         />
+        <Splitter name="sidebar-w" axis="x" resizes="before" min={160} max={480} />
         <main className="main">
           {empty ? (
             <Welcome importing={importing} onImport={runImport} />
@@ -369,7 +374,7 @@ export default function App() {
                 <h1>{title}</h1>
                 {onDevice && (
                   <span className="muted">
-                    {usb ? "Double-click a track to load it onto a deck. The stick is only read." : "Reading the stick…"}
+                    {usb ? "Drag a track to a deck, or double-click it. The stick is only read." : "Reading the stick…"}
                   </span>
                 )}
                 {!onDevice && lastImport && (
@@ -386,18 +391,19 @@ export default function App() {
                 sort={sort}
                 onSort={onSort}
                 filter={filter}
-                onRowMouseDown={
-                  onDevice
-                    ? undefined
-                    : (row, e) => beginTrackDrag(row.id, [row.title, row.artist].filter(Boolean).join(" · "), e)
-                }
-                onRowDoubleClick={onDevice ? loadFromStick : loadToFreeDeck}
-                onRowContextMenu={onDevice ? undefined : (trackId, x, y) => setMenu({ trackId, x, y })}
+                onRowMouseDown={(row, e) => beginTrackDrag(row.id, [row.title, row.artist].filter(Boolean).join(" · "), e)}
+                onRowDoubleClick={loadToFreeDeck}
+                onRowContextMenu={(trackId, x, y) => setMenu({ trackId, x, y })}
               />
             </>
           )}
         </main>
-        {!empty && <TrackDetail trackId={onDevice ? null : selectedId} />}
+        {!empty && (
+          <>
+            <Splitter name="detail-w" axis="x" resizes="after" min={220} max={640} />
+            <TrackDetail trackId={selectedId} />
+          </>
+        )}
       </div>
       {menu && <TrackMenu request={menu} onClose={closeMenu} />}
       <Toasts />

@@ -6,6 +6,7 @@ import { memo, useEffect, useRef, useSyncExternalStore } from "react";
 import { dragStore } from "../../decks/drag";
 import { useSettings } from "../../decks/hooks";
 import { animator } from "../../decks/render/animator";
+import { Splitter } from "../Splitter";
 import { CuePanel } from "./CuePanel";
 import { DeckHeader } from "./DeckHeader";
 import { DetailWaveforms } from "./DetailWaveforms";
@@ -38,6 +39,7 @@ export const DualPlayer = memo(function DualPlayer() {
         <DetailWaveforms />
         <DeckHeader deck={2} />
       </div>
+      <Splitter name="cue-w" axis="x" resizes="after" min={160} max={420} />
       <div className="col sub-col">
         <CuePanel deck={1} />
         <CuePanel deck={2} />

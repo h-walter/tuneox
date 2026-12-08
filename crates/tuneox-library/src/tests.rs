@@ -521,3 +521,20 @@ fn reimport_keeps_tuneox_gain() {
     reimport(&mut lib, id, &[], Some(-1.0));
     assert_eq!(gain(&lib), None);
 }
+
+#[test]
+fn stick_only_tracks_stay_out_of_the_collection() {
+    let mut lib = Library::open_in_memory().unwrap();
+    let usb = lib.import("usb", "WALTER").unwrap();
+    let stick = usb.upsert_track("1", &track("/Volumes/WALTER/a.mp3", "A", "X", 120.0, "8A"), None).unwrap().id;
+    usb.upsert_track("2", &track("/m/b.mp3", "B", "X", 120.0, "8A"), None).unwrap();
+    usb.commit().unwrap();
+    // The same file from rekordbox makes track B part of the collection.
+    let rb = lib.import("rekordbox", "db").unwrap();
+    rb.upsert_track("9", &track("/m/b.mp3", "B", "X", 120.0, "8A"), None).unwrap();
+    rb.commit().unwrap();
+    let titles: Vec<_> = lib.tracks(0, 10).unwrap().into_iter().map(|t| t.info.title).collect();
+    assert_eq!(titles, ["B"]);
+    assert_eq!(lib.summary().unwrap().tracks, 1);
+    assert!(lib.track(stick).unwrap().is_some(), "still loadable by id");
+}
