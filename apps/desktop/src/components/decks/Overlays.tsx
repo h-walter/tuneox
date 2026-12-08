@@ -86,3 +86,58 @@ export function TrackMenu({ request, onClose }: { request: MenuRequest; onClose:
     />
   );
 }
+
+/** A small modal asking to confirm, or for a name when `initial` is given. */
+export function Dialog({
+  title,
+  message,
+  initial,
+  confirmLabel,
+  danger,
+  onSubmit,
+  onCancel,
+}: {
+  title: string;
+  message?: string;
+  initial?: string;
+  confirmLabel: string;
+  danger?: boolean;
+  onSubmit: (value: string) => void;
+  onCancel: () => void;
+}) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onCancel();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onCancel]);
+  return (
+    <div className="dialog-backdrop" onMouseDown={onCancel}>
+      <form
+        className="dialog"
+        role="dialog"
+        aria-label={title}
+        onMouseDown={(e) => e.stopPropagation()}
+        onSubmit={(e) => {
+          e.preventDefault();
+          const value = String(new FormData(e.currentTarget).get("value") ?? "").trim();
+          if (initial !== undefined && !value) return;
+          onSubmit(value);
+        }}
+      >
+        <h2>{title}</h2>
+        {message && <p>{message}</p>}
+        {initial !== undefined && (
+          <input name="value" defaultValue={initial} autoFocus onFocus={(e) => e.target.select()} />
+        )}
+        <div className="dialog-buttons">
+          <button type="button" onClick={onCancel}>
+            Cancel
+          </button>
+          <button type="submit" className={danger ? "danger" : "primary"} autoFocus={initial === undefined}>
+            {confirmLabel}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}

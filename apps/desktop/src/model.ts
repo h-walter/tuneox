@@ -219,22 +219,22 @@ export function sortItems(items: Item[], sort: Sort): Item[] {
 export const itemKey = (item: Item) => `${item.row.id}:${item.position}`;
 
 /**
- * The selection after a click on `items[index]`: Shift selects the range from
- * the anchor (the last plain or Option click), Option (or Cmd) adds or drops
- * the one row, a plain click selects just that row unless it's already part
- * of the selection (so the group can be dragged).
+ * The selection after a click on `keys[index]` (the rows in view order):
+ * Shift selects the range from the anchor (the last plain or Option click),
+ * Option (or Cmd) adds or drops the one row, a plain click selects just that
+ * row unless it's already part of the selection (so the group can be dragged).
  */
 export function clickSelection(
-  items: Item[],
+  keys: string[],
   selected: ReadonlySet<string>,
   anchor: number,
   index: number,
   mods: { shift: boolean; toggle: boolean },
 ): Set<string> {
-  const key = itemKey(items[index]);
-  if (mods.shift && anchor >= 0 && anchor < items.length) {
+  const key = keys[index];
+  if (mods.shift && anchor >= 0 && anchor < keys.length) {
     const [from, to] = anchor < index ? [anchor, index] : [index, anchor];
-    return new Set(items.slice(from, to + 1).map(itemKey));
+    return new Set(keys.slice(from, to + 1));
   }
   if (mods.toggle) {
     const next = new Set(selected);

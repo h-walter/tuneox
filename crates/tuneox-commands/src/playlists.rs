@@ -247,6 +247,54 @@ impl Command for ReorderPlaylist {
     }
 }
 
+pub struct MergePlaylists;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MergePlaylistsInput {
+    /// The playlists to combine, in the order their tracks should appear.
+    /// One ID duplicates that playlist.
+    pub ids: Vec<PlaylistId>,
+    /// The new playlist's name.
+    pub name: String,
+}
+
+impl Command for MergePlaylists {
+    const NAME: &'static str = "merge_playlists";
+    const DESCRIPTION: &'static str = "Creates a playlist holding the tracks of `ids` one after another, placed just after the first of them. The originals are left as they are. With one ID it duplicates that playlist.";
+    const EFFECT: Effect = Effect::Edit;
+    type Input = MergePlaylistsInput;
+    type Output = PlaylistTracks;
+
+    fn run(ctx: &mut Context, input: MergePlaylistsInput) -> Result<PlaylistTracks> {
+        let Some(&first) = input.ids.first() else {
+            return Err(Error::InvalidInput("no playlists to merge".into()));
+        };
+        let mut tracks = Vec::new();
+        for &id in &input.ids {
+            let source = playlist(ctx, id)?;
+            if source.kind != PlaylistKind::Playlist {
+                return Err(Error::InvalidInput(format!(
+                    "\"{}\" isn't a plain playlist; only plain playlists can be merged",
+                    source.name
+                )));
+            }
+            tracks.extend(ctx.library.playlist_tracks(id)?);
+        }
+        let first = playlist(ctx, first)?;
+        let id =
+            ctx.library
+                .create_playlist(first.parent_id, &input.name, PlaylistKind::Playlist)?;
+        ctx.library
+            .move_playlist(id, first.parent_id, Some(first.position + 1))?;
+        ctx.library.set_playlist_tracks(id, &tracks)?;
+        Ok(PlaylistTracks {
+            playlist: playlist(ctx, id)?,
+            track_ids: tracks,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
@@ -484,5 +532,43 @@ mod tests {
             )
             .contains("folders hold playlists")
         );
+    }
+
+    #[test]
+    fn playlists_are_merged_after_the_first_one() {
+        let (mut ctx, t) = context();
+        let ctx = &mut ctx;
+        let a = id(&run(ctx, "create_playlist", json!({ "name": "A" })));
+        let b = id(&run(ctx, "create_playlist", json!({ "name": "B" })));
+        run(
+            ctx,
+            "add_to_playlist",
+            json!({ "id": a, "track_ids": [t[0], t[1]] }),
+        );
+        run(
+            ctx,
+            "add_to_playlist",
+            json!({ "id": b, "track_ids": [t[1], t[2]] }),
+        );
+
+        let out = run(
+            ctx,
+            "merge_playlists",
+            json!({ "ids": [b, a], "name": "B+A" }),
+        );
+        assert_eq!(out["track_ids"], json!([t[1], t[2], t[0], t[1]]));
+        assert_eq!(out["playlist"]["position"], 2, "just after B");
+
+        let folder = id(&run(
+            ctx,
+            "create_playlist",
+            json!({ "name": "F", "folder": true }),
+        ));
+        let err = fails(
+            ctx,
+            "merge_playlists",
+            json!({ "ids": [a, folder], "name": "x" }),
+        );
+        assert!(err.contains("plain playlist"), "{err}");
     }
 }

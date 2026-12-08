@@ -1,6 +1,7 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Device, Playlist, UsbLibrary } from "../api";
-import { ContextMenu, type MenuItem } from "./decks/Overlays";
+import { clickSelection } from "../model";
+import { ContextMenu, Dialog, type MenuItem } from "./decks/Overlays";
 
 export type View =
   | { kind: "collection" }
@@ -8,13 +9,19 @@ export type View =
   /** A USB stick: all its tracks (playlist null) or one of its playlists. */
   | { kind: "device"; path: string; playlist: number | null };
 
+/** Where dragged playlists go: into a folder (at its end), before a playlist, or to the top. */
+export type MoveTarget = { into: number } | { before: number } | "top";
+
 /** Playlist tree edits; each refreshes the tree when done. */
 export interface PlaylistEdits {
   /** Returns the new playlist's ID (so it can be named in place), or null if it failed. */
   create: (parent: number | null, folder: boolean) => Promise<number | null>;
   rename: (id: number, name: string) => void;
-  move: (id: number, parent: number | null, position: number | null) => void;
-  remove: (id: number) => void;
+  /** Moves `ids`, keeping their order. */
+  move: (ids: number[], target: MoveTarget) => void;
+  remove: (ids: number[]) => void;
+  /** A new playlist with the tracks of `ids` in order, just after the first; returns its ID. */
+  merge: (ids: number[], name: string) => Promise<number | null>;
 }
 
 interface Props {
@@ -31,6 +38,8 @@ interface Props {
 
 const DRAG_THRESHOLD_PX = 5;
 
+type Ask = { kind: "merge" | "delete"; ids: number[] };
+
 export function Sidebar({ playlists, trackCount, devices, usb, view, onSelect, edits, footer }: Props) {
   const children = useMemo(() => {
     const map = new Map<number | null, Playlist[]>();
@@ -41,13 +50,50 @@ export function Sidebar({ playlists, trackCount, devices, usb, view, onSelect, e
     }
     return map;
   }, [playlists]);
+  const byId = useMemo(() => new Map(playlists.map((p) => [p.id, p])), [playlists]);
   const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
   const [editing, setEditing] = useState<number | null>(null);
+  /** Selected playlists and folders, by ID as text. */
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const anchor = useRef(-1);
   const [menu, setMenu] = useState<{ x: number; y: number; playlist: Playlist | null } | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState<number | null>(null);
-  const [dragging, setDragging] = useState<number | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [ask, setAsk] = useState<Ask | null>(null);
+  const [dragging, setDragging] = useState<Set<number> | null>(null);
   /** A drag just ended: swallow the click that follows the mouseup. */
   const justDragged = useRef(false);
+  const navRef = useRef<HTMLElement>(null);
+
+  // The tree's rows as shown, top to bottom: what Shift-click ranges over.
+  const visible = useMemo(() => {
+    const out: number[] = [];
+    const walk = (parent: number | null) => {
+      for (const p of children.get(parent) ?? []) {
+        out.push(p.id);
+        if (p.kind === "folder" && !collapsed.has(p.id)) walk(p.id);
+      }
+    };
+    walk(null);
+    return out;
+  }, [children, collapsed]);
+  const visibleKeys = useMemo(() => visible.map(String), [visible]);
+  /** `ids` without those inside another of them (they go with their folder). */
+  const outermost = (ids: number[]) => {
+    const set = new Set(ids);
+    return ids.filter((id) => {
+      for (let parent = byId.get(id)?.parent_id; parent != null; parent = byId.get(parent)?.parent_id) {
+        if (set.has(parent)) return false;
+      }
+      return true;
+    });
+  };
+  /** The selection in tree order. */
+  const pickedIds = () => outermost(visible.filter((id) => picked.has(String(id))));
+
+  // Leaving the playlists (Collection, a stick) clears the selection.
+  useEffect(() => {
+    if (view.kind !== "playlist") setPicked(new Set());
+  }, [view]);
 
   const toggle = (id: number) =>
     setCollapsed((current) => {
@@ -60,20 +106,81 @@ export function Sidebar({ playlists, trackCount, devices, usb, view, onSelect, e
   const create = async (parent: number | null, folder: boolean) => {
     if (parent !== null) setCollapsed((c) => new Set([...c].filter((id) => id !== parent)));
     const id = await edits.create(parent, folder);
-    if (id !== null) setEditing(id);
+    if (id !== null) {
+      setPicked(new Set([String(id)]));
+      setEditing(id);
+    }
   };
 
-  // Dragging a playlist or folder: onto a folder moves it inside, onto a
-  // playlist puts it just before that one, onto the heading moves it to the top.
-  const beginDrag = (p: Playlist, event: React.MouseEvent) => {
-    if (event.button !== 0 || editing !== null) return;
+  const duplicate = async (p: Playlist) => {
+    const id = await edits.merge([p.id], `${p.name} copy`);
+    if (id !== null) {
+      setPicked(new Set([String(id)]));
+      setEditing(id);
+    }
+  };
+
+  // ⌘N: new playlist, ⇧⌘N: new folder, next to the selection.
+  const createNearSelection = useRef((_folder: boolean) => {});
+  createNearSelection.current = (folder) => {
+    const first = byId.get(pickedIds()[0]);
+    create(first ? (first.kind === "folder" ? first.id : first.parent_id) : null, folder);
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.code !== "KeyN") return;
+      if ((e.target as HTMLElement).closest("input, textarea")) return;
+      e.preventDefault();
+      createNearSelection.current(e.shiftKey);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // Enter renames, Delete asks to delete, while the tree has focus.
+  const onTreeKey = (e: React.KeyboardEvent) => {
+    if (editing !== null || (e.target as HTMLElement).closest("input")) return;
+    const ids = pickedIds();
+    if (ids.length === 0) return;
+    if (e.key === "Enter" && ids.length === 1) {
+      e.preventDefault();
+      setEditing(ids[0]);
+    } else if (e.key === "Delete" || e.key === "Backspace") {
+      e.preventDefault();
+      setAsk({ kind: "delete", ids });
+    }
+  };
+
+  const onItemMouseDown = (p: Playlist, e: React.MouseEvent) => {
+    if (e.button !== 0 || editing !== null) return;
+    e.preventDefault(); // keep focus on the tree, no text selection on Shift-click
+    navRef.current?.focus();
+    const index = visible.indexOf(p.id);
+    const mods = { shift: e.shiftKey, toggle: e.altKey || e.metaKey };
+    const next = clickSelection(visibleKeys, picked, anchor.current, index, mods);
+    if (!mods.shift) anchor.current = index;
+    setPicked(next);
+    if (!mods.shift && next.has(String(p.id))) beginDrag(next, e);
+  };
+
+  const onItemClick = (p: Playlist, e: React.MouseEvent) => {
+    if (justDragged.current || e.shiftKey || e.altKey || e.metaKey) return;
+    setPicked(new Set([String(p.id)]));
+    if (p.kind === "folder") toggle(p.id);
+    else onSelect({ kind: "playlist", id: p.id });
+  };
+
+  // Dragging playlists or folders: onto a folder moves them inside, onto a
+  // playlist puts them just before it, onto the heading moves them to the top.
+  const beginDrag = (selection: Set<string>, event: React.MouseEvent) => {
     const startX = event.clientX;
     const startY = event.clientY;
+    const ids = visible.filter((id) => selection.has(String(id)));
     let started = false;
     const move = (e: MouseEvent) => {
       if (!started && Math.hypot(e.clientX - startX, e.clientY - startY) < DRAG_THRESHOLD_PX) return;
       started = true;
-      setDragging(p.id);
+      setDragging(new Set(ids));
     };
     const up = (e: MouseEvent) => {
       window.removeEventListener("mousemove", move);
@@ -85,18 +192,12 @@ export function Sidebar({ playlists, trackCount, devices, usb, view, onSelect, e
       const target = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>("[data-tree-drop]");
       if (!target) return;
       if (target.dataset.treeDrop === "root") {
-        edits.move(p.id, null, null);
+        edits.move(outermost(ids), "top");
         return;
       }
-      const onto = playlists.find((o) => o.id === Number(target.dataset.treeDrop));
-      if (!onto || onto.id === p.id) return;
-      if (onto.kind === "folder") {
-        edits.move(p.id, onto.id, null);
-      } else {
-        // The dragged one leaves its old place first, so a later sibling shifts up.
-        const shift = onto.parent_id === p.parent_id && p.position < onto.position ? 1 : 0;
-        edits.move(p.id, onto.parent_id, onto.position - shift);
-      }
+      const onto = byId.get(Number(target.dataset.treeDrop));
+      if (!onto || ids.includes(onto.id)) return;
+      edits.move(outermost(ids), onto.kind === "folder" ? { into: onto.id } : { before: onto.id });
     };
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
@@ -108,18 +209,22 @@ export function Sidebar({ playlists, trackCount, devices, usb, view, onSelect, e
       { label: "New playlist", onSelect: () => create(parent, false) },
       { label: "New folder", onSelect: () => create(parent, true) },
     ];
-    if (p) {
+    if (!p) return items;
+    const ids = pickedIds();
+    const chosen = ids.map((id) => byId.get(id)).filter((x): x is Playlist => !!x);
+    if (chosen.length === 1) {
       items.push({ label: "Rename", onSelect: () => setEditing(p.id) });
-      items.push(
-        confirmDelete === p.id
-          ? {
-              label: p.kind === "folder" ? "Delete folder and its contents" : "Delete playlist",
-              danger: true,
-              onSelect: () => edits.remove(p.id),
-            }
-          : { label: "Delete…", danger: true, keepOpen: true, onSelect: () => setConfirmDelete(p.id) },
-      );
+      if (p.kind === "playlist") items.push({ label: "Duplicate", onSelect: () => duplicate(p) });
+    } else if (chosen.every((c) => c.kind === "playlist")) {
+      items.push({ label: `Merge ${chosen.length} playlists…`, onSelect: () => setAsk({ kind: "merge", ids }) });
     }
+    const what =
+      chosen.length > 1 ? `${chosen.length} items` : p.kind === "folder" ? "folder and its contents" : "playlist";
+    items.push(
+      confirmDelete
+        ? { label: `Delete ${what}`, danger: true, onSelect: () => edits.remove(ids) }
+        : { label: "Delete…", danger: true, keepOpen: true, onSelect: () => setConfirmDelete(true) },
+    );
     return items;
   };
 
@@ -127,7 +232,8 @@ export function Sidebar({ playlists, trackCount, devices, usb, view, onSelect, e
     (children.get(parent) ?? []).map((p) => {
       const isFolder = p.kind === "folder";
       const open = isFolder && !collapsed.has(p.id);
-      const selected = view.kind === "playlist" && view.id === p.id;
+      const selected = picked.size > 0 ? picked.has(String(p.id)) : view.kind === "playlist" && view.id === p.id;
+      const isOpen = view.kind === "playlist" && view.id === p.id;
       return (
         <li key={p.id}>
           {editing === p.id ? (
@@ -146,27 +252,29 @@ export function Sidebar({ playlists, trackCount, devices, usb, view, onSelect, e
               }}
               onBlur={(e) => {
                 setEditing(null);
+                navRef.current?.focus();
                 const name = e.target.value.trim();
                 if (name && name !== p.name) edits.rename(p.id, name);
               }}
             />
           ) : (
             <button
-              className={`tree-item${selected ? " selected" : ""}${dragging === p.id ? " dragging" : ""}`}
+              className={`tree-item${selected ? " selected" : ""}${isOpen ? " open" : ""}${dragging?.has(p.id) ? " dragging" : ""}`}
               style={{ paddingLeft: 12 + depth * 14 }}
+              tabIndex={-1}
               data-tree-drop={p.id}
               data-track-drop={p.kind === "playlist" ? "playlist" : undefined}
               data-playlist-id={p.id}
-              onMouseDown={(e) => beginDrag(p, e)}
-              onClick={() => {
-                if (justDragged.current) return;
-                if (isFolder) toggle(p.id);
-                else onSelect({ kind: "playlist", id: p.id });
-              }}
+              onMouseDown={(e) => onItemMouseDown(p, e)}
+              onClick={(e) => onItemClick(p, e)}
               onDoubleClick={() => setEditing(p.id)}
               onContextMenu={(e) => {
                 e.preventDefault();
-                setConfirmDelete(null);
+                if (!picked.has(String(p.id))) {
+                  anchor.current = visible.indexOf(p.id);
+                  setPicked(new Set([String(p.id)]));
+                }
+                setConfirmDelete(false);
                 setMenu({ x: e.clientX, y: e.clientY, playlist: p });
               }}
               title={p.name}
@@ -183,8 +291,15 @@ export function Sidebar({ playlists, trackCount, devices, usb, view, onSelect, e
       );
     });
 
+  const askNames = ask?.ids.map((id) => byId.get(id)?.name ?? "") ?? [];
+
   return (
-    <nav className={`sidebar${dragging !== null ? " tree-dragging" : ""}`}>
+    <nav
+      ref={navRef}
+      tabIndex={-1}
+      onKeyDown={onTreeKey}
+      className={`sidebar${dragging !== null ? " tree-dragging" : ""}`}
+    >
       <div className="sidebar-scroll">
         <button
           className={`tree-item collection${view.kind === "collection" ? " selected" : ""}`}
@@ -205,10 +320,10 @@ export function Sidebar({ playlists, trackCount, devices, usb, view, onSelect, e
           }}
         >
           <span>Playlists</span>
-          <button className="heading-action" title="New playlist" onClick={() => create(null, false)}>
+          <button className="heading-action" title="New playlist (⌘N)" onClick={() => create(null, false)}>
             +
           </button>
-          <button className="heading-action" title="New folder" onClick={() => create(null, true)}>
+          <button className="heading-action" title="New folder (⇧⌘N)" onClick={() => create(null, true)}>
             ⊞
           </button>
         </div>
@@ -252,6 +367,41 @@ export function Sidebar({ playlists, trackCount, devices, usb, view, onSelect, e
       <div className="sidebar-footer">{footer}</div>
       {menu && (
         <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.playlist)} onClose={() => setMenu(null)} />
+      )}
+      {ask?.kind === "merge" && (
+        <Dialog
+          title={`Merge ${ask.ids.length} playlists`}
+          message="A new playlist gets their tracks in this order. The originals stay as they are."
+          initial={askNames.join(" + ")}
+          confirmLabel="Merge"
+          onCancel={() => setAsk(null)}
+          onSubmit={async (name) => {
+            setAsk(null);
+            const id = await edits.merge(ask.ids, name);
+            if (id !== null) {
+              setPicked(new Set([String(id)]));
+              onSelect({ kind: "playlist", id });
+            }
+          }}
+        />
+      )}
+      {ask?.kind === "delete" && (
+        <Dialog
+          title={ask.ids.length === 1 ? `Delete "${askNames[0]}"?` : `Delete ${ask.ids.length} items?`}
+          message={
+            ask.ids.some((id) => byId.get(id)?.kind === "folder")
+              ? "Folders are deleted with everything in them. Tracks stay in the collection."
+              : "Tracks stay in the collection."
+          }
+          confirmLabel="Delete"
+          danger
+          onCancel={() => setAsk(null)}
+          onSubmit={() => {
+            setAsk(null);
+            edits.remove(ask.ids);
+            setPicked(new Set());
+          }}
+        />
       )}
     </nav>
   );

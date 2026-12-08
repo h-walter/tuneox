@@ -136,13 +136,43 @@ export default function App() {
       return created?.id ?? null;
     },
     rename: (id, name) => attempt(api.renamePlaylist(id, name)).then(() => afterEdit()),
-    move: (id, parent, position) => attempt(api.movePlaylist(id, parent, position)).then(() => afterEdit()),
-    remove: (id) =>
-      attempt(api.deletePlaylist(id)).then(async () => {
-        const remaining = await api.playlists();
-        setPlaylists(remaining);
-        if (openPlaylist !== null && !remaining.some((p) => p.id === openPlaylist)) setView({ kind: "collection" });
-      }),
+    move: async (ids, target) => {
+      try {
+        if (target !== "top" && "into" in target) {
+          for (const id of ids) await api.movePlaylist(id, target.into, null);
+        } else {
+          // Each goes to the front (or just before the target), last one first,
+          // so they end up in their original order.
+          for (const id of [...ids].reverse()) {
+            if (target === "top") {
+              await api.movePlaylist(id, null, 0);
+              continue;
+            }
+            const list = await api.playlists();
+            const onto = list.find((p) => p.id === target.before);
+            const me = list.find((p) => p.id === id);
+            if (!onto || !me) continue;
+            // Moving out of the same folder first shifts later siblings up.
+            const shift = me.parent_id === onto.parent_id && me.position < onto.position ? 1 : 0;
+            await api.movePlaylist(id, onto.parent_id, onto.position - shift);
+          }
+        }
+      } catch (e) {
+        setError(String(e));
+      }
+      await afterEdit();
+    },
+    remove: async (ids) => {
+      for (const id of ids) if ((await attempt(api.deletePlaylist(id))) === null) break;
+      const remaining = await api.playlists();
+      setPlaylists(remaining);
+      if (openPlaylist !== null && !remaining.some((p) => p.id === openPlaylist)) setView({ kind: "collection" });
+    },
+    merge: async (ids, name) => {
+      const merged = await attempt(api.mergePlaylists(ids, name));
+      await afterEdit();
+      return merged?.playlist.id ?? null;
+    },
   };
 
   // A track dropped on a sidebar playlist is added to its end; dropped on a row
@@ -169,7 +199,8 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Delete" && e.key !== "Backspace") return;
       if (!editablePlaylist || openPlaylist === null || selectedKeys.size === 0) return;
-      if ((e.target as HTMLElement).closest("input, textarea, [contenteditable]")) return;
+      // Only while the track list has focus; the sidebar has its own Delete.
+      if (!(e.target as HTMLElement).closest(".table-body")) return;
       const positions = [...selectedKeys].map((key) => Number(key.split(":")[1]) - 1);
       e.preventDefault();
       attempt(api.removeFromPlaylist(openPlaylist, positions)).then((r) => {
