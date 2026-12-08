@@ -106,3 +106,10 @@ export function thumbnailImage(trackId: number, thumb: Thumbnail, width: number,
   images.set(key, image);
   return image;
 }
+
+/** Drops what's cached for a track (e.g. it was just analysed) and fetches it again. */
+export function forgetThumbnail(trackId: number): void {
+  for (const source of SOURCES) waveforms.delete(sourceKey(trackId, source));
+  for (const style of STYLES) resolved.delete(`${trackId}|${style}`);
+  for (const source of SOURCES) queue.want(`${trackId}|${source}`)();
+}

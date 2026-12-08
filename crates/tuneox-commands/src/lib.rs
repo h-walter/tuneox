@@ -7,6 +7,7 @@
 //! use to decide what needs confirmation.
 
 mod add_files;
+mod analysis;
 mod artwork;
 mod decks;
 mod devices;
@@ -29,6 +30,10 @@ use tuneox_library::Library;
 
 pub use add_files::{
     AddFailure, AddFiles, AddFilesInput, AddFilesOutput, AddFolder, AddFolderInput,
+};
+pub use analysis::{
+    AnalysisStatus, AnalysisStatusInput, AnalysisStatusOutput, AnalyzeTracks, AnalyzeTracksInput,
+    Analyzer, CancelAnalysis,
 };
 pub use artwork::{GetArtwork, GetArtworkInput, GetArtworkOutput};
 pub use decks::{
@@ -121,6 +126,8 @@ pub struct Context {
     engine: Option<Engine>,
     /// Background writer for deck edits; without one they save at once.
     saver: Option<Saver>,
+    /// Background analysis; without one, analysis runs in the command.
+    analyzer: Option<Analyzer>,
 }
 
 impl Context {
@@ -131,6 +138,7 @@ impl Context {
             progress: Box::new(|_| {}),
             engine: None,
             saver: None,
+            analyzer: None,
         }
     }
 
@@ -138,6 +146,12 @@ impl Context {
     /// desktop does this; the CLI and MCP server save before returning).
     pub fn with_saver(mut self, saver: Saver) -> Self {
         self.saver = Some(saver);
+        self
+    }
+
+    /// Runs `analyze_tracks` on `analyzer`'s threads (the desktop does this).
+    pub fn with_analyzer(mut self, analyzer: Analyzer) -> Self {
+        self.analyzer = Some(analyzer);
         self
     }
 
@@ -303,6 +317,9 @@ registry![
     AddFolder,
     UpdateTracks,
     RemoveTracks,
+    AnalyzeTracks,
+    AnalysisStatus,
+    CancelAnalysis,
     ListTrash,
     RestoreFromTrash,
     EmptyTrash,

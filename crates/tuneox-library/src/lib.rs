@@ -10,7 +10,7 @@ use tuneox_core::{
 };
 
 const SCHEMA: &str = include_str!("schema.sql");
-const SCHEMA_VERSION: i64 = 6;
+const SCHEMA_VERSION: i64 = 7;
 
 /// Upgrades from each older schema version: `MIGRATIONS[n]` takes a library
 /// from version n + 1 to n + 2. New libraries get `schema.sql` directly.
@@ -37,6 +37,17 @@ const MIGRATIONS: &[&str] = &[
          track_id    INTEGER NOT NULL REFERENCES track (id) ON DELETE CASCADE,
          playlist_id INTEGER NOT NULL REFERENCES playlist (id) ON DELETE CASCADE,
          position    INTEGER NOT NULL
+     );",
+    // 6 → 7: TuneOx's own analysis.
+    "CREATE TABLE analysis (
+         track_id           INTEGER PRIMARY KEY REFERENCES track (id) ON DELETE CASCADE,
+         analyzed_at        INTEGER NOT NULL,
+         error              TEXT,
+         loudness_lufs      REAL,
+         three_band_preview BLOB,
+         three_band_detail  BLOB,
+         rgb_detail         BLOB,
+         blue_detail        BLOB
      );",
 ];
 
@@ -882,6 +893,7 @@ fn mark_cues_edited(tx: &Transaction, track: TrackId) -> Result<()> {
     Ok(())
 }
 
+mod analysis;
 mod playlists;
 mod tracks;
 mod trash;

@@ -1,0 +1,335 @@
+//! TuneOx's own analysis of a track: waveforms and loudness, for tracks
+//! rekordbox never analysed. Layouts follow research/waveforms.md, so the
+//! UI draws them exactly like rekordbox's.
+
+use std::path::Path;
+
+use tuneox_core::{Waveform, WaveformStyle};
+
+use crate::pcm::TrackPcm;
+
+/// Detail waveform columns per second, as rekordbox.
+pub const COLUMNS_PER_SECOND: f64 = 150.0;
+/// Columns of the 3-band overview, as rekordbox.
+const PREVIEW_COLUMNS: usize = 1200;
+
+#[derive(Debug, Clone)]
+pub struct Analysis {
+    /// Integrated loudness (ITU-R BS.1770 / EBU R128), or `None` for silence.
+    pub loudness_lufs: Option<f64>,
+    /// 3-band preview and detail, rgb detail and blue detail.
+    pub waveforms: Vec<Waveform>,
+}
+
+/// Decodes `path` on this thread and analyses it.
+pub fn analyze_file(path: &Path) -> Result<Analysis, String> {
+    let pcm = TrackPcm::default();
+    crate::decode::decode(path, &pcm, None)?;
+    let n = pcm.decoded_frames();
+    let frames = (0..n as i64).map(|i| pcm.frame(i, n));
+    Ok(analyze(frames, pcm.sample_rate() as f64))
+}
+
+/// Analyses stereo frames in −1…1 at `rate` Hz.
+pub fn analyze(frames: impl Iterator<Item = (f32, f32)>, rate: f64) -> Analysis {
+    let mut loudness = Loudness::new(rate);
+    let mut low = [Biquad::lowpass(rate, 200.0)];
+    let mut mid = [Biquad::highpass(rate, 200.0), Biquad::lowpass(rate, 2500.0)];
+    let mut high = [Biquad::highpass(rate, 2500.0)];
+    let per_column = rate / COLUMNS_PER_SECOND;
+    // Per detail column: peak of full band, low, mid, high (0…1).
+    let mut columns: Vec<[f32; 4]> = Vec::new();
+    let mut peak = [0f32; 4];
+    let mut in_column = 0usize;
+    let mut next_edge = per_column;
+    for (i, (l, r)) in frames.enumerate() {
+        loudness.push(l as f64, r as f64);
+        let x = (l + r) * 0.5;
+        let bands = [x, run(&mut low, x), run(&mut mid, x), run(&mut high, x)];
+        for (p, v) in peak.iter_mut().zip(bands) {
+            *p = p.max(v.abs());
+        }
+        in_column += 1;
+        if (i + 1) as f64 >= next_edge {
+            columns.push(peak);
+            peak = [0.0; 4];
+            in_column = 0;
+            next_edge += per_column;
+        }
+    }
+    if in_column > 0 {
+        columns.push(peak);
+    }
+    Analysis {
+        loudness_lufs: loudness.integrated(),
+        waveforms: waveforms(&columns),
+    }
+}
+
+fn run(chain: &mut [Biquad], x: f32) -> f32 {
+    chain.iter_mut().fold(x, |x, f| f.process(x as f64) as f32)
+}
+
+/// rekordbox-style records from per-column peaks (research/waveforms.md).
+fn waveforms(columns: &[[f32; 4]]) -> Vec<Waveform> {
+    // 3-band: smooth each band (instant attack, slow release), then gain and
+    // curve into 0…127 like `create3BandsZoomWaveData`.
+    let keep = [0.99f32, 0.98, 0.97];
+    let mut smooth = [0f32; 3];
+    let levels: Vec<[f32; 3]> = columns
+        .iter()
+        .map(|c| {
+            for b in 0..3 {
+                let v = c[b + 1];
+                smooth[b] = if v > smooth[b] {
+                    v
+                } else {
+                    v + (smooth[b] - v) * keep[b]
+                };
+            }
+            smooth
+        })
+        .collect();
+    // ponytail: gain = bring each band's peak to 60 % of the range (fitted by
+    // eye to one rekordbox track), clamped to rekordbox's PWVC limits;
+    // rekordbox also weighs the bands against each other.
+    let max = |b: usize| levels.iter().map(|l| l[b]).fold(0f32, f32::max);
+    let gain = |b: usize, hi: f32| (0.6 / max(b).max(1e-6)).clamp(0.8, hi);
+    let gains = [gain(0, 3.0), gain(1, 3.0), gain(2, 5.0)];
+    let three: Vec<[u8; 3]> = levels
+        .iter()
+        .map(|l| {
+            let lin = |b: usize| (gains[b] * l[b] * 128.0).min(127.0);
+            let high = gains[2] * 64.0 * (1.0 - (std::f32::consts::PI * l[2].min(1.0)).cos());
+            [lin(0) as u8, lin(1) as u8, high.min(127.0) as u8]
+        })
+        .collect();
+
+    let widen = |v: u32, max: u32| ((v * 255 + max / 2) / max) as u8;
+    let detail3: Vec<u8> = three
+        .iter()
+        .flat_map(|b| b.map(|v| widen(v as u32, 127)))
+        .collect();
+
+    // Overview: each column's maximum over its span, halved (bands stack).
+    let mut preview3 = Vec::with_capacity(PREVIEW_COLUMNS * 3);
+    for c in 0..PREVIEW_COLUMNS {
+        let from = c * three.len() / PREVIEW_COLUMNS;
+        let to = ((c + 1) * three.len() / PREVIEW_COLUMNS)
+            .max(from + 1)
+            .min(three.len());
+        let mut m = [0u8; 3];
+        for b in three.get(from..to).unwrap_or(&[]) {
+            for i in 0..3 {
+                m[i] = m[i].max(b[i]);
+            }
+        }
+        preview3.extend(m.map(|v| widen(v as u32 / 2, 127)));
+    }
+
+    // RGB and blue detail: height from the full-band peak, color from the bands.
+    let mut rgb = Vec::with_capacity(columns.len() * 4);
+    let mut blue = Vec::with_capacity(columns.len() * 2);
+    for (c, b) in columns.iter().zip(&three) {
+        let height = (c[0].min(1.0) * 31.0).round() as u32;
+        let [l, m, h] = b.map(|v| v as f32);
+        let top = l.max(m).max(h).max(1.0);
+        let tint = |v: f32| widen((v / top * 7.0).round() as u32, 7);
+        rgb.extend([tint(l), tint(m), tint(h), widen(height, 31)]);
+        let white = (h / (l + m + h).max(1.0) * 7.0).round() as u32;
+        blue.extend([widen(height, 31), widen(white, 7)]);
+    }
+
+    let detail = Some(COLUMNS_PER_SECOND);
+    [
+        Waveform::new(WaveformStyle::ThreeBand, None, preview3),
+        Waveform::new(WaveformStyle::ThreeBand, detail, detail3),
+        Waveform::new(WaveformStyle::Rgb, detail, rgb),
+        Waveform::new(WaveformStyle::Blue, detail, blue),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// A direct-form-I biquad (RBJ cookbook coefficients).
+struct Biquad {
+    b: [f64; 3],
+    a: [f64; 2],
+    x: [f64; 2],
+    y: [f64; 2],
+}
+
+impl Biquad {
+    fn new(b: [f64; 3], a: [f64; 2]) -> Self {
+        Self {
+            b,
+            a,
+            x: [0.0; 2],
+            y: [0.0; 2],
+        }
+    }
+
+    fn rbj(rate: f64, freq: f64, high: bool) -> Self {
+        let w = 2.0 * std::f64::consts::PI * freq / rate;
+        let alpha = w.sin() / std::f64::consts::SQRT_2;
+        let cos = w.cos();
+        let a0 = 1.0 + alpha;
+        let (b0, b1) = if high {
+            ((1.0 + cos) / 2.0, -(1.0 + cos))
+        } else {
+            ((1.0 - cos) / 2.0, 1.0 - cos)
+        };
+        Self::new(
+            [b0 / a0, b1 / a0, b0 / a0],
+            [-2.0 * cos / a0, (1.0 - alpha) / a0],
+        )
+    }
+
+    fn lowpass(rate: f64, freq: f64) -> Self {
+        Self::rbj(rate, freq, false)
+    }
+
+    fn highpass(rate: f64, freq: f64) -> Self {
+        Self::rbj(rate, freq, true)
+    }
+
+    fn process(&mut self, x: f64) -> f64 {
+        let y = self.b[0] * x + self.b[1] * self.x[0] + self.b[2] * self.x[1]
+            - self.a[0] * self.y[0]
+            - self.a[1] * self.y[1];
+        self.x = [x, self.x[0]];
+        self.y = [y, self.y[0]];
+        y
+    }
+}
+
+/// BS.1770 integrated loudness: K-weighting, 400 ms blocks every 100 ms,
+/// absolute gate −70 LUFS, relative gate −10 LU.
+struct Loudness {
+    filters: [[Biquad; 2]; 2],
+    step: usize,
+    in_step: usize,
+    sum: f64,
+    /// Mean square of each 100 ms step.
+    steps: Vec<f64>,
+}
+
+impl Loudness {
+    fn new(rate: f64) -> Self {
+        let k_weighting = || {
+            // Coefficients for any rate, as libebur128.
+            let (f0, g, q) = (1681.974450955533, 3.999843853973347, 0.7071752369554196);
+            let k = (std::f64::consts::PI * f0 / rate).tan();
+            let vh = 10f64.powf(g / 20.0);
+            let vb = vh.powf(0.4996667741545416);
+            let a0 = 1.0 + k / q + k * k;
+            let shelf = Biquad::new(
+                [
+                    (vh + vb * k / q + k * k) / a0,
+                    2.0 * (k * k - vh) / a0,
+                    (vh - vb * k / q + k * k) / a0,
+                ],
+                [2.0 * (k * k - 1.0) / a0, (1.0 - k / q + k * k) / a0],
+            );
+            let (f0, q) = (38.13547087602444, 0.5003270373238773);
+            let k = (std::f64::consts::PI * f0 / rate).tan();
+            let a0 = 1.0 + k / q + k * k;
+            let highpass = Biquad::new(
+                [1.0, -2.0, 1.0],
+                [2.0 * (k * k - 1.0) / a0, (1.0 - k / q + k * k) / a0],
+            );
+            [shelf, highpass]
+        };
+        Self {
+            filters: [k_weighting(), k_weighting()],
+            step: (rate / 10.0).round() as usize,
+            in_step: 0,
+            sum: 0.0,
+            steps: Vec::new(),
+        }
+    }
+
+    fn push(&mut self, l: f64, r: f64) {
+        for (filters, x) in self.filters.iter_mut().zip([l, r]) {
+            let y = filters.iter_mut().fold(x, |x, f| f.process(x));
+            self.sum += y * y;
+        }
+        self.in_step += 1;
+        if self.in_step == self.step {
+            self.steps.push(self.sum / self.step as f64);
+            self.sum = 0.0;
+            self.in_step = 0;
+        }
+    }
+
+    fn integrated(&self) -> Option<f64> {
+        let lufs = |ms: f64| -0.691 + 10.0 * ms.log10();
+        let blocks: Vec<f64> = self
+            .steps
+            .windows(4)
+            .map(|w| w.iter().sum::<f64>() / 4.0)
+            .collect();
+        let loud: Vec<f64> = blocks
+            .into_iter()
+            .filter(|&b| b > 0.0 && lufs(b) > -70.0)
+            .collect();
+        if loud.is_empty() {
+            return None;
+        }
+        let gate = lufs(loud.iter().sum::<f64>() / loud.len() as f64) - 10.0;
+        let kept: Vec<f64> = loud.into_iter().filter(|&b| lufs(b) > gate).collect();
+        Some(lufs(kept.iter().sum::<f64>() / kept.len() as f64))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sine(freq: f64, amplitude: f64, secs: f64) -> impl Iterator<Item = (f32, f32)> {
+        let rate = 48_000.0;
+        (0..(secs * rate) as usize).map(move |i| {
+            let v =
+                (amplitude * (2.0 * std::f64::consts::PI * freq * i as f64 / rate).sin()) as f32;
+            (v, v)
+        })
+    }
+
+    #[test]
+    fn loudness_matches_the_ebu_reference() {
+        // EBU Tech 3341: a 1 kHz stereo sine at −23 dBFS reads −23 LUFS.
+        let amplitude = 10f64.powf(-23.0 / 20.0);
+        let a = analyze(sine(1000.0, amplitude, 20.0), 48_000.0);
+        let lufs = a.loudness_lufs.unwrap();
+        assert!((lufs + 23.0).abs() < 0.1, "{lufs}");
+        assert_eq!(
+            analyze(sine(1000.0, 0.0, 5.0), 48_000.0).loudness_lufs,
+            None
+        );
+    }
+
+    #[test]
+    fn generated_waveforms_match_anlz_shape() {
+        let a = analyze(sine(60.0, 0.8, 10.0), 48_000.0);
+        let get = |style, detail: bool| {
+            a.waveforms
+                .iter()
+                .find(|w| w.style == style && w.columns_per_second.is_some() == detail)
+                .unwrap()
+        };
+        let preview = get(WaveformStyle::ThreeBand, false);
+        assert_eq!(preview.columns, 1200);
+        let detail = get(WaveformStyle::ThreeBand, true);
+        assert_eq!(detail.columns, 1500, "150 per second");
+        let mid = detail.column(750).unwrap();
+        assert!(
+            mid[0] > 150 && mid[1] < mid[0] && mid[2] < 20,
+            "60 Hz is bass: {mid:?}"
+        );
+        let rgb = get(WaveformStyle::Rgb, true).column(750).unwrap();
+        assert_eq!(rgb[0], 255, "red leads: {rgb:?}");
+        assert!(rgb[3] > 180, "loud: {rgb:?}");
+        assert_eq!(get(WaveformStyle::Blue, true).columns, 1500);
+    }
+}

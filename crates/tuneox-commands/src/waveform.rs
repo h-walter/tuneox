@@ -7,7 +7,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use tuneox_core::{BandGains, TrackId, WaveformResolution, WaveformStyle};
+use tuneox_core::{BandGains, TrackId, Waveform, WaveformResolution, WaveformStyle};
 use tuneox_pioneer::anlz::{self, AnlzFile};
 
 use crate::{Command, Context, Effect, Error, Result};
@@ -42,7 +42,7 @@ pub struct GetWaveformOutput {
 
 impl Command for GetWaveform {
     const NAME: &'static str = "get_waveform";
-    const DESCRIPTION: &'static str = "Waveform data for drawing a track, from its rekordbox analysis. \
+    const DESCRIPTION: &'static str = "Waveform data for drawing a track, from its rekordbox analysis or else TuneOx's own (analyze_tracks). \
         A preview spans the whole track (400 columns for blue, 1200 for rgb and three_band); \
         a detail waveform has 150 columns per second. data_base64 holds one fixed-size record \
         per column, each value 0-255 where 255 is full scale: blue = height, whiteness; \
@@ -60,10 +60,16 @@ impl Command for GetWaveform {
         } = input;
         let what = format!("{} {} waveform", style.as_str(), resolution.as_str());
         let Some(dir) = ctx.library.analysis_dir(track_id)? else {
+            if let Some(waveform) = ctx
+                .library
+                .generated_waveform(track_id, style, resolution)?
+            {
+                return Ok(output(track_id, resolution, waveform));
+            }
             return Err(match ctx.library.track(track_id)? {
                 None => Error::NotFound(format!("track {track_id}")),
                 Some(_) => Error::NotFound(format!(
-                    "track {track_id} has no rekordbox analysis, so no {what}"
+                    "track {track_id} has no analysis, so no {what} (analyze_tracks makes one)"
                 )),
             });
         };
@@ -95,16 +101,24 @@ impl Command for GetWaveform {
                     path.display()
                 ))
             })?;
-        Ok(GetWaveformOutput {
-            track_id,
-            style,
-            resolution,
-            columns: waveform.columns,
-            columns_per_second: waveform.columns_per_second,
-            bytes_per_column: waveform.bytes_per_column() as u32,
-            data_base64: STANDARD.encode(&waveform.data),
-            band_gains: waveform.band_gains,
-        })
+        Ok(output(track_id, resolution, waveform))
+    }
+}
+
+fn output(
+    track_id: TrackId,
+    resolution: WaveformResolution,
+    waveform: Waveform,
+) -> GetWaveformOutput {
+    GetWaveformOutput {
+        track_id,
+        style: waveform.style,
+        resolution,
+        columns: waveform.columns,
+        columns_per_second: waveform.columns_per_second,
+        bytes_per_column: waveform.bytes_per_column() as u32,
+        data_base64: STANDARD.encode(&waveform.data),
+        band_gains: waveform.band_gains,
     }
 }
 
@@ -224,7 +238,7 @@ mod tests {
             other => panic!("expected NotFound, got {other:?}"),
         };
         assert_eq!(not_found(get(&mut ctx, 99, "rgb", "detail")), "track 99");
-        assert!(not_found(get(&mut ctx, 2, "blue", "preview")).contains("no rekordbox analysis"));
+        assert!(not_found(get(&mut ctx, 2, "blue", "preview")).contains("no analysis"));
         assert!(not_found(get(&mut ctx, 1, "blue", "preview")).contains("ANLZ0000.DAT is missing"));
         assert!(not_found(get(&mut ctx, 1, "rgb", "preview")).contains("no rgb preview waveform"));
         assert!(matches!(

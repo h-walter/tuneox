@@ -22,6 +22,7 @@
 //! The offline engine ([`Engine::offline`]) runs the same core on the
 //! caller's thread, with time advanced by [`Engine::render`], for tests.
 
+mod analyze;
 mod core;
 mod deck;
 mod decode;
@@ -37,6 +38,7 @@ mod state;
 #[cfg(test)]
 mod tests;
 
+pub use analyze::{Analysis, COLUMNS_PER_SECOND, analyze_file};
 pub use deck::{
     MAX_BPM, MAX_LOOP_BEATS, MAX_SAVED_MEMORY_CUES, MIN_BPM, MIN_LOOP_BEATS, PITCH_BEND,
 };

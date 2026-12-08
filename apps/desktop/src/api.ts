@@ -140,6 +140,16 @@ export interface Progress {
   total: number;
 }
 
+/** `analysis_status` output. */
+export interface AnalysisStatus {
+  queued: number;
+  running: number;
+  done: number;
+  failed: number;
+  seq: number;
+  finished: number[];
+}
+
 export function run<T>(name: string, input: object = {}): Promise<T> {
   return invoke<T>("run_command", { name, input });
 }
@@ -159,6 +169,9 @@ export const api = {
   emptyTrash: (ids?: number[]) => run<{ count: number }>("empty_trash", ids ? { ids } : {}),
   updateTracks: (ids: number[], changes: object) =>
     run<{ updated: number }>("update_tracks", { ids, ...changes }),
+  analyzeTracks: (ids?: number[]) => run<{ count: number }>("analyze_tracks", ids ? { ids } : {}),
+  analysisStatus: (since: number) => run<AnalysisStatus>("analysis_status", { since }),
+  cancelAnalysis: () => run<{ count: number }>("cancel_analysis"),
   addFiles: (paths: string[]) => run<AddFilesReport>("add_files", { paths }),
   summary: () => run<Summary>("library_summary"),
   playlists: () =>

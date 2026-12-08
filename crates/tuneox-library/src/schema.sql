@@ -112,6 +112,19 @@ CREATE TABLE trash_entry (
     position    INTEGER NOT NULL
 );
 
+-- TuneOx's own analysis, for tracks without rekordbox's: when it ran, what
+-- failed, the loudness and the waveforms (records as tuneox_core::Waveform).
+CREATE TABLE analysis (
+    track_id           INTEGER PRIMARY KEY REFERENCES track (id) ON DELETE CASCADE,
+    analyzed_at        INTEGER NOT NULL,
+    error              TEXT,
+    loudness_lufs      REAL,
+    three_band_preview BLOB,
+    three_band_detail  BLOB,
+    rgb_detail         BLOB,
+    blue_detail        BLOB
+);
+
 CREATE VIRTUAL TABLE track_search USING fts5 (
     title, artist, album, genre, label, remixer, comment,
     content = 'track', content_rowid = 'id',

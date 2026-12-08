@@ -1012,3 +1012,8 @@ body.dragging-track .tree-drop-new:hover {
 .link-button.danger-link {
   color: #e5736f;
 }
+
+.analyzing {
+  color: var(--muted);
+  font-size: 12px;
+}

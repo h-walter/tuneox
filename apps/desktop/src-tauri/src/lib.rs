@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 use tuneox_audio::{Engine, EngineEvent, MixerSettingsUpdate};
-use tuneox_commands::{Context, Saver};
+use tuneox_commands::{Analyzer, Context, Saver};
 use tuneox_library::Library;
 
 type Shared = Arc<Mutex<Context>>;
@@ -90,6 +90,8 @@ fn open_contexts() -> Result<Contexts, String> {
     })
     .map_err(|e| e.to_string())?;
     player = player.with_saver(saver);
+    // TuneOx's own analysis runs on background threads, off the command lock.
+    library = library.with_analyzer(Analyzer::start(&path).map_err(|e| e.to_string())?);
     let player_commands = tuneox_commands::catalog()
         .into_iter()
         .filter(|c| c.player)
