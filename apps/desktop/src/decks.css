@@ -1069,6 +1069,44 @@ body.dragging-track * {
   color: #fff;
 }
 
+.context-menu button:disabled {
+  color: var(--faint, #666);
+  background: none;
+}
+
+.has-submenu {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  padding: 6px 10px;
+  border-radius: 4px;
+  font-size: 12.5px;
+  cursor: default;
+}
+
+.has-submenu:hover {
+  background: var(--d-accent);
+  color: #fff;
+}
+
+.context-menu.submenu {
+  position: absolute;
+  top: -5px;
+  left: 100%;
+  display: none;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.flip-submenus .context-menu.submenu {
+  right: 100%;
+  left: auto;
+}
+
+.has-submenu:hover > .submenu {
+  display: block;
+}
+
 .toasts {
   position: fixed;
   right: 16px;

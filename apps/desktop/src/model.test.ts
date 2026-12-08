@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { clickSelection, itemKey, reorderTarget, type Item, type TrackRow } from "./model";
+import { clickSelection, formatLength, itemKey, reorderTarget, type Item, type TrackRow } from "./model";
 
 const items: Item[] = [10, 11, 12, 13, 10].map((id, i) => ({ row: { id } as TrackRow, position: i + 1 }));
 const keys = (s: Set<string>) => [...s].sort();
@@ -27,4 +27,9 @@ test("reorder target matches single-entry moves", () => {
   expect(reorderTarget([0, 2], 4)).toBe(3); // [1,3,4,(0,2)]
   expect(reorderTarget([3, 4], 1)).toBe(1); // [0,(3,4),1,2]
   expect(reorderTarget([1, 2], 2)).toBe(1); // onto itself: stays
+});
+
+test("playlist length", () => {
+  expect(formatLength(54 * 60 + 10)).toBe("54 min");
+  expect(formatLength(72 * 60)).toBe("1 h 12 min");
 });

@@ -332,6 +332,9 @@ export function Sidebar({ playlists, trackCount, devices, usb, view, onSelect, e
         ) : (
           <ul className="tree">{renderLevel(null, 0)}</ul>
         )}
+        <div className="tree-drop-new" data-track-drop="new">
+          Drop tracks here for a new playlist
+        </div>
         <div className="sidebar-heading">Devices</div>
         {devices.length === 0 ? (
           <p className="sidebar-empty">Plug in a rekordbox USB stick.</p>
