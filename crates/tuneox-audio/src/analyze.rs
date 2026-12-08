@@ -7,6 +7,7 @@ use std::path::Path;
 use tuneox_core::{Waveform, WaveformStyle};
 
 use crate::pcm::TrackPcm;
+use crate::tempo::{self, Envelope, Tempo};
 
 /// Detail waveform columns per second, as rekordbox.
 pub const COLUMNS_PER_SECOND: f64 = 150.0;
@@ -19,6 +20,8 @@ pub struct Analysis {
     pub loudness_lufs: Option<f64>,
     /// 3-band preview and detail, rgb detail and blue detail.
     pub waveforms: Vec<Waveform>,
+    /// Constant-tempo BPM and beat grid, when the track has a clear pulse.
+    pub tempo: Option<Tempo>,
 }
 
 /// Decodes `path` on this thread and analyses it.
@@ -37,6 +40,8 @@ pub fn analyze(frames: impl Iterator<Item = (f32, f32)>, rate: f64) -> Analysis 
     let mut mid = [Biquad::highpass(rate, 300.0), Biquad::lowpass(rate, 2500.0)];
     let mut high = [Biquad::highpass(rate, 2500.0)];
     let per_column = rate / COLUMNS_PER_SECOND;
+    let mut envelope = Envelope::new(rate);
+    let mut frames_seen = 0usize;
     // Per detail column: peak of full band, low, mid, high (0…1).
     let mut columns: Vec<[f32; 4]> = Vec::new();
     let mut peak = [0f32; 4];
@@ -46,6 +51,8 @@ pub fn analyze(frames: impl Iterator<Item = (f32, f32)>, rate: f64) -> Analysis 
         loudness.push(l as f64, r as f64);
         let x = (l + r) * 0.5;
         let bands = [x, run(&mut low, x), run(&mut mid, x), run(&mut high, x)];
+        envelope.push(x);
+        frames_seen += 1;
         for (p, v) in peak.iter_mut().zip(bands) {
             *p = p.max(v.abs());
         }
@@ -62,6 +69,7 @@ pub fn analyze(frames: impl Iterator<Item = (f32, f32)>, rate: f64) -> Analysis 
     }
     Analysis {
         loudness_lufs: loudness.integrated(),
+        tempo: tempo::detect(&envelope.onsets, frames_seen as f64 / rate),
         waveforms: waveforms(&columns),
     }
 }
@@ -160,7 +168,7 @@ fn waveforms(columns: &[[f32; 4]]) -> Vec<Waveform> {
 }
 
 /// A direct-form-I biquad (RBJ cookbook coefficients).
-struct Biquad {
+pub(crate) struct Biquad {
     b: [f64; 3],
     a: [f64; 2],
     x: [f64; 2],
@@ -193,15 +201,15 @@ impl Biquad {
         )
     }
 
-    fn lowpass(rate: f64, freq: f64) -> Self {
+    pub(crate) fn lowpass(rate: f64, freq: f64) -> Self {
         Self::rbj(rate, freq, false)
     }
 
-    fn highpass(rate: f64, freq: f64) -> Self {
+    pub(crate) fn highpass(rate: f64, freq: f64) -> Self {
         Self::rbj(rate, freq, true)
     }
 
-    fn process(&mut self, x: f64) -> f64 {
+    pub(crate) fn process(&mut self, x: f64) -> f64 {
         let y = self.b[0] * x + self.b[1] * self.x[0] + self.b[2] * self.x[1]
             - self.a[0] * self.y[0]
             - self.a[1] * self.y[1];

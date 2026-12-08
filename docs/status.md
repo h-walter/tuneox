@@ -46,8 +46,9 @@ _Last updated: 2026-12-08_
 **Waveform data** (`get_waveform`)
 - All six rekordbox waveforms (blue, RGB, 3-band × overview, detail) decode from ANLZ files on demand into `tuneox_core::Waveform` (~0.2 ms for a 5-minute detail waveform), with the 3-band gains (`PWVC`).
 
-**Own analysis (A05, A07, A10)**
+**Own analysis (A01, A05, A07, A10)**
 - `analyze_tracks` analyses tracks rekordbox never analysed: 3-band overview and detail, RGB detail and BLUE detail in rekordbox's record layouts (150 columns/s, 1200-column overview), plus integrated loudness (BS.1770, gated), which sets the auto gain unless the track already has one. Results live in the `analysis` table (schema 7); `get_waveform` falls back to them. About 0.1 s for a 3-minute WAV.
+- BPM and beat grid (A01): constant tempo from 8-band spectral-flux onsets (autocorrelation, then a 0.005 BPM comb search, snapped to a whole BPM when it fits as well), phase from the onset-weighted mean, bar 1 on the first beat like most rekordbox grids. Saved as the track's grid unless it has one, and its BPM unless its tags were edited. Checked on 355 tracks against rekordbox's grids: BPM exact for 92 % (96 % within 0.05), beats a median 1.7 ms from rekordbox's (83 % within 10 ms), downbeat right for 79 %. About 0.6 s per track for the whole analysis.
 - The desktop runs it on background threads (half the cores, own library connections) so browsing isn't blocked: added music is analysed automatically, and so is anything left at launch. The sidebar footer shows "Analyzing N tracks…" with Stop (`cancel_analysis`); the track menu has Analyze; waveforms and the detail panel refresh as each track finishes (`analysis_status`). The CLI and MCP server analyse before returning.
 
 **Research** (see `research/`)
@@ -78,7 +79,7 @@ Ordered from the [parity checklist](parity/checklist.toml) (2026-12-08: every ex
 1. **Stop losing edits (P0, I01–I07).** Re-import keeps TuneOx cue and gain edits; a write-behind save queue; a failed save rolls back or shows as unsaved; two decks on one track converge; import reads WAL pages; a rejected command restores the UI value; one ±dB gain policy.
 2. **USB sticks (P1).** Browsing a stick is in (U08: Devices in the sidebar, double-click loads a track). Next: export, U01–U05 and U12–U13. OneLibrary first (`exportLibrary.db` + ANLZ + audio copy), verified against the TUNEOX-TEST reference export and on an XDJ-AZ. Then Device Library (`export.pdb`/`exportExt.pdb`) for CDJ-3000 and older players. This is what makes TuneOx usable at a gig.
 3. **A library without rekordbox (P1, L02, P01–P02, T01).** Composer and disc number (schema change), missing-file relocation (L05) and duplicates (L06). Adding files and folders (L02), tag editing (T01, T03), the trash (L04) and playlist editing are done. Today every track has to come from a rekordbox import.
-4. **Own analysis (P1, A01, A04).** BPM and beat grid, then key, for tracks rekordbox never analyzed. Waveforms, auto gain and the background queue (A05, A07, A10) are done. Then grid editing (R01–R05).
+4. **Own analysis (P1, A04).** Key detection for tracks rekordbox never analyzed. BPM and beat grid, waveforms, auto gain and the background queue (A01, A05, A07, A10) are done. Then grid editing (R01–R05), which also fixes the grids detection gets wrong.
 5. **One library owner (P1, I10–I12).** Desktop, CLI and MCP share one process; undo/redo.
 6. **Sidebar design (V09).** rekordbox's left column puts every source in one place: Collection, Playlists, Devices, Histories, iTunes/Apple Music, the streaming services (Beatport, Beatsource, SoundCloud, TIDAL, Spotify), Dropbox and Google Drive. Design how TuneOx fits these in (sections, an icon rail, or a source switcher), with mockups to pick from, before adding more sources. Today's sidebar is Collection, Playlists and Devices.
 
@@ -86,7 +87,8 @@ Shipping: [releasing.md](releasing.md) covers updating your installed app from t
 
 ## Known gaps
 
-- Added files have no beat grid or (unless tagged) BPM and key until TuneOx detects them (A01, A04); waveforms and auto gain come from its own analysis.
+- Added files have no key (unless tagged) until TuneOx detects keys (A04); BPM, beat grid, waveforms and auto gain come from its own analysis.
+- BPM detection assumes a constant tempo. Against rekordbox it misses 8 % of tracks: about 1 % at a 2/3 or 4/3 tempo (150 read as 100), the rest a few hundredths off. One in six grids sits more than 10 ms from rekordbox's, mostly half or a quarter of a beat off. One in five downbeats differs. There's no grid editing yet to fix them by hand (R01–R05).
 - Own analysis is close to rekordbox, not identical. Checked on 395 rekordbox-analysed tracks: the auto gain (rekordbox's −10 LUFS target) is within 0.5 dB of rekordbox's for 96 % of tracks (median 0.11 dB). The 3-band levels match on average, but the shapes correlate 0.86 / 0.72 / 0.73 (low / mid / high), because rekordbox's band filters aren't known. No BLUE or RGB overview is generated, so those overviews fall back to 3-band. Re-analysing doesn't change an auto gain the track already has.
 - **Hands-on check needed: playlist reorder drop line.** While dragging rows within a playlist, the highlight is always a line at the top of the row under the pointer, but dragging downward drops the tracks below that row. Try it in the app and decide whether the line should follow the drag direction.
 - The desktop app doesn't notice library changes made by another process (CLI/MCP) until it's reopened.

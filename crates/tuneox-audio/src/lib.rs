@@ -34,6 +34,7 @@ mod output;
 mod pcm;
 mod preview;
 mod state;
+mod tempo;
 
 #[cfg(test)]
 mod tests;
@@ -53,6 +54,7 @@ pub use state::{
     MemoryCueState, MixerState, OutputInfo, PlayerStatus, PreviewEvent, PreviewState, SyncMode,
     SyncPhase,
 };
+pub use tempo::Tempo;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

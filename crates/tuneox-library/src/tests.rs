@@ -753,3 +753,65 @@ fn trashed_tracks_leave_and_come_back_with_their_playlists() {
         "emptied: gone for good"
     );
 }
+
+#[test]
+fn analysis_fills_in_grid_bpm_and_gain_without_overwriting() {
+    let mut lib = Library::open_in_memory().unwrap();
+    let import = lib.import("files", "local").unwrap();
+    let ids: Vec<TrackId> = ["a", "b"]
+        .iter()
+        .map(|n| {
+            import
+                .upsert_track(n, &track(&format!("/m/{n}.mp3"), n, "X", 0.0, "C"), None)
+                .unwrap()
+                .id
+        })
+        .collect();
+    import.commit().unwrap();
+    let grid = |bpm_centi| BeatGrid {
+        beats: vec![Beat {
+            time_us: 10_000,
+            bar_position: 1,
+            bpm_centi,
+        }],
+    };
+    let edit = crate::TrackEdit {
+        title: Some("b, renamed".into()),
+        ..Default::default()
+    };
+    lib.update_tracks(&[ids[1]], &edit).unwrap();
+    for &id in &ids {
+        lib.save_analysis(
+            id,
+            Some(-12.0),
+            Some(2.0),
+            &[],
+            Some((128.0, &grid(12_800))),
+            None,
+        )
+        .unwrap();
+    }
+    let a = lib.track(ids[0]).unwrap().unwrap();
+    assert_eq!((a.info.bpm, a.info.auto_gain_db), (Some(128.0), Some(2.0)));
+    assert_eq!(lib.beat_grid(ids[0]).unwrap().unwrap(), grid(12_800));
+    assert_eq!(
+        lib.track(ids[1]).unwrap().unwrap().info.bpm,
+        Some(0.0),
+        "tags edited by hand: BPM kept"
+    );
+    assert!(lib.tracks_to_analyze().unwrap().is_empty());
+
+    // A second analysis keeps the grid and gain the track already has.
+    lib.save_analysis(
+        ids[0],
+        Some(-6.0),
+        Some(-4.0),
+        &[],
+        Some((140.0, &grid(14_000))),
+        None,
+    )
+    .unwrap();
+    let a = lib.track(ids[0]).unwrap().unwrap();
+    assert_eq!((a.info.bpm, a.info.auto_gain_db), (Some(128.0), Some(2.0)));
+    assert_eq!(lib.beat_grid(ids[0]).unwrap().unwrap(), grid(12_800));
+}
