@@ -80,9 +80,11 @@ fn run(chain: &mut [Biquad], x: f32) -> f32 {
 
 /// rekordbox-style records from per-column peaks (research/waveforms.md).
 fn waveforms(columns: &[[f32; 4]]) -> Vec<Waveform> {
-    // 3-band: smooth each band (instant attack, slow release), then gain and
-    // curve into 0…127 like `create3BandsZoomWaveData`.
-    let keep = [0.99f32, 0.98, 0.97];
+    // 3-band: each band follows its column peaks with an instant attack and
+    // an exponential release, keeping 99 % (low), 98 % (mid) or 97 % (high)
+    // per step like `create3BandsZoomWaveData`. rekordbox steps ten times
+    // per column (1,500 a second), so per column that's the tenth power.
+    let keep = [0.99f32, 0.98, 0.97].map(|k| k.powi(10));
     let mut smooth = [0f32; 3];
     let levels: Vec<[f32; 3]> = columns
         .iter()
@@ -98,21 +100,34 @@ fn waveforms(columns: &[[f32; 4]]) -> Vec<Waveform> {
             smooth
         })
         .collect();
-    // Each band's peak goes to a fixed share of the range. The shares, the
-    // band edges (300 Hz, 2.5 kHz) and the overview scales below were fitted
-    // to 395 rekordbox-analysed tracks: average levels match rekordbox's
-    // (0.98–1.07×), shapes correlate 0.86 / 0.72 / 0.73 (low / mid / high).
-    // ponytail: rekordbox's own band filters and weighting are unknown, so
-    // shapes won't match exactly; reverse engineer them to do better.
-    let max = |b: usize| levels.iter().map(|l| l[b]).fold(0f32, f32::max);
-    let gain = |b: usize, share: f32, hi: f32| (share / max(b).max(1e-6)).clamp(0.3, hi);
-    let gains = [gain(0, 0.57, 3.0), gain(1, 0.57, 3.0), gain(2, 0.22, 5.0)];
+    // Per-track band gains, chosen like rekordbox's (its stored PWVC gains):
+    // each band's average goes to a target, mid and high capped so their
+    // peak stays in range, clamped to 0.8–3.0 (high 0.8–5.0). Then low and
+    // mid are linear and high is curved. Fitted to 40 rekordbox-analysed
+    // tracks: gains within 3–7 %, shapes correlate 0.996 / 0.944 / 0.972
+    // (low / mid / high).
+    // ponytail: band filters are plain biquads at 300 Hz / 2.5 kHz; mid
+    // matches least. Reverse engineer rekordbox's filters to do better.
+    let max = |b: usize| levels.iter().map(|l| l[b]).fold(0f32, f32::max).max(1e-6);
+    let mean = |b: usize| {
+        (levels.iter().map(|l| l[b]).sum::<f32>() / levels.len().max(1) as f32).max(1e-6)
+    };
+    let gains = [
+        (0.298 / mean(0)).clamp(0.8, 3.0),
+        (0.469 / mean(1)).min(1.12 / max(1)).clamp(0.8, 3.0),
+        (0.345 / mean(2)).min(1.1 / max(2)).clamp(0.8, 5.0),
+    ];
+    // Stored level per unit of gain, on the 0…127 scale.
+    const SCALE: [f32; 3] = [123.5, 105.6, 41.8];
     let three: Vec<[u8; 3]> = levels
         .iter()
         .map(|l| {
-            let lin = |b: usize| (gains[b] * l[b] * 128.0).min(127.0);
-            let high = gains[2] * 64.0 * (1.0 - (std::f32::consts::PI * l[2].min(1.0)).cos());
-            [lin(0) as u8, lin(1) as u8, high.min(127.0) as u8]
+            let curve = [
+                l[0],
+                l[1],
+                1.0 - (std::f32::consts::PI * l[2].min(1.0)).cos(),
+            ];
+            [0, 1, 2].map(|b| (gains[b] * SCALE[b] * curve[b]).min(127.0) as u8)
         })
         .collect();
 
@@ -122,24 +137,27 @@ fn waveforms(columns: &[[f32; 4]]) -> Vec<Waveform> {
         .flat_map(|b| b.map(|v| widen(v as u32, 127)))
         .collect();
 
-    // Overview: each column's maximum over its span, scaled down per band
-    // (the bands stack).
-    const OVERVIEW_SCALE: [f32; 3] = [0.5, 0.56, 1.3];
+    // Overview: each column's average over its span, scaled per band (the
+    // bands stack). Fitted to the same 40 tracks: shapes correlate 0.94 /
+    // 0.87 / 0.86 with rekordbox's.
+    const OVERVIEW_SCALE: [f32; 3] = [0.59, 0.78, 1.61];
     let mut preview3 = Vec::with_capacity(PREVIEW_COLUMNS * 3);
     for c in 0..PREVIEW_COLUMNS {
         let from = c * three.len() / PREVIEW_COLUMNS;
         let to = ((c + 1) * three.len() / PREVIEW_COLUMNS)
             .max(from + 1)
             .min(three.len());
-        let mut m = [0u8; 3];
-        for b in three.get(from..to).unwrap_or(&[]) {
+        let span = three.get(from..to).unwrap_or(&[]);
+        let mut sum = [0u32; 3];
+        for b in span {
             for i in 0..3 {
-                m[i] = m[i].max(b[i]);
+                sum[i] += b[i] as u32;
             }
         }
-        preview3.extend(
-            [0, 1, 2].map(|i| widen(((m[i] as f32 * OVERVIEW_SCALE[i]) as u32).min(127), 127)),
-        );
+        preview3.extend([0, 1, 2].map(|i| {
+            let average = sum[i] as f32 / span.len().max(1) as f32;
+            widen(((average * OVERVIEW_SCALE[i]) as u32).min(127), 127)
+        }));
     }
 
     // RGB and blue detail: height from the full-band peak, color from the bands.
@@ -322,6 +340,22 @@ mod tests {
             analyze(sine(1000.0, 0.0, 5.0), 48_000.0).loudness_lufs,
             None
         );
+    }
+
+    #[test]
+    fn a_hit_fades_within_a_beat_like_rekordbox() {
+        // 50 ms of bass, then silence: rekordbox's level is gone a quarter
+        // second later, not smeared across the beat.
+        let hit = sine(60.0, 0.8, 0.05).chain(sine(60.0, 0.0, 2.0));
+        let a = analyze(hit, 48_000.0);
+        let detail = a
+            .waveforms
+            .iter()
+            .find(|w| w.style == WaveformStyle::ThreeBand && w.columns_per_second.is_some())
+            .unwrap();
+        let low = |c: u32| detail.column(c).unwrap()[0];
+        assert!(low(6) > 100, "the hit shows: {}", low(6));
+        assert!(low(6 + 38) < low(6) / 10, "faded: {} → {}", low(6), low(44));
     }
 
     #[test]

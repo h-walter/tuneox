@@ -10,7 +10,7 @@ use tuneox_core::{
 };
 
 const SCHEMA: &str = include_str!("schema.sql");
-const SCHEMA_VERSION: i64 = 9;
+const SCHEMA_VERSION: i64 = 10;
 
 /// Upgrades from each older schema version: `MIGRATIONS[n]` takes a library
 /// from version n + 1 to n + 2. New libraries get `schema.sql` directly.
@@ -67,6 +67,9 @@ const MIGRATIONS: &[&str] = &[
          artist     TEXT NOT NULL,
          PRIMARY KEY (history_id, position)
      );",
+    // 9 → 10: TuneOx's waveforms now match rekordbox's (analyze.rs), so
+    // earlier analyses are redone; auto gain and beat grids are kept.
+    "DELETE FROM analysis;",
 ];
 
 #[derive(Debug, thiserror::Error)]

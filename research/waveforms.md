@@ -103,7 +103,7 @@ Deep Symmetry documents the order as mid, high, low. rekordbox and the data say 
 
 `analyzer::WaveCreator::create3BandsZoomWaveData` (0x100d55fbc) turns three internal 16-bit band levels into the stored bytes:
 
-1. **Smoothing.** Each band follows its input with an instant attack and an exponential release: when a column is louder than the running value, the running value jumps to it; otherwise it moves towards the new value, keeping 99 % (low), 98 % (mid) or 97 % (high) of the difference each column. The follower starts 300, 200 and 100 columns before the first output column respectively.
+1. **Smoothing.** Each band follows its input with an instant attack and an exponential release: when the input is louder than the running value, the running value jumps to it; otherwise it moves towards the new value, keeping 99 % (low), 98 % (mid) or 97 % (high) of the difference each step. A step is a tenth of a column (1,500 a second): fitting TuneOx's band peaks to rekordbox's stored levels on 40 tracks gives the best match at 0.90 / 0.82 / 0.74 per column, the tenth powers (low correlates 0.996). Applying the factors once per column smears each kick across the whole beat. The follower starts 300, 200 and 100 columns before the first output column respectively.
 2. **Gain.** Each band is multiplied by its gain from `PWVC`.
 3. **Scale and curve.** Low and mid become `gain × level / 256` (0–127). High goes through a raised-cosine curve instead, `gain × 64 × (1 − cos(π × level / 32768))`, which flattens quiet hiss and keeps the hats.
 
