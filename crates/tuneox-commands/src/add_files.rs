@@ -16,6 +16,9 @@ const MAX_LISTED_FAILURES: usize = 50;
 pub struct AddFilesOutput {
     /// New tracks, in the order found.
     pub added: Vec<TrackId>,
+    /// Every readable audio file's track, new or already in the library, in
+    /// the order found (to add them all to a playlist).
+    pub track_ids: Vec<TrackId>,
     /// Files whose path is already in the library; they're left as they are.
     pub already_in_library: u64,
     /// Audio files that couldn't be read, with why (first 50).
@@ -102,12 +105,15 @@ fn add(ctx: &mut Context, paths: Vec<PathBuf>) -> Result<AddFilesOutput> {
             import.link_source(&text, existing)?;
             import.untrash(existing)?;
             out.already_in_library += 1;
+            out.track_ids.push(existing);
             continue;
         }
         match tuneox_audio::read_tags(file) {
             Some(mut info) => {
                 info.date_added = Some(today.clone());
-                out.added.push(import.upsert_track(&text, &info, None)?.id);
+                let id = import.upsert_track(&text, &info, None)?.id;
+                out.added.push(id);
+                out.track_ids.push(id);
             }
             None => {
                 out.failed_count += 1;
@@ -239,6 +245,7 @@ mod tests {
         let again = run(&mut ctx, "add_files", json!({ "paths": [folder] }));
         assert_eq!(again["added"].as_array().unwrap().len(), 0);
         assert_eq!(again["already_in_library"], 2);
+        assert_eq!(again["track_ids"].as_array().unwrap().len(), 2);
         assert_eq!(
             run(&mut ctx, "library_summary", json!({}))["tracks"],
             2,

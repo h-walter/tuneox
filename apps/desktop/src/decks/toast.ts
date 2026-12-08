@@ -6,6 +6,8 @@ import { friendlyError } from "./errors";
 export interface Toast {
   id: number;
   message: string;
+  /** A button on the toast, e.g. Undo. */
+  action?: { label: string; run: () => void };
 }
 
 type Listener = () => void;
@@ -19,15 +21,15 @@ function emit() {
   for (const listener of listeners) listener();
 }
 
-export function toast(error: unknown): void {
+export function toast(error: unknown, action?: Toast["action"]): void {
   const message = friendlyError(String(error instanceof Error ? error.message : error));
   // Holding a key can repeat the same refusal; show it once.
   const existing = toasts.find((t) => t.message === message);
   if (existing) toasts = toasts.filter((t) => t !== existing);
-  const item = { id: nextId++, message };
+  const item = { id: nextId++, message, action };
   toasts = [...toasts.slice(-3), item];
   emit();
-  setTimeout(() => dismissToast(item.id), VISIBLE_MS);
+  setTimeout(() => dismissToast(item.id), action ? VISIBLE_MS * 2 : VISIBLE_MS);
 }
 
 export function dismissToast(id: number): void {

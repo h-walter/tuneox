@@ -138,11 +138,20 @@ export interface UsbPlaylist {
   track_ids: number[];
 }
 
-/** A stick's tracks (ids are the stick's own, not library ids) and playlists. */
+/** A play history the players recorded on a stick ("HISTORY 001", …). */
+export interface UsbHistory {
+  id: number;
+  name: string;
+  /** In play order. */
+  track_ids: number[];
+}
+
+/** A stick's tracks (ids are the stick's own, not library ids), playlists and histories. */
 export interface UsbLibrary {
   name: string;
   tracks: Track[];
   playlists: UsbPlaylist[];
+  histories: UsbHistory[];
 }
 
 export interface Progress {
@@ -168,6 +177,8 @@ export function run<T>(name: string, input: object = {}): Promise<T> {
 
 export interface AddFilesReport {
   added: number[];
+  /** Every readable file's track, new or not, in order. */
+  track_ids: number[];
   already_in_library: number;
   failed: { path: string; error: string }[];
   failed_count: number;
@@ -196,6 +207,8 @@ export const api = {
   deletePlaylist: (id: number) => run<{ deleted: number }>("delete_playlist", { id }),
   addToPlaylist: (id: number, trackIds: number[], position: number | null = null) =>
     run<PlaylistTracks>("add_to_playlist", { id, track_ids: trackIds, position }),
+  setPlaylistTracks: (id: number, trackIds: number[]) =>
+    run<PlaylistTracks>("set_playlist_tracks", { id, track_ids: trackIds }),
   removeFromPlaylist: (id: number, positions: number[]) =>
     run<PlaylistTracks>("remove_from_playlist", { id, positions }),
   mergePlaylists: (ids: number[], name: string) => run<PlaylistTracks>("merge_playlists", { ids, name }),
@@ -215,6 +228,28 @@ export const api = {
   /** Adds stick tracks to the library (audio stays on the stick); returns library ids. */
   importUsbTracks: (path: string, trackIds: number[]) =>
     run<{ track_ids: number[] }>("import_usb_tracks", { path, track_ids: trackIds }).then((r) => r.track_ids),
+  // Stick playlist edits: patch the stick's export.pdb in place.
+  createDevicePlaylist: (path: string, name: string, parentId: number | null, folder: boolean) =>
+    run<{ id: number }>("create_device_playlist", { path, name, parent_id: parentId, folder }),
+  renameDevicePlaylist: (path: string, id: number, name: string) =>
+    run<null>("rename_device_playlist", { path, id, name }),
+  deleteDevicePlaylist: (path: string, id: number) => run<null>("delete_device_playlist", { path, id }),
+  /** Library track ids; copies audio and analysis to the stick as needed. */
+  addToDevicePlaylist: (path: string, id: number, trackIds: number[]) =>
+    run<{ added: number; audio_copied: number; missing: string[] }>("add_to_device_playlist", {
+      path,
+      id,
+      track_ids: trackIds,
+    }),
+  removeFromDevicePlaylist: (path: string, id: number, positions: number[]) =>
+    run<null>("remove_from_device_playlist", { path, id, positions }),
+  moveDevicePlaylist: (path: string, id: number, parentId: number | null, position: number | null) =>
+    run<null>("move_device_playlist", { path, id, parent_id: parentId, position }),
+  /** Puts the stick's export.pdb back as it was before its last edit. */
+  undoDeviceEdit: (path: string) => run<{ undone: boolean }>("undo_device_edit", { path }),
+  /** Copies stick tracks (library ids) to this Mac's collection; returns the copies' ids. */
+  copyUsbTracks: (path: string, trackIds: number[]) =>
+    run<{ track_ids: number[] }>("copy_usb_tracks", { path, track_ids: trackIds }).then((r) => r.track_ids),
   /** Writes playlists to a stick for older players; `playlistIds` null = all. */
   exportUsb: (path: string, playlistIds: number[] | null, replaceExisting: boolean) =>
     run<ExportReport>("export_usb", {

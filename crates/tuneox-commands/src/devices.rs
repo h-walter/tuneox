@@ -312,6 +312,80 @@ impl Command for ImportUsbTracks {
     }
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CopyUsbTracksInput {
+    /// The stick's mount path, from `list_devices`.
+    pub path: String,
+    /// Library IDs of tracks on that stick (from `import_usb_tracks`).
+    pub track_ids: Vec<TrackId>,
+    /// Where the copies go; default `~/Music/TuneOx/Imported from <stick>`.
+    #[serde(default)]
+    pub folder: Option<String>,
+}
+
+pub struct CopyUsbTracks;
+
+impl Command for CopyUsbTracks {
+    const NAME: &'static str = "copy_usb_tracks";
+    const DESCRIPTION: &'static str = "Copies tracks from a USB stick to this Mac and adds them to the collection with their beat grids and cues, so they stay after the stick is unplugged. Returns their collection IDs, in order. A track copied before is reused.";
+    const EFFECT: Effect = Effect::Edit;
+    type Input = CopyUsbTracksInput;
+    type Output = ImportUsbTracksOutput;
+
+    fn run(ctx: &mut Context, input: CopyUsbTracksInput) -> Result<ImportUsbTracksOutput> {
+        let root = Path::new(&input.path);
+        let name = root
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let folder = input
+            .folder
+            .map(PathBuf::from)
+            .or_else(|| {
+                dirs::audio_dir().map(|d| d.join("TuneOx").join(format!("Imported from {name}")))
+            })
+            .ok_or_else(|| Error::InvalidInput("there's no Music folder to copy to".into()))?;
+        let mut copies = Vec::new();
+        for (n, &id) in input.track_ids.iter().enumerate() {
+            ctx.progress("copying tracks", n as u64, input.track_ids.len() as u64);
+            let t = ctx
+                .library
+                .track(id)?
+                .ok_or_else(|| Error::NotFound(format!("track {id}")))?;
+            let rel = Path::new(&t.info.path)
+                .strip_prefix(root)
+                .map_err(|_| Error::InvalidInput(format!("{} isn't on {name}", t.info.path)))?;
+            let dest = folder.join(rel);
+            if !dest.is_file() {
+                std::fs::create_dir_all(dest.parent().unwrap_or(&folder))?;
+                std::fs::copy(&t.info.path, &dest)?;
+            }
+            copies.push((t, dest, ctx.library.cues(id)?, ctx.library.beat_grid(id)?));
+        }
+        let import = ctx.library.import("files", "local")?;
+        let today = import.today()?;
+        let mut ids = Vec::with_capacity(copies.len());
+        for (t, dest, cues, grid) in copies {
+            let path = dest.display().to_string();
+            let info = TrackInfo {
+                path: path.clone(),
+                date_added: Some(today.clone()),
+                ..t.info
+            };
+            let id = import.upsert_track(&path, &info, None)?.id;
+            if let Some(grid) = grid {
+                import.set_beat_grid(id, &grid)?;
+            }
+            let cues: Vec<_> = cues.into_iter().map(|c| (c, None)).collect();
+            import.replace_cues(id, &cues)?;
+            ids.push(id);
+        }
+        import.commit()?;
+        Ok(ImportUsbTracksOutput { track_ids: ids })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
