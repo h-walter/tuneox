@@ -1,6 +1,7 @@
 // Export to a USB stick (docs/specs/usb-export.md): pick the stick, which
 // players it should work on, and which playlists. One library, whatever the
-// formats: the user never sees "Device Library" vs "OneLibrary".
+// formats: the user never sees "Device Library" vs "OneLibrary". Both are
+// written from one plan; newer players need this build to have the key.
 
 import { useEffect, useMemo, useState } from "react";
 import { api, onProgress, type Device, type ExportReport, type Playlist, type Progress } from "../api";
@@ -24,6 +25,8 @@ export function ExportDialog({
   const [path, setPath] = useState(initialPath ?? devices[0]?.path ?? "");
   const [chosen, setChosen] = useState<Set<number>>(() => new Set(playlists.map((p) => p.id)));
   const [replace, setReplace] = useState(false);
+  const canNewer = devices[0]?.onelibrary_writable ?? false;
+  const [newer, setNewer] = useState(canNewer);
   const [running, setRunning] = useState<Progress | "starting" | null>(null);
   const [report, setReport] = useState<ExportReport | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -60,7 +63,7 @@ export function ExportDialog({
     setError(null);
     try {
       const ids = all ? null : [...chosen];
-      setReport(await api.exportUsb(path, ids, replace));
+      setReport(await api.exportUsb(path, ids, replace, newer && canNewer));
       onDone(path);
     } catch (e) {
       setError(String(e));
@@ -81,7 +84,8 @@ export function ExportDialog({
               Exported {report.tracks.toLocaleString()} tracks and {report.playlists} playlists to {device?.name ?? path}.{" "}
               {report.audio_copied > 0
                 ? `Copied ${report.audio_copied} audio files (${formatBytes(report.bytes_copied)}).`
-                : "No new audio to copy."}
+                : "No new audio to copy."}{" "}
+              {report.newer_players ? "Works on older and newer players." : "Works on older players."}
             </p>
             {report.missing.length > 0 && (
               <p className="dialog-warning">
@@ -127,10 +131,18 @@ export function ExportDialog({
                   Older players <span className="muted">{OLDER}</span>
                 </span>
               </label>
-              <label className="dialog-check disabled" title="Needs OneLibrary support, which isn't built yet">
-                <input type="checkbox" checked={false} disabled readOnly />
+              <label
+                className={`dialog-check${canNewer ? "" : " disabled"}`}
+                title={canNewer ? undefined : "This build of TuneOx was made without OneLibrary support"}
+              >
+                <input
+                  type="checkbox"
+                  checked={newer && canNewer}
+                  disabled={!canNewer}
+                  onChange={(e) => setNewer(e.target.checked)}
+                />
                 <span>
-                  Newer players <span className="muted">{NEWER} · coming soon</span>
+                  Newer players <span className="muted">{NEWER}</span>
                 </span>
               </label>
             </fieldset>

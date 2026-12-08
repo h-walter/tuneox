@@ -1096,7 +1096,7 @@ feature = "OneLibrary export (exportLibrary.db, 22 tables, encrypted) with audio
 rekordbox = "db::DevSqliteDBController; research/usb-export.md schema"
 priority = "P1"
 commands = ["export_usb"]
-tests = ["onelibrary_export_round_trips_through_our_reader"]
+tests = ["written_onelibrary_round_trips_through_the_reader", "a_rekordbox_stick_is_only_replaced_when_asked_and_is_backed_up", "edits_playlists_on_an_exported_stick", "edits_reach_onelibrary_on_a_rekordbox_stick", "edits_keep_playlists_only_in_onelibrary"]
 manual = ["XDJ-AZ browses, plays and shows cues from a TuneOx-only stick", "rekordbox 7.3 opens the stick without repair prompts"]
 
 [[item]]
@@ -1194,7 +1194,7 @@ area = "USB"
 feature = "exportSyncCore.db (7.3 sync bookkeeping file)"
 rekordbox = "7.3 stick path table + merge/update message block (research/rekordbox-7.3-usb-unification.md); schema not in the binary"
 priority = "P2"
-manual = ["Export a stick with rekordbox 7.3 and inspect exportSyncCore.db"]
+manual = ["Export a stick with rekordbox 7.3 and inspect exportSyncCore.db (done on WALTER: same key and schema as exportLibrary.db, same rows; TuneOx moves it aside on export rather than writing it)"]
 
 [[item]]
 id = "U11"

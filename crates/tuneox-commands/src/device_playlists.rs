@@ -4,9 +4,10 @@
 //! needed, and writes the database back (atomically, last).
 //!
 //! Works on sticks TuneOx or rekordbox wrote: only the tables an edit touches
-//! are rewritten, so history, artwork and the rest survive. OneLibrary
-//! (`exportLibrary.db`, read by CDJ-3000 FW 3.30+ / XDJ-AZ) isn't updated
-//! yet (needs the keys), so those players still show the old playlists.
+//! are rewritten, so history, artwork and the rest survive. When the stick
+//! also has OneLibrary (`exportLibrary.db`, read by CDJ-3000 FW 3.30+,
+//! XDJ-AZ and other newer players), the same playlist change is made there
+//! (`onelibrary::sync_playlists`), so both kinds of player see it.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -15,7 +16,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tuneox_core::TrackId;
 use tuneox_pioneer::pdb::{DeviceLibrary, PdbPlaylist};
-use tuneox_pioneer::pdb_patch;
+use tuneox_pioneer::{onelibrary, pdb, pdb_patch};
 
 use crate::export_usb::{
     REKORDBOX_DIR, copy_analysis, copy_if_changed, on_stick, pdb_track, remove_apple_double,
@@ -37,9 +38,24 @@ fn edit<T>(path: &str, f: impl FnOnce(&Path, &mut DeviceLibrary) -> Result<T>) -
     let patched = pdb_patch::edit(&data, |lib| out = Some(f(&root, lib)))
         .map_err(|e| Error::InvalidInput(format!("{}: {e}", file.display())))?;
     let out = out.expect("the edit runs once the file parses")?;
-    save_undo(&root, &data)?;
+    let one = root.join(REKORDBOX_DIR).join("exportLibrary.db");
+    let one_data = one.is_file().then(|| std::fs::read(&one)).transpose()?;
+    save_undo(&root, &data, one_data.as_deref())?;
     write_atomic(&file, &patched)?;
     remove_apple_double(&root, "/PIONEER/rekordbox/export.pdb");
+    if one_data.is_some() {
+        let parse = |d: &[u8]| pdb::parse(d).map_err(|e| Error::InvalidInput(e.to_string()));
+        // export.pdb is already written: a OneLibrary that can't follow
+        // (no key in this build) is left as it was, and says so.
+        if let Err(e) = onelibrary::sync_playlists(&one, &parse(&data)?, &parse(&patched)?) {
+            eprintln!(
+                "{}: {e}; newer players keep the old playlists",
+                one.display()
+            );
+        } else {
+            remove_apple_double(&root, "/PIONEER/rekordbox/exportLibrary.db");
+        }
+    }
     Ok(out)
 }
 
@@ -62,14 +78,20 @@ fn undo_files(root: &Path) -> Vec<(u32, PathBuf)> {
     files
 }
 
-fn save_undo(root: &Path, data: &[u8]) -> Result<()> {
+/// Saves the stick's `export.pdb` (and OneLibrary, `N.db`, if it has one)
+/// as the next undo step.
+fn save_undo(root: &Path, data: &[u8], one: Option<&[u8]>) -> Result<()> {
     let files = undo_files(root);
     let next = files.last().map_or(1, |(n, _)| n + 1);
     std::fs::create_dir_all(root.join(UNDO_DIR))?;
+    if let Some(one) = one {
+        std::fs::write(root.join(UNDO_DIR).join(format!("{next}.db")), one)?;
+    }
     std::fs::write(root.join(UNDO_DIR).join(format!("{next}.pdb")), data)?;
     let excess = (files.len() + 1).saturating_sub(UNDO_KEEP as usize);
     for (_, old) in &files[..excess] {
         let _ = std::fs::remove_file(old);
+        let _ = std::fs::remove_file(old.with_extension("db"));
     }
     Ok(())
 }
@@ -400,7 +422,7 @@ pub struct UndoDeviceEdit;
 
 impl Command for UndoDeviceEdit {
     const NAME: &'static str = "undo_device_edit";
-    const DESCRIPTION: &'static str = "Undoes the last playlist edit on a USB stick by putting its previous export.pdb back (up to 20 steps). Audio copied to the stick stays.";
+    const DESCRIPTION: &'static str = "Undoes the last playlist edit on a USB stick by putting its previous export.pdb (and exportLibrary.db) back (up to 20 steps). Audio copied to the stick stays.";
     const EFFECT: Effect = Effect::Edit;
     type Input = crate::DeviceInput;
     type Output = UndoDeviceEditOutput;
@@ -412,6 +434,17 @@ impl Command for UndoDeviceEdit {
         };
         let file = root.join(REKORDBOX_DIR).join("export.pdb");
         write_atomic(&file, &std::fs::read(&last)?)?;
+        let one = last.with_extension("db");
+        if one.is_file() {
+            let target = root.join(REKORDBOX_DIR).join("exportLibrary.db");
+            write_atomic(&target, &std::fs::read(&one)?)?;
+            for side in ["-wal", "-shm"] {
+                let _ =
+                    std::fs::remove_file(target.with_file_name(format!("exportLibrary.db{side}")));
+            }
+            std::fs::remove_file(one)?;
+            remove_apple_double(&root, "/PIONEER/rekordbox/exportLibrary.db");
+        }
         std::fs::remove_file(last)?;
         remove_apple_double(&root, "/PIONEER/rekordbox/export.pdb");
         Ok(UndoDeviceEditOutput { undone: true })
@@ -459,12 +492,31 @@ mod tests {
                 path: path.clone(),
                 playlist_ids: Some(vec![saturday]),
                 replace_existing: false,
+                newer_players: None,
             },
         )
         .unwrap();
         // A stick rekordbox wrote has no TuneOx marker; edits still work.
         std::fs::remove_file(stick.join(crate::export_usb::MARKER)).unwrap();
         let read = || pdb::read(stick.join("PIONEER/rekordbox/export.pdb")).unwrap();
+        // Newer players see what older ones do: OneLibrary matches export.pdb.
+        let agree = || {
+            let one = stick.join("PIONEER/rekordbox/exportLibrary.db");
+            assert_eq!(one.is_file(), crate::export_usb::onelibrary_writable());
+            if !one.is_file() {
+                return;
+            }
+            let device = read();
+            let m = onelibrary::merge(device.clone(), onelibrary::read(&one).unwrap());
+            assert_eq!(m.library.tracks.len(), device.tracks.len());
+            assert_eq!(m.library.playlists.len(), device.playlists.len());
+            assert!(
+                m.playlists.values().all(|f| *f == onelibrary::Found::Both),
+                "{:?}",
+                m.playlists
+            );
+        };
+        agree();
 
         let create = |ctx: &mut Context, name: &str, parent_id, folder| {
             CreateDevicePlaylist::run(
@@ -504,6 +556,7 @@ mod tests {
         let w = lib.playlists.iter().find(|p| p.id == warmup).unwrap();
         assert_eq!((w.parent_id, w.track_ids.len()), (sets, 2));
         assert!(stick.join("Contents/Art_ist/UnknownAlbum/a.mp3").is_file());
+        agree();
 
         RemoveFromDevicePlaylist::run(
             &mut ctx,
@@ -540,6 +593,7 @@ mod tests {
                 .undone
         };
         assert!(undo(&mut ctx));
+        agree();
         assert_eq!(
             read()
                 .playlists
@@ -556,6 +610,7 @@ mod tests {
             .find(|p| p.id == warmup)
             .unwrap();
         assert_eq!(w.name, "Warmup");
+        agree();
         MoveDevicePlaylist::run(
             &mut ctx,
             MoveDevicePlaylistInput {
@@ -610,6 +665,7 @@ mod tests {
         .unwrap();
         let names: Vec<_> = read().playlists.into_iter().map(|p| p.name).collect();
         assert_eq!(names, ["Opening", "Sets"]);
+        agree();
 
         // Copying stick tracks to this Mac makes collection tracks with their own files.
         let on_stick: Vec<u32> = read().tracks.iter().map(|t| t.id).collect();

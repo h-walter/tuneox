@@ -116,6 +116,8 @@ export interface Device {
   /** Has export.pdb, which TuneOx can browse. */
   device_library: boolean;
   onelibrary: boolean;
+  /** This build can write OneLibrary (newer players). */
+  onelibrary_writable: boolean;
   /** TuneOx exported to it last. */
   tuneox: boolean;
 }
@@ -128,6 +130,8 @@ export interface ExportReport {
   analysed: number;
   missing: string[];
   backup: string | null;
+  /** OneLibrary was written too, for newer players. */
+  newer_players: boolean;
 }
 
 export interface UsbPlaylist {
@@ -256,11 +260,12 @@ export const api = {
   copyUsbTracks: (path: string, trackIds: number[]) =>
     run<{ track_ids: number[] }>("copy_usb_tracks", { path, track_ids: trackIds }).then((r) => r.track_ids),
   /** Writes playlists to a stick for older players; `playlistIds` null = all. */
-  exportUsb: (path: string, playlistIds: number[] | null, replaceExisting: boolean) =>
+  exportUsb: (path: string, playlistIds: number[] | null, replaceExisting: boolean, newerPlayers: boolean) =>
     run<ExportReport>("export_usb", {
       path,
       ...(playlistIds ? { playlist_ids: playlistIds } : {}),
       replace_existing: replaceExisting,
+      newer_players: newerPlayers,
     }),
 };
 
