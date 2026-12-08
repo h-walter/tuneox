@@ -1,11 +1,12 @@
-//! Export to a USB stick for older Pioneer players (Device Library:
-//! `export.pdb` + `exportExt.pdb`), such as the XDJ-RX3, CDJ-3000 and
-//! CDJ-2000NXS2. Design: docs/specs/usb-export.md.
+//! Export to a USB stick in both of Pioneer's formats, from one plan: the
+//! Device Library (`export.pdb` + `exportExt.pdb`) older players read, such
+//! as the XDJ-RX3, CDJ-3000 and CDJ-2000NXS2, and OneLibrary
+//! (`exportLibrary.db`) newer ones read. Design: docs/specs/usb-export.md.
 //!
 //! The TuneOx library is the source of truth: each export rewrites the stick's
 //! databases in full from it. Audio and analysis files are copied first and
 //! the databases last, so a stick pulled mid-export never lists files that
-//! aren't there. Anything replaced (a rekordbox-written library, or an older
+//! aren't there. Anything replaced (a rekordbox-written library, or a
 //! OneLibrary that would now be out of date) is moved to
 //! `PIONEER/TuneOx/backup-<time>/`, never deleted.
 
@@ -17,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use tuneox_core::{PlaylistId, PlaylistKind, Track, TrackColor, TrackId};
 use tuneox_pioneer::anlz::AnlzFile;
 use tuneox_pioneer::pdb::{DeviceLibrary, PdbPlaylist, PdbTrack};
-use tuneox_pioneer::pdb_write;
+use tuneox_pioneer::{onelibrary, pdb_write};
 
 use crate::{Command, Context, Effect, Error, Result};
 
@@ -44,6 +45,11 @@ pub struct ExportUsbInput {
     /// rekordbox). It's moved to `PIONEER/TuneOx/backup-<time>/` first.
     #[serde(default)]
     pub replace_existing: bool,
+    /// Also write OneLibrary, for newer players (XDJ-AZ, OPUS-QUAD,
+    /// OMNIS-DUO, CDJ-3000X). Defaults to yes when this build can
+    /// (`list_devices` says so in `onelibrary_writable`).
+    #[serde(default)]
+    pub newer_players: Option<bool>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -59,13 +65,15 @@ pub struct ExportUsbOutput {
     pub missing: Vec<String>,
     /// Where replaced files were moved, if any were.
     pub backup: Option<String>,
+    /// OneLibrary was written too, so newer players see the export.
+    pub newer_players: bool,
 }
 
 pub struct ExportUsb;
 
 impl Command for ExportUsb {
     const NAME: &'static str = "export_usb";
-    const DESCRIPTION: &'static str = "Exports playlists to a USB stick (or folder) as a Device Library, the format the XDJ-RX3, XDJ-XZ, CDJ-3000, CDJ-2000NXS2 and older players read: audio under /Contents, analysis files under /PIONEER/USBANLZ, and PIONEER/rekordbox/export.pdb. Rewrites the stick's library from TuneOx's each time and copies only audio that isn't there yet. Refuses to replace a library TuneOx didn't write unless replace_existing is set; replaced files are backed up on the stick.";
+    const DESCRIPTION: &'static str = "Exports playlists to a USB stick (or folder) for every Pioneer player: audio under /Contents, analysis files under /PIONEER/USBANLZ, PIONEER/rekordbox/export.pdb (Device Library: XDJ-RX3, XDJ-XZ, CDJ-3000, CDJ-2000NXS2 and older) and, unless newer_players is false, PIONEER/rekordbox/exportLibrary.db (OneLibrary: XDJ-AZ, OPUS-QUAD, OMNIS-DUO, CDJ-3000X). Rewrites the stick's library from TuneOx's each time and copies only audio that isn't there yet. Refuses to replace a library TuneOx didn't write unless replace_existing is set; replaced files are backed up on the stick.";
     const EFFECT: Effect = Effect::Edit;
     type Input = ExportUsbInput;
     type Output = ExportUsbOutput;
@@ -75,6 +83,15 @@ impl Command for ExportUsb {
         if !root.is_dir() {
             return Err(Error::NotFound(input.path));
         }
+        let newer = match input.newer_players {
+            None => onelibrary_writable(),
+            Some(true) if !onelibrary_writable() => {
+                return Err(Error::InvalidInput(
+                    "this build of TuneOx can't write OneLibrary (it was built without the key), so it can't export for newer players".into(),
+                ));
+            }
+            Some(yes) => yes,
+        };
         let ours = root.join(MARKER).is_file();
         let existing: Vec<&str> = DATABASES
             .into_iter()
@@ -130,6 +147,7 @@ impl Command for ExportUsb {
             analysed: 0,
             missing: Vec::new(),
             backup: None,
+            newer_players: newer,
         };
         let mut stick_ids: HashMap<TrackId, u32> = HashMap::new();
         let mut tracks = Vec::new();
@@ -210,15 +228,26 @@ impl Command for ExportUsb {
         // ponytail: a stick TuneOx wrote is trusted as TuneOx's; if rekordbox
         // later re-exported to it, that's replaced without a backup. Compare
         // the databases with the marker's record once stick.json lists them.
-        if !ours && !existing.is_empty() {
+        // Kept aside: everything on a stick TuneOx didn't write. On TuneOx's
+        // own, what this export won't rewrite and would leave out of date: a
+        // OneLibrary when it isn't written, and rekordbox 7.3's
+        // exportSyncCore.db (its copy of OneLibrary as of its last sync).
+        let aside: Vec<&str> = existing
+            .iter()
+            .copied()
+            .filter(|f| !ours || *f == "exportSyncCore.db" || (*f == "exportLibrary.db" && !newer))
+            .collect();
+        if !aside.is_empty() {
             let backup = root.join(format!("PIONEER/TuneOx/backup-{}", timestamp()));
             std::fs::create_dir_all(&backup)?;
-            for f in &existing {
-                // OneLibrary files are only moved when TuneOx didn't write
-                // them: TuneOx doesn't write OneLibrary yet, so any there is
-                // older than this export and would show newer players (and a
-                // CDJ-3000 on firmware 3.30+) an out-of-date library.
+            for f in &aside {
                 std::fs::rename(db_dir.join(f), backup.join(f))?;
+                for side in ["-wal", "-shm"] {
+                    let _ = std::fs::rename(
+                        db_dir.join(format!("{f}{side}")),
+                        backup.join(format!("{f}{side}")),
+                    );
+                }
             }
             out.backup = Some(backup.display().to_string());
         }
@@ -237,13 +266,18 @@ impl Command for ExportUsb {
             &db_dir.join("exportExt.pdb"),
             &pdb_write::write_export_ext(),
         )?;
+        if newer {
+            onelibrary::write(db_dir.join("exportLibrary.db"), &lib)
+                .map_err(|e| Error::InvalidInput(e.to_string()))?;
+        }
         let marker = root.join(MARKER);
         std::fs::create_dir_all(marker.parent().unwrap())?;
         write_atomic(
             &marker,
             format!(
-                "{{\n  \"written_by\": \"TuneOx {}\",\n  \"formats\": [\"device_library\"],\n  \"exported_at\": \"{}\"\n}}\n",
+                "{{\n  \"written_by\": \"TuneOx {}\",\n  \"formats\": [\"device_library\"{}],\n  \"exported_at\": \"{}\"\n}}\n",
                 env!("CARGO_PKG_VERSION"),
+                if newer { ", \"onelibrary\"" } else { "" },
                 timestamp()
             )
             .as_bytes(),
@@ -251,6 +285,7 @@ impl Command for ExportUsb {
         for stored in written.iter().map(String::as_str).chain([
             "/PIONEER/rekordbox/export.pdb",
             "/PIONEER/rekordbox/exportExt.pdb",
+            "/PIONEER/rekordbox/exportLibrary.db",
             "/PIONEER/TuneOx/stick.json",
         ]) {
             remove_apple_double(&root, stored);
@@ -264,6 +299,11 @@ impl Command for ExportUsb {
         }
         Ok(out)
     }
+}
+
+/// Whether this build can write OneLibrary (it needs the key at build time).
+pub(crate) fn onelibrary_writable() -> bool {
+    tuneox_pioneer::keys::onelibrary().is_ok()
 }
 
 /// macOS tags files a program creates with extended attributes, which FAT32
@@ -564,6 +604,7 @@ pub(crate) mod tests {
                     path: stick.display().to_string(),
                     playlist_ids: None,
                     replace_existing: false,
+                    newer_players: None,
                 },
             )
             .unwrap()
@@ -616,6 +657,7 @@ pub(crate) mod tests {
             path: stick.display().to_string(),
             playlist_ids: None,
             replace_existing: replace,
+            newer_players: None,
         };
         let err = ExportUsb::run(&mut ctx, input(false))
             .unwrap_err()
@@ -632,11 +674,37 @@ pub(crate) mod tests {
             std::fs::read(backup.join("exportLibrary.db")).unwrap(),
             b"exportLibrary.db"
         );
-        assert!(
-            !stick.join("PIONEER/rekordbox/exportLibrary.db").exists(),
-            "stale OneLibrary moved aside"
+        let one = stick.join("PIONEER/rekordbox/exportLibrary.db");
+        let device = pdb::read(stick.join("PIONEER/rekordbox/export.pdb")).unwrap();
+        assert_eq!(out.newer_players, onelibrary_writable());
+        if !onelibrary_writable() {
+            assert!(!one.exists(), "stale OneLibrary moved aside");
+            return;
+        }
+        // Both formats, from the same plan: same tracks and playlists.
+        let written = onelibrary::read(&one).unwrap();
+        assert_eq!(
+            (written.tracks.len(), written.playlists.len()),
+            (device.tracks.len(), device.playlists.len())
         );
-        assert!(pdb::read(stick.join("PIONEER/rekordbox/export.pdb")).is_ok());
+        let m = onelibrary::merge(device, written);
+        assert!(m.playlists.values().all(|f| *f == onelibrary::Found::Both));
+
+        // Unticking newer players moves TuneOx's own OneLibrary aside too.
+        let out = ExportUsb::run(
+            &mut ctx,
+            ExportUsbInput {
+                newer_players: Some(false),
+                ..input(false)
+            },
+        )
+        .unwrap();
+        assert!(!one.exists() && !out.newer_players);
+        assert!(
+            PathBuf::from(out.backup.unwrap())
+                .join("exportLibrary.db")
+                .is_file()
+        );
     }
 
     #[test]
@@ -659,6 +727,7 @@ pub(crate) mod tests {
                 path: stick.display().to_string(),
                 playlist_ids: Some(vec![saturday.id]),
                 replace_existing: false,
+                newer_players: None,
             },
         )
         .unwrap();

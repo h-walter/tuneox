@@ -32,6 +32,8 @@ pub struct Device {
     pub onelibrary: bool,
     /// Last written by TuneOx's export (has `PIONEER/TuneOx/stick.json`).
     pub tuneox: bool,
+    /// This build of TuneOx can write OneLibrary (for newer players).
+    pub onelibrary_writable: bool,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -61,6 +63,7 @@ impl Command for ListDevices {
                 device_library: p.join(DEVICE_LIBRARY).is_file(),
                 onelibrary: p.join(ONELIBRARY).is_file(),
                 tuneox: p.join("PIONEER/TuneOx/stick.json").is_file(),
+                onelibrary_writable: crate::export_usb::onelibrary_writable(),
                 path: p.display().to_string(),
             })
             .collect();
