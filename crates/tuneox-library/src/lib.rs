@@ -10,13 +10,16 @@ use tuneox_core::{
 };
 
 const SCHEMA: &str = include_str!("schema.sql");
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 /// Upgrades from each older schema version: `MIGRATIONS[n]` takes a library
 /// from version n + 1 to n + 2. New libraries get `schema.sql` directly.
 const MIGRATIONS: &[&str] = &[
     // 1 → 2: rekordbox Auto Gain.
     "ALTER TABLE track ADD COLUMN auto_gain_db REAL;",
+    // 2 → 3: remember cue and gain edits made in TuneOx, so re-imports keep them.
+    "ALTER TABLE track ADD COLUMN cues_edited INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE track ADD COLUMN gain_edited INTEGER NOT NULL DEFAULT 0;",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -303,15 +306,15 @@ impl Library {
     // Edits ------------------------------------------------------------------
     //
     // Single changes made in TuneOx (the decks, later the editor). Each one
-    // touches only what it names and bumps the track's `updated_at`. Imports
-    // use `Import` instead, which replaces a track's cues wholesale, so a
-    // re-import from rekordbox overwrites cues and gains edited here.
+    // touches only what it names, bumps the track's `updated_at` and marks
+    // the track's cues or gain as edited, so a re-import keeps them.
 
     /// Adds one cue to a track, leaving its other cues alone. A hot cue
     /// replaces whatever was in its slot.
     pub fn add_cue(&self, track: TrackId, cue: &Cue) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
         touch(&tx, track)?;
+        mark_cues_edited(&tx, track)?;
         if let Some(slot) = cue.hot_cue {
             tx.prepare_cached("DELETE FROM cue WHERE track_id = ?1 AND hot_cue = ?2")?
                 .execute(params![track, slot])?;
@@ -340,6 +343,9 @@ impl Library {
         let deleted = tx
             .prepare_cached("DELETE FROM cue WHERE track_id = ?1 AND hot_cue = ?2")?
             .execute(params![track, slot])?;
+        if deleted > 0 {
+            mark_cues_edited(&tx, track)?;
+        }
         tx.commit()?;
         Ok(deleted > 0)
     }
@@ -363,6 +369,9 @@ impl Library {
                      ORDER BY end_us IS ?3 DESC, id LIMIT 1)",
             )?
             .execute(params![track, start_us, end_us])?;
+        if deleted > 0 {
+            mark_cues_edited(&tx, track)?;
+        }
         tx.commit()?;
         Ok(deleted > 0)
     }
@@ -374,7 +383,7 @@ impl Library {
         let changed = self
             .conn
             .prepare_cached(
-                "UPDATE track SET auto_gain_db = ?2, updated_at = ?3
+                "UPDATE track SET auto_gain_db = ?2, gain_edited = 1, updated_at = ?3
                  WHERE id = ?1 AND auto_gain_db IS NOT ?2",
             )?
             .execute(params![track, db, now_ms()])?;
@@ -442,7 +451,7 @@ impl Import<'_> {
                             bitrate = ?18, file_size = ?19, play_count = ?20, year = ?21,
                             track_number = ?22, date_added = ?23,
                             analysis_dir = coalesce(?24, analysis_dir), updated_at = ?25,
-                            auto_gain_db = ?26
+                            auto_gain_db = CASE WHEN gain_edited THEN auto_gain_db ELSE ?26 END
                          WHERE id = ?1",
                     )?
                     .execute(params![
@@ -546,9 +555,22 @@ impl Import<'_> {
         Ok(())
     }
 
-    /// Replaces all of a track's cues. `source_kind` is the raw cue type from
-    /// the import source, kept so mappings can be corrected later.
-    pub fn replace_cues(&self, track: TrackId, cues: &[(Cue, Option<i64>)]) -> Result<()> {
+    /// Replaces all of a track's cues, unless they were edited in TuneOx: then
+    /// they're kept as they are and this returns `false`. `source_kind` is the
+    /// raw cue type from the import source, kept so mappings can be corrected
+    /// later.
+    // ponytail: whole-track ownership; once TuneOx edits a track's cues, later
+    // rekordbox cue changes to it are ignored. Per-cue three-way merge if that bites.
+    pub fn replace_cues(&self, track: TrackId, cues: &[(Cue, Option<i64>)]) -> Result<bool> {
+        let edited: bool = self
+            .tx
+            .prepare_cached("SELECT cues_edited FROM track WHERE id = ?1")?
+            .query_row([track], |r| r.get(0))
+            .optional()?
+            .unwrap_or(false);
+        if edited {
+            return Ok(false);
+        }
         self.tx
             .prepare_cached("DELETE FROM cue WHERE track_id = ?1")?
             .execute([track])?;
@@ -567,7 +589,7 @@ impl Import<'_> {
                 source_kind
             ])?;
         }
-        Ok(())
+        Ok(true)
     }
 
     pub fn set_beat_grid(&self, track: TrackId, grid: &BeatGrid) -> Result<()> {
@@ -726,6 +748,12 @@ fn touch(tx: &Transaction, track: TrackId) -> Result<()> {
     if found == 0 {
         return Err(Error::NoTrack(track));
     }
+    Ok(())
+}
+
+fn mark_cues_edited(tx: &Transaction, track: TrackId) -> Result<()> {
+    tx.prepare_cached("UPDATE track SET cues_edited = 1 WHERE id = ?1")?
+        .execute([track])?;
     Ok(())
 }
 

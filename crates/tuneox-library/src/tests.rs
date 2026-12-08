@@ -1,4 +1,4 @@
-use tuneox_core::{Beat, BeatGrid, Cue, MusicalKey, PlaylistKind, TrackInfo};
+use tuneox_core::{Beat, BeatGrid, Cue, MusicalKey, PlaylistKind, TrackId, TrackInfo};
 
 use crate::{Library, SearchQuery};
 
@@ -251,8 +251,12 @@ fn migrates_a_version_1_library() {
     {
         // A version 1 library: no auto_gain_db column.
         let conn = rusqlite::Connection::open(&path).unwrap();
-        conn.execute_batch(&include_str!("schema.sql").replace("    auto_gain_db  REAL,\n", ""))
-            .unwrap();
+        let v1 = include_str!("schema.sql")
+            .lines()
+            .filter(|l| !l.contains("auto_gain_db") && !l.contains("_edited"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        conn.execute_batch(&v1).unwrap();
         conn.pragma_update(None, "user_version", 1).unwrap();
         conn.execute(
             "INSERT INTO track (uuid, path, title, created_at, updated_at)
@@ -443,15 +447,77 @@ fn auto_gain_trims_are_saved_with_the_track() {
     ));
 }
 
+/// A re-import of the track `with_cues` made, carrying rekordbox's cues and gain.
+fn reimport(lib: &mut Library, id: TrackId, cues: &[(Cue, Option<i64>)], gain: Option<f64>) {
+    let mut info = lib.track(id).unwrap().unwrap().info;
+    info.auto_gain_db = gain;
+    let import = lib.import("rekordbox", "db1").unwrap();
+    assert_eq!(import.upsert_track("1", &info, None).unwrap().id, id);
+    import.replace_cues(id, cues).unwrap();
+    import.commit().unwrap();
+}
+
 #[test]
-fn a_reimport_replaces_cues_edited_in_tuneox() {
-    // The known gap until edits are tracked: rekordbox's cues win.
+fn reimport_replaces_cues_never_edited_in_tuneox() {
+    let (mut lib, id) = with_cues();
+    reimport(&mut lib, id, &[(cue(None, 1_000), Some(0))], None);
+    assert_eq!(cue_list(&lib, id), [(None, 1_000, None)]);
+}
+
+#[test]
+fn reimport_keeps_tuneox_cue_edits() {
     let (mut lib, id) = with_cues();
     lib.add_cue(id, &cue(Some(5), 20_000)).unwrap();
-    let import = lib.import("rekordbox", "db1").unwrap();
-    import
-        .replace_cues(id, &[(cue(None, 1_000), Some(0))])
-        .unwrap();
-    import.commit().unwrap();
+    let edited = cue_list(&lib, id);
+    reimport(&mut lib, id, &[(cue(None, 1_000), Some(0))], None);
+    assert_eq!(cue_list(&lib, id), edited);
+}
+
+#[test]
+fn reimport_keeps_deleted_cues_deleted() {
+    let (mut lib, id) = with_cues();
+    let all = cue_list(&lib, id);
+    let (slot, start_us) = all
+        .iter()
+        .find_map(|&(slot, start_ms, _)| slot.map(|s| (s, start_ms * 1_000)))
+        .expect("with_cues has a hot cue");
+    assert!(lib.delete_hot_cue(id, slot).unwrap());
+    let after_delete = cue_list(&lib, id);
+    // rekordbox still has the deleted cue; it must not come back.
+    let from_rekordbox: Vec<_> = lib
+        .cues(id)
+        .unwrap()
+        .into_iter()
+        .chain([cue(Some(slot), start_us / 1_000)])
+        .map(|c| (c, None))
+        .collect();
+    reimport(&mut lib, id, &from_rekordbox, None);
+    assert_eq!(cue_list(&lib, id), after_delete);
+}
+
+#[test]
+fn a_delete_that_matches_nothing_is_not_an_edit() {
+    let (mut lib, id) = with_cues();
+    assert!(!lib.delete_hot_cue(id, 7).unwrap());
+    reimport(&mut lib, id, &[(cue(None, 1_000), Some(0))], None);
     assert_eq!(cue_list(&lib, id), [(None, 1_000, None)]);
+}
+
+#[test]
+fn reimport_keeps_tuneox_gain() {
+    let (mut lib, id) = with_cues();
+    let gain = |lib: &Library| lib.track(id).unwrap().unwrap().info.auto_gain_db;
+    reimport(&mut lib, id, &[], Some(-1.0));
+    assert_eq!(
+        gain(&lib),
+        Some(-1.0),
+        "not edited yet: rekordbox's gain applies"
+    );
+    lib.set_auto_gain(id, Some(3.5)).unwrap();
+    reimport(&mut lib, id, &[], Some(-1.0));
+    assert_eq!(gain(&lib), Some(3.5));
+    // Clearing the trim in TuneOx is an edit too.
+    lib.set_auto_gain(id, None).unwrap();
+    reimport(&mut lib, id, &[], Some(-1.0));
+    assert_eq!(gain(&lib), None);
 }

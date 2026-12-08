@@ -48,6 +48,9 @@ pub struct ImportReport {
     /// evaluate rekordbox's rules yet, so they're empty for now.
     pub smart_playlists: u64,
     pub cues: u64,
+    /// Tracks whose cues were edited in TuneOx. Their TuneOx cues are kept and
+    /// rekordbox's cues for them aren't imported (and aren't counted in `cues`).
+    pub kept_tuneox_cues: u64,
     /// rekordbox cue kinds TuneOx doesn't map to a hot cue slot, with counts.
     /// They import as memory cues/loops and keep their raw kind.
     pub cues_with_unmapped_kind: BTreeMap<String, u64>,
@@ -208,8 +211,11 @@ pub(crate) fn import(
         track_ids.insert(&track.id, upserted.id);
 
         let cues = cues_by_track.remove(track.id.as_str()).unwrap_or_default();
-        report.cues += cues.len() as u64;
-        import.replace_cues(upserted.id, &cues)?;
+        if import.replace_cues(upserted.id, &cues)? {
+            report.cues += cues.len() as u64;
+        } else {
+            report.kept_tuneox_cues += 1;
+        }
         if let Some(grid) = grid {
             import.set_beat_grid(upserted.id, grid)?;
             report.beat_grids += 1;
