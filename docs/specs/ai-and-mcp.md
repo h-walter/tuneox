@@ -1,0 +1,268 @@
+# AI and MCP: an agent can do anything TuneOx can
+
+Status, 2026-12-09: proposal, for deciding. Nothing in it is built unless marked ✅.
+
+## The goal
+
+Anything a DJ can do in TuneOx, an AI agent can do too, from outside the app (Claude Desktop, Claude Code, any MCP client) and from an AI panel inside it. The agent takes on the tedious library work: finding missing artwork and putting it where every player shows it, fixing tags, sorting out duplicates, preparing a gig. The DJ keeps the final say over anything that changes the library, their files or a stick.
+
+The list below is long on purpose. Mark each item **yes / later / no**, and the decisions at the end settle the rest.
+
+## Where it stands
+
+- ✅ **83 commands, all exposed over MCP.** `tuneox mcp` serves the command registry over stdio (MCP 2026-07-28 and older clients). Each command has a JSON schema, a description written for models, and an effect (read, edit, playback, destructive, device write) that becomes MCP's read-only and destructive hints. Areas: library and search, playlists, tracks and tags, analysis, beat grids, decks and mixer, trash, USB sticks, history.
+- ✅ **The UI already goes through the same commands.** The desktop calls `run_command` for everything (`apps/desktop/src/api.ts`), so a feature in the UI is a command the agent can use. `docs/architecture.md` makes that a rule.
+- ❌ **The app and the agent don't share a live library.** The desktop and `tuneox mcp` each open the database file. Changes an agent makes don't show in the app until it reopens, and two writers can collide. `docs/architecture.md` already plans for the app to own the library and serve commands on a local socket (checklist I12). Most of what follows depends on this.
+- ❌ **No library-wide undo** (I11). Stick edits can be undone, library edits can't. An agent that edits 500 tracks has to be undoable in one step.
+- ❌ **TuneOx can't write into audio files.** `update_tracks` changes the library only. Artwork can be read (`get_artwork`) but not set, and USB export doesn't write artwork yet (`artwork_path: None`), so players show none.
+- ❌ **TuneOx can't reach the internet.** There's no HTTP client in the core, so there's no lookup, download or AI call.
+
+## Three ways in
+
+```
+ Claude Desktop / Claude Code / any MCP client        TuneOx app
+        │ stdio: `tuneox mcp`  (proxy)                 ├─ AI panel (agent loop in the core)
+        │ or HTTP: 127.0.0.1, token                    │
+        └──────────────► app's local socket ◄──────────┘
+                              │
+                     command registry (one list)
+                              │
+                     library, files, sticks, decks
+```
+
+1. **External MCP over stdio (✅ today, changes with I12).** `tuneox mcp` stays the way Claude Desktop and Claude Code start TuneOx. Once the app owns the library, it becomes a thin proxy to the running app, so an agent's edits show in the UI as they happen. When the app isn't running, it opens the library itself, as it does now.
+2. **External MCP over HTTP (new, off by default).** The running app also serves MCP over Streamable HTTP on `127.0.0.1` only, with a token shown in Settings, for clients that connect to a URL. It's never reachable from the network unless a later decision says so.
+3. **The AI panel (new).** A panel in the app where you paste an Anthropic API key and talk to an agent. It runs in the core, calling the same commands directly with no MCP hop. The key stays in the macOS Keychain and never reaches the web view.
+
+Settings gets a **Connect to Claude** section: one button each for Claude Desktop and Claude Code that adds TuneOx as an MCP server (for Claude Code that's `claude mcp add tuneox -- tuneox mcp`). It also shows the HTTP address and token when that's on.
+
+## The AI panel
+
+**What it looks like**
+- A side panel, toggled from the toolbar, docked beside the track list.
+- A chat with streaming replies. Each tool call shows as a small line you can expand, for example "Searched 1,204 tracks without artwork".
+- It knows what you're looking at: the open playlist or stick and the selected tracks go in with each message, so "fix the artwork on these" works.
+- Recipe buttons for common jobs: *Find missing artwork*, *Clean up tags*, *Find duplicates*, *Prep a gig*, *What did I play last weekend?*
+- Results can land in the track list. "Show me tracks over 128 BPM I haven't played this year" opens a temporary view the agent filled, which you can keep as a playlist.
+- A running cost line for the chat (tokens and dollars), with a budget per job.
+
+**How changes are approved** (this follows the commands' effects)
+
+| Effect | In the panel |
+|---|---|
+| Read | Runs right away. |
+| Edit (library) | Collected into a **change set**: a table of before and after (tags, artwork thumbnails, playlist changes). Apply all, apply some, or discard. Applying is one undo step. An "apply without asking" switch per chat for trusted jobs. |
+| Writes to audio files (tags, artwork) | Always in a change set, with a backup of each file's old tags kept for undo. |
+| Destructive, device writes (empty trash, export to a stick) | Always asks, every time. |
+| Downloads | Only from the agent's searches and sites on an allow list (decision 6). Images are checked before they're kept. |
+| Playback | Allowed only when you've switched on "agent may control the decks". |
+
+Every applied change set goes in an **agent log** (what, when, which chat), and each one can be undone.
+
+**Built on the Claude API**
+- **Model:** Claude Opus 5.5 (`claude-opus-5-5`) by default, with a picker for Sonnet 5.5 (cheaper) and Haiku 5.5 (bulk work). Effort `medium` for chat, `high` for big jobs.
+- **Who runs the loop:** the app (Messages API with tool use). The tools act on the local library and files, so the app runs them itself. Rust has no official Anthropic SDK, so the core calls the HTTP API directly. That keeps the key out of the web view and lets `tuneox agent "…"` run the same agent from the command line.
+- **Web search and web fetch** (`web_search_20260209`, `web_fetch_20260209`) are Anthropic's own server tools. Artwork and metadata lookups use them with nothing extra for us to host.
+- **Tool search** (`tool_search_tool_bm25_20251119`, with `defer_loading` on rarely used tools) keeps 150-plus tools from filling the context. About 20 core tools always load, and the rest are found when needed.
+- **Prompt caching** on tools and instructions. The tool list must keep the same order on every request, or the cache never hits.
+- **Task budgets** cap the tokens one job can spend, so "fix all artwork" can't run away with the bill.
+- **Refusals:** the server-side fallback is on, and the panel shows a clear message when a request is declined.
+- **Other MCP servers** (later): the API's MCP connector can attach remote MCP servers to a chat (Discogs, Beatport and similar) with no code in TuneOx.
+
+**Privacy:** the panel sends track metadata, file names and the tool results it asks for. It never sends audio. A setting can leave out file paths.
+
+## Example job: missing artwork, start to finish
+
+You say *"Lots of my tracks have no artwork. Find it and put it in properly."* The agent:
+
+1. **Counts what's missing:** `search_tracks` with a new `has_artwork: false` filter, grouped by album (or by artist and title for singles), so a 12-track album is one lookup, not 12.
+2. **Looks for candidates**, best source first:
+   - `lookup_artwork` (new): MusicBrainz then Cover Art Archive (free, by artist and album), the iTunes Search API (free, good for commercial releases), and Discogs (with a token).
+   - **SoundCloud and Bandcamp rips.** Many of your files are named like `scloudsave.com - Artist - Title`. For those, web search finds the SoundCloud or Bandcamp page, and the page's own cover image is the right one.
+   - Web search as the last resort.
+3. **Stages them:** `stage_artwork(track_ids, url)` (new) downloads each image, checks it's a real JPEG or PNG, at least 500 px and roughly square, then adds it to the change set. It doesn't touch any file yet.
+4. **You review a grid:** each track's current art (empty) next to the proposed one, with the source and how sure the agent is. Low-confidence matches are flagged. You untick any that are wrong.
+5. **Apply:** `set_artwork` (new) writes the image into the file itself (ID3 `APIC` for MP3, FLAC `PICTURE`, MP4 `covr`, AIFF/WAV ID3 chunk) after backing up the old tags. It also updates TuneOx's artwork cache, so rekordbox, Apple Music, Finder and TuneOx all see it.
+6. **On the players:** the next USB export writes the artwork onto the stick, in the Device Library and in OneLibrary, so it comes up on the CDJs and XDJs. Export doesn't do that yet (see below).
+7. **Report:** "Added artwork to 214 tracks. 31 found nothing (list). 9 skipped by you."
+
+New pieces this needs: tag writing (decision 3), an HTTP client in the core, `lookup_artwork`, `stage_artwork`, `set_artwork` (checklist L09 already names it), artwork in USB export, change sets and undo.
+
+## Everything it should be able to do
+
+✅ have · 🟡 partly · ➕ new. IDs are for marking up; checklist IDs are in brackets.
+
+### A. Library and search
+| ID | Capability | |
+|---|---|---|
+| A01 | Library summary, counts by genre, key, BPM range and file type | 🟡 counts only |
+| A02 | Search with any filter: text, BPM range, compatible keys, genre, rating, colour, date added, play count, has artwork, analysed, file type, missing file | 🟡 text, BPM, key, genre, playlist |
+| A03 | Saved queries and smart playlists from rules | ➕ |
+| A04 | Library stats for the agent: BPM histogram, key spread, top artists and labels, growth over time | ➕ |
+| A05 | "Tracks like this one": related tracks by key, BPM, genre, artist, label [B04] | ➕ |
+| A06 | Ask in plain words ("melodic techno around 124 I haven't played") and get a view | ➕ (agent + A02) |
+
+### B. Tags and metadata
+| ID | Capability | |
+|---|---|---|
+| B01 | Edit tags in the library, in bulk | ✅ `update_tracks` |
+| B02 | Write tags into the audio files, with a backup and undo | ➕ |
+| B03 | Read a file's tags and show where they differ from the library | ➕ |
+| B04 | Clean-up suggestions: artist casing, "feat." style, strip `(Official Audio)`, `[PREMIERE]`, `scloudsave.com -`, stray track numbers | ➕ |
+| B05 | Fill missing fields from the file name | ➕ |
+| B06 | Fill missing album, label, year, genre and ISRC from MusicBrainz, Discogs, Bandcamp and Beatport | ➕ |
+| B07 | Genre audit: map messy genres onto your own list, find tracks without one | ➕ |
+| B08 | Rename and move files to a pattern (`Artist - Title.ext`), with the library following | ➕ |
+| B09 | Ratings, colours, comments, My Tag in bulk | 🟡 depends on fields |
+
+### C. Artwork
+| ID | Capability | |
+|---|---|---|
+| C01 | Read a track's artwork | ✅ `get_artwork` |
+| C02 | Find tracks without artwork, grouped by album | ➕ |
+| C03 | Look up candidates (Cover Art Archive, iTunes, Discogs, SoundCloud, Bandcamp, web) | ➕ |
+| C04 | Download, check and stage an image for review | ➕ |
+| C05 | Set artwork: embed in the file, update the cache, undoable [L09] | ➕ |
+| C06 | Same artwork for every track on an album | ➕ |
+| C07 | Replace low-resolution artwork (under 500 px) | ➕ |
+| C08 | Export artwork to sticks (Device Library and OneLibrary) | ➕ |
+
+### D. Analysis
+| ID | Capability | |
+|---|---|---|
+| D01 | Analyse, check progress, cancel | ✅ |
+| D02 | Re-analyse a selection, with BPM range and key notation preferences | 🟡 |
+| D03 | Loudness and auto-gain across the library | 🟡 analysed, not exposed as a job |
+| D04 | Energy, mood and vocal presence per track | ➕ |
+| D05 | Phrase and section map (intro, drop, breakdown, outro) | ➕ |
+| D06 | Find bad analysis: BPM double or half against the genre's normal range, low key confidence | ➕ |
+
+### E. Cues and beat grids
+| ID | Capability | |
+|---|---|---|
+| E01 | Grid edits: downbeat, shift, BPM, double, halve | ✅ |
+| E02 | Set hot and memory cues directly (today it's through a deck) | 🟡 |
+| E03 | Automatic cues from rules: first downbeat, drop, last phrase before outro [C08] | ➕ |
+| E04 | Cue templates applied to a selection (A = first beat, B = drop, colours, names) | ➕ |
+| E05 | Cue audit: tracks with no cues, cues off the grid, duplicate cues | ➕ |
+| E06 | Copy cues between duplicate copies of a track | ➕ |
+
+### F. Playlists and set building
+| ID | Capability | |
+|---|---|---|
+| F01 | Create, rename, move, delete, merge, reorder, set tracks | ✅ |
+| F02 | Build a set: start and end BPM, key path, energy curve, length | ➕ |
+| F03 | Score a transition between two tracks; suggest the next track | ➕ |
+| F04 | Playlist from a pasted tracklist (text, a screenshot of one, a 1001Tracklists or Spotify link) matched to your library, with what's missing | ➕ |
+| F05 | Sort a playlist by key path, BPM or energy | ➕ |
+| F06 | Remove duplicates from a playlist; find tracks in no playlist | ➕ |
+| F07 | Export a playlist as M3U, a text tracklist, or rekordbox XML | ➕ [M06] |
+
+### G. History and stats
+| ID | Capability | |
+|---|---|---|
+| G01 | Bring history home from sticks; list and read sessions | ✅ |
+| G02 | Most played, never played, not played since… | 🟡 play counts exist |
+| G03 | A session as a tracklist (text, CUE sheet) to post | ➕ |
+| G04 | Playlist from a session | ➕ |
+| G05 | Count plays inside TuneOx too | ➕ [B09] |
+
+### H. Collection health
+| ID | Capability | |
+|---|---|---|
+| H01 | Add files and folders; trash and restore | ✅ |
+| H02 | Missing files: find them, and relocate by searching folders | ➕ |
+| H03 | Duplicates: same audio, same tags, different quality; pick a keeper | ➕ |
+| H04 | Audio files on disk that aren't in the library | ➕ |
+| H05 | Watch folders: new downloads come in by themselves | ➕ |
+| H06 | Formats your players can't play (FLAC on an older CDJ), with conversion | ➕ |
+| H07 | Library backup and restore | ➕ |
+
+### I. USB sticks and players
+| ID | Capability | |
+|---|---|---|
+| I01 | List sticks, read both formats as one, export, edit playlists, undo | ✅ |
+| I02 | History home | ✅ |
+| I03 | Export preview: what will be copied, removed and replaced, before anything is written [U05] | ➕ |
+| I04 | Compare a stick with the library: what's missing, what's out of date | ➕ |
+| I05 | Cue changes and playlists made on players coming home | 🟡 in progress |
+| I06 | Space check and "will it fit" | ➕ |
+| I07 | Player settings on the stick (MYSETTING) [U06] | ➕ |
+
+### J. Import and other apps
+| ID | Capability | |
+|---|---|---|
+| J01 | rekordbox library import | ✅ |
+| J02 | rekordbox XML in and out [M06] | ➕ |
+| J03 | Serato, Traktor, Engine DJ import | ➕ |
+| J04 | Apple Music, Spotify, Beatport, SoundCloud playlist import (matched to your files, with what you don't own) | ➕ |
+
+### K. Decks and playback
+| ID | Capability | |
+|---|---|---|
+| K01 | Load, play, cue, loop, sync, tempo, hot cues, mixer | ✅ |
+| K02 | Preview a part of a track ("play me the drop") | 🟡 preview exists |
+| K03 | What's playing and what's coming up | 🟡 `player_status` |
+| K04 | Automix and mix recording, controlled by the agent | ➕ |
+
+### L. Listening for the agent
+| ID | Capability | |
+|---|---|---|
+| L01 | Waveform data | ✅ `get_waveform` |
+| L02 | A short text summary of a track's sound: energy curve, sections, vocals, key confidence | ➕ |
+| L03 | Similar-sounding tracks from audio embeddings, all local [B05] | ➕ |
+
+### M. Driving the app
+| ID | Capability | |
+|---|---|---|
+| M01 | Open a playlist, stick or view; select tracks; show results in the track list | ➕ |
+| M02 | Show a message or change-set review to the user | ➕ |
+| M03 | Undo and redo, list recent changes [I11] | ➕ |
+| M04 | Read and change settings | ➕ |
+| M05 | Follow changes live (`subscribe_events`) [I12] | ➕ |
+
+### N. Agent plumbing
+| ID | Capability | |
+|---|---|---|
+| N01 | Long jobs with progress and cancel | 🟡 progress exists |
+| N02 | `dry_run` on every bulk edit | 🟡 some commands |
+| N03 | Change sets: stage, review, apply, discard, undo | ➕ |
+| N04 | Agent log | ➕ |
+| N05 | MCP resources: the library, a playlist, a track as readable resources | ➕ (architecture says yes) |
+| N06 | MCP prompts: the recipes as prompts any MCP client lists | ➕ |
+| N07 | Batching: one call for 1,000 tracks, not 1,000 calls | 🟡 |
+| N08 | Network allow list and download checks | ➕ |
+
+A rekordbox MCP server is already installed here (reklawdbox). Several of its tools match items above and are worth matching or beating: duplicate, broken-link and orphan-file scans, tag normalisation suggestions, genre audit, Discogs, MusicBrainz and Bandcamp lookups, cover art embedding, set building and transition scoring, and its "preview changes, then write" flow, which is the same idea as change sets.
+
+## Keeping the MCP complete as TuneOx grows
+
+1. **One list, generated everywhere.** The command registry stays the only definition. MCP tools, the AI panel's tools and the CLI all come from it, so a new command shows up everywhere with no extra work. (True today for MCP and the CLI.)
+2. **No UI-only features.** The UI calls only `run_command`. A review check fails a change that adds a Tauri command outside the registry.
+3. **Tests over the catalog**, in CI:
+   - every command appears in `tools/list` with a schema, a description and its effect hints;
+   - every description passes a short lint (says what it returns, names its units, mentions `dry_run` where there is one);
+   - a generated `docs/mcp-tools.md` must match the registry, so the diff shows each change to what agents see.
+4. **The parity checklist names commands.** `scripts/parity_check.py` already lists checklist commands that don't exist yet. That's the MCP to-do list.
+5. **Agent evals** (decision 9). A small set of real jobs ("add artwork to these 10 tracks", "build a 60-minute set from this playlist", "find the duplicates") run against a fixture library through the panel's agent, with checks on the result. They run on demand or nightly with the API key secret, and catch a renamed field or vague description before users do. Each run costs a little money.
+
+## Suggested order
+
+1. **Foundations:** the app owns the library and serves commands on a socket (I12), library undo (I11), change sets, an HTTP client, tag writing.
+2. **Depth where it pays:** artwork (C), tag clean-up and lookups (B), collection health (H), export preview (I03), MCP resources and prompts.
+3. **AI panel, first version:** key in the Keychain, chat, streaming, tool-call lines, change-set review, web search and fetch, the artwork and clean-up recipes, a cost line.
+4. **DJ intelligence:** set building and transitions (F02, F03), auto cues (E03), audio summaries (L02), tracklist import (F04).
+5. **Reach:** HTTP MCP, other MCP servers in the panel, agent evals in CI, other apps' imports.
+
+## Decisions to make
+
+1. **Which items above:** mark each yes, later or no.
+2. **AI provider:** Claude only (Opus 5.5 by default), or also other providers and local models (Ollama)? Claude only is far less to build and test.
+3. **Writing into audio files:** may TuneOx change your files' tags and artwork (with backups), or only its own library? Writing into the files is what makes artwork show in every app, and it needs a tag-writing library (for example `lofty`).
+4. **Approvals:** review every change set (safe, slower), or allow "apply without asking" per chat?
+5. **Who runs the agent:** in the app's core (recommended: key in the Keychain, the same agent from the CLI), or in the web view with Anthropic's TypeScript SDK (quicker to start, but the key lives in the UI)?
+6. **Downloads:** any site the agent finds, or only an allow list (Cover Art Archive, iTunes, Discogs, SoundCloud, Bandcamp, Beatport)?
+7. **HTTP MCP:** build it, and off or on by default?
+8. **Costs:** a default budget per job, and a monthly warning?
+9. **Agent evals:** run them in CI with the API key secret (costs a little per run), or only by hand?
+10. **What first:** the artwork job end to end as the first slice (it touches nearly every foundation), or the foundations first?
