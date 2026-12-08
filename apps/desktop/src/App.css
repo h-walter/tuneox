@@ -827,6 +827,28 @@ body.dragging-track [data-track-drop="row"]:hover {
   outline: none;
 }
 
+/* Only while dragging tracks: a target that makes a new playlist from them. */
+.tree-drop-new {
+  display: none;
+  margin: 6px 12px;
+  padding: 10px;
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  color: var(--muted);
+  text-align: center;
+  font-size: 12px;
+}
+
+body.dragging-track .tree-drop-new {
+  display: block;
+}
+
+body.dragging-track .tree-drop-new:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: #fff;
+}
+
 /* Artwork */
 
 .artwork {

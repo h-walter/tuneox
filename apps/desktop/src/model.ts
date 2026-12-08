@@ -260,3 +260,9 @@ export function reorderTarget(moved: number[], target: number): number {
   const down = target > Math.min(...moved);
   return before + (down && !movedSet.has(target) ? 1 : 0);
 }
+
+/** A playlist's total length: "54 min", "1 h 12 min". */
+export function formatLength(secs: number): string {
+  const minutes = Math.round(secs / 60);
+  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+}

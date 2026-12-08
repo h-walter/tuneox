@@ -9,14 +9,14 @@ import {
   type Progress,
   type UsbLibrary,
 } from "./api";
-import { matcher, reorderTarget, sortItems, toRow, type ColumnId, type Item, type Sort, type TrackRow } from "./model";
+import { formatLength, itemKey, matcher, reorderTarget, sortItems, toRow, type ColumnId, type Item, type Sort, type TrackRow } from "./model";
 import { Sidebar, type PlaylistEdits, type View } from "./components/Sidebar";
 import { TrackTable } from "./components/TrackTable";
 import { TrackDetail } from "./components/TrackDetail";
 import { DualPlayer } from "./components/decks/DualPlayer";
 import { Splitter } from "./components/Splitter";
-import { Toasts, TrackMenu, type MenuRequest } from "./components/decks/Overlays";
-import { loadToFreeDeck, setQuantizeValue, setSyncPhase } from "./decks/actions";
+import { ContextMenu, Dialog, Toasts, type MenuItem } from "./components/decks/Overlays";
+import { loadToFreeDeck, loadTrack, setQuantizeValue, setSyncPhase } from "./decks/actions";
 import { beginTrackDrag, setTrackDropHandler } from "./decks/drag";
 import { useDeckEngine, useSettings } from "./decks/hooks";
 import { useDeckKeys } from "./decks/keyboard";
@@ -56,7 +56,12 @@ export default function App() {
   const [importing, setImporting] = useState<Progress | "starting" | null>(null);
   const [lastImport, setLastImport] = useState<ImportReport | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
-  const [menu, setMenu] = useState<MenuRequest | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [ask, setAsk] = useState<
+    | { kind: "new"; trackIds: number[] }
+    | { kind: "dupes"; playlist: Playlist; trackIds: number[]; dupes: number }
+    | null
+  >(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const [devices, setDevices] = useState<Device[]>([]);
   const [usb, setUsb] = useState<{ path: string; library: UsbLibrary } | null>(null);
@@ -175,12 +180,41 @@ export default function App() {
     },
   };
 
+  // Adding tracks to a playlist: asks first when some are already in it.
+  const addTracks = useCallback(
+    async (playlistId: number, trackIds: number[], skipCheck = false) => {
+      const playlist = playlists.find((p) => p.id === playlistId);
+      if (!playlist) return;
+      if (!skipCheck) {
+        const existing = await attempt(api.playlistTrackIds(playlistId));
+        if (existing === null) return;
+        const have = new Set(existing);
+        const dupes = trackIds.filter((id) => have.has(id)).length;
+        if (dupes > 0) {
+          setAsk({ kind: "dupes", playlist, trackIds, dupes });
+          return;
+        }
+      }
+      const r = await attempt(api.addToPlaylist(playlistId, trackIds));
+      if (r) afterEdit(r);
+    },
+    [playlists, attempt, afterEdit],
+  );
+  const newPlaylistWith = async (name: string, trackIds: number[]) => {
+    const created = await attempt(api.createPlaylist(name, null, false));
+    if (!created) return;
+    const r = await attempt(api.addToPlaylist(created.id, trackIds));
+    await afterEdit(r ?? undefined);
+  };
+
   // A track dropped on a sidebar playlist is added to its end; dropped on a row
   // of the open playlist it came from, it moves there.
   useEffect(() => {
     setTrackDropHandler((trackIds, target, from) => {
       if (target.trackDrop === "playlist") {
-        attempt(api.addToPlaylist(Number(target.playlistId), trackIds)).then((r) => r && afterEdit(r));
+        addTracks(Number(target.playlistId), trackIds);
+      } else if (target.trackDrop === "new") {
+        setAsk({ kind: "new", trackIds });
       } else if (target.trackDrop === "row" && from && from.playlistId === openPlaylist) {
         const to = reorderTarget(from.positions, Number(target.position));
         attempt(api.reorderPlaylist(from.playlistId, from.positions, to)).then((r) => {
@@ -192,7 +226,7 @@ export default function App() {
       }
     });
     return () => setTrackDropHandler(null);
-  }, [attempt, afterEdit, openPlaylist]);
+  }, [attempt, afterEdit, addTracks, openPlaylist]);
 
   // Delete or Backspace takes the selected tracks out of the open playlist.
   useEffect(() => {
@@ -201,17 +235,22 @@ export default function App() {
       if (!editablePlaylist || openPlaylist === null || selectedKeys.size === 0) return;
       // Only while the track list has focus; the sidebar has its own Delete.
       if (!(e.target as HTMLElement).closest(".table-body")) return;
-      const positions = [...selectedKeys].map((key) => Number(key.split(":")[1]) - 1);
       e.preventDefault();
-      attempt(api.removeFromPlaylist(openPlaylist, positions)).then((r) => {
-        if (!r) return;
-        afterEdit(r);
-        setSelectedKeys(new Set());
-      });
+      removeSelected.current();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [attempt, afterEdit, openPlaylist, editablePlaylist, selectedKeys]);
+  }, [openPlaylist, editablePlaylist, selectedKeys]);
+  const removeSelected = useRef(() => {});
+  removeSelected.current = () => {
+    if (openPlaylist === null) return;
+    const positions = [...selectedKeys].map((key) => Number(key.split(":")[1]) - 1);
+    attempt(api.removeFromPlaylist(openPlaylist, positions)).then((r) => {
+      if (!r) return;
+      afterEdit(r);
+      setSelectedKeys(new Set());
+    });
+  };
 
   // Sticks come and go; listing /Volumes is cheap, so poll.
   // ponytail: 3 s polling; a mount-event watcher if this ever shows up in a profile.
@@ -344,6 +383,40 @@ export default function App() {
           : `${deviceName} › ${usb?.library.playlists.find((p) => p.id === view.playlist)?.name ?? ""}`
         : "Collection";
   const empty = loading === null && tracks.size === 0 && !onDevice;
+
+  // Right-click on tracks: acts on the whole selection, in view order.
+  const trackMenuItems = (): MenuItem[] => {
+    const chosen = base.filter((item) => selectedKeys.has(itemKey(item))).map((item) => item.row.id);
+    if (chosen.length === 0) return [];
+    const plural = chosen.length > 1 ? ` (${chosen.length})` : "";
+    const targets: MenuItem[] = [];
+    const walk = (parent: number | null, depth: number) => {
+      for (const p of playlists.filter((x) => x.parent_id === parent)) {
+        if (p.kind === "folder") {
+          targets.push({ label: p.name, disabled: true, indent: depth, onSelect: () => {} });
+          walk(p.id, depth + 1);
+        } else if (p.kind === "playlist") {
+          targets.push({ label: p.name, indent: depth, onSelect: () => addTracks(p.id, chosen) });
+        }
+      }
+    };
+    walk(null, 0);
+    const items: MenuItem[] = [
+      { label: "Load to Deck A", onSelect: () => loadTrack(1, chosen[0]) },
+      { label: "Load to Deck B", onSelect: () => loadTrack(2, chosen[0]) },
+    ];
+    if (onDevice) return items;
+    items.push(
+      { label: `Add to playlist${plural}`, onSelect: () => {}, submenu: targets },
+      { label: `New playlist from selection${plural}…`, onSelect: () => setAsk({ kind: "new", trackIds: chosen }) },
+    );
+    if (editablePlaylist) {
+      items.push({ label: `Remove from playlist${plural}`, danger: true, onSelect: () => removeSelected.current() });
+    }
+    return items;
+  };
+  const playlistLength =
+    view.kind === "playlist" ? formatLength(base.reduce((sum, item) => sum + (item.row.duration_secs ?? 0), 0)) : null;
 
   return (
     <div className="app">
@@ -479,12 +552,17 @@ export default function App() {
             <>
               <div className="view-title">
                 <h1>{title}</h1>
+                {playlistLength && (
+                  <span className="muted">
+                    {base.length.toLocaleString()} {base.length === 1 ? "track" : "tracks"} · {playlistLength}
+                  </span>
+                )}
                 {onDevice && (
                   <span className="muted">
                     {usb ? "Drag a track to a deck, or double-click it. The stick is only read." : "Reading the stick…"}
                   </span>
                 )}
-                {!onDevice && lastImport && (
+                {!onDevice && !playlistLength && lastImport && (
                   <span className="muted">
                     Imported {lastImport.tracks.found.toLocaleString()} tracks, {lastImport.playlists.found} playlists and{" "}
                     {lastImport.cues.toLocaleString()} cues in {(lastImport.elapsed_ms / 1000).toFixed(1)} s
@@ -516,7 +594,7 @@ export default function App() {
                 }
                 dropRows={reorderable}
                 onRowDoubleClick={loadToFreeDeck}
-                onRowContextMenu={(trackId, x, y) => setMenu({ trackId, x, y })}
+                onRowContextMenu={(_trackId, x, y) => setMenu({ x, y })}
               />
             </>
           )}
@@ -528,7 +606,51 @@ export default function App() {
           </>
         )}
       </div>
-      {menu && <TrackMenu request={menu} onClose={closeMenu} />}
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={trackMenuItems()} onClose={closeMenu} />}
+      {ask?.kind === "new" && (
+        <Dialog
+          title={`New playlist with ${ask.trackIds.length} ${ask.trackIds.length === 1 ? "track" : "tracks"}`}
+          initial="New playlist"
+          confirmLabel="Create"
+          onCancel={() => setAsk(null)}
+          onSubmit={(name) => {
+            setAsk(null);
+            newPlaylistWith(name, ask.trackIds);
+          }}
+        />
+      )}
+      {ask?.kind === "dupes" && (
+        <Dialog
+          title={`Already in "${ask.playlist.name}"`}
+          message={
+            ask.dupes === ask.trackIds.length
+              ? ask.dupes === 1
+                ? "This track is already in the playlist."
+                : `All ${ask.dupes} tracks are already in the playlist.`
+              : `${ask.dupes} of ${ask.trackIds.length} tracks are already in the playlist.`
+          }
+          confirmLabel={ask.dupes === ask.trackIds.length ? "Add anyway" : "Skip those"}
+          altLabel={ask.dupes === ask.trackIds.length ? undefined : "Add all"}
+          onAlt={() => {
+            setAsk(null);
+            addTracks(ask.playlist.id, ask.trackIds, true);
+          }}
+          onCancel={() => setAsk(null)}
+          onSubmit={async () => {
+            setAsk(null);
+            if (ask.dupes === ask.trackIds.length) {
+              addTracks(ask.playlist.id, ask.trackIds, true);
+              return;
+            }
+            const existing = new Set((await attempt(api.playlistTrackIds(ask.playlist.id))) ?? []);
+            addTracks(
+              ask.playlist.id,
+              ask.trackIds.filter((id) => !existing.has(id)),
+              true,
+            );
+          }}
+        />
+      )}
       <Toasts />
     </div>
   );

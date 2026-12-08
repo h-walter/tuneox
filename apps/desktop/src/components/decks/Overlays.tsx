@@ -1,7 +1,6 @@
-// App-level overlays for the decks: toasts and the track context menu.
+// App-level overlays: toasts, right-click menus and prompts.
 
 import { useEffect } from "react";
-import { loadTrack } from "../../decks/actions";
 import { useToasts } from "../../decks/hooks";
 import { dismissToast } from "../../decks/toast";
 
@@ -18,18 +17,60 @@ export function Toasts() {
   );
 }
 
-export interface MenuRequest {
-  trackId: number;
-  x: number;
-  y: number;
-}
-
 export interface MenuItem {
   label: string;
   onSelect: () => void;
   danger?: boolean;
   /** Keep the menu open after selecting (e.g. a "click again to confirm"). */
   keepOpen?: boolean;
+  /** Shown greyed out, not clickable (e.g. a folder heading in a list of playlists). */
+  disabled?: boolean;
+  /** Indent levels, for a tree. */
+  indent?: number;
+  /** Opens to the side on hover instead of running `onSelect`. */
+  submenu?: MenuItem[];
+}
+
+function MenuButtons({ items, onClose }: { items: MenuItem[]; onClose: () => void }) {
+  return items.map((item, i) =>
+    item.submenu ? (
+      <div
+        key={`${i}:${item.label}`}
+        className="has-submenu"
+        role="menuitem"
+        aria-haspopup="menu"
+        onMouseDown={(e) => e.stopPropagation()}
+      >
+        <span>{item.label}</span>
+        <span aria-hidden>▸</span>
+        <div className="context-menu submenu" role="menu">
+          {item.submenu.length === 0 ? (
+            <button type="button" disabled>
+              No playlists
+            </button>
+          ) : (
+            <MenuButtons items={item.submenu} onClose={onClose} />
+          )}
+        </div>
+      </div>
+    ) : (
+      <button
+        key={`${i}:${item.label}`}
+        type="button"
+        role="menuitem"
+        className={item.danger ? "danger" : undefined}
+        disabled={item.disabled}
+        style={item.indent ? { paddingLeft: 12 + item.indent * 12 } : undefined}
+        onMouseDown={(e) => e.stopPropagation()}
+        onClick={() => {
+          item.onSelect();
+          if (!item.keepOpen) onClose();
+        }}
+      >
+        {item.label}
+      </button>
+    ),
+  );
 }
 
 /** A right-click menu at (x, y). Any click elsewhere, Escape or scrolling closes it. */
@@ -53,37 +94,14 @@ export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; it
   const left = Math.min(x, window.innerWidth - 200);
   const top = Math.min(y, window.innerHeight - 30 * items.length - 10);
   return (
-    <div className="context-menu" role="menu" style={{ left, top }} onContextMenu={(e) => e.preventDefault()}>
-      {items.map((item) => (
-        <button
-          key={item.label}
-          type="button"
-          role="menuitem"
-          className={item.danger ? "danger" : undefined}
-          onMouseDown={(e) => e.stopPropagation()}
-          onClick={() => {
-            item.onSelect();
-            if (!item.keepOpen) onClose();
-          }}
-        >
-          {item.label}
-        </button>
-      ))}
+    <div
+      className={`context-menu${left > window.innerWidth - 420 ? " flip-submenus" : ""}`}
+      role="menu"
+      style={{ left, top }}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      <MenuButtons items={items} onClose={onClose} />
     </div>
-  );
-}
-
-export function TrackMenu({ request, onClose }: { request: MenuRequest; onClose: () => void }) {
-  return (
-    <ContextMenu
-      x={request.x}
-      y={request.y}
-      onClose={onClose}
-      items={[
-        { label: "Load to Deck A", onSelect: () => loadTrack(1, request.trackId) },
-        { label: "Load to Deck B", onSelect: () => loadTrack(2, request.trackId) },
-      ]}
-    />
   );
 }
 
@@ -94,6 +112,8 @@ export function Dialog({
   initial,
   confirmLabel,
   danger,
+  altLabel,
+  onAlt,
   onSubmit,
   onCancel,
 }: {
@@ -102,6 +122,9 @@ export function Dialog({
   initial?: string;
   confirmLabel: string;
   danger?: boolean;
+  /** A third choice, between Cancel and the confirm button. */
+  altLabel?: string;
+  onAlt?: () => void;
   onSubmit: (value: string) => void;
   onCancel: () => void;
 }) {
@@ -133,6 +156,11 @@ export function Dialog({
           <button type="button" onClick={onCancel}>
             Cancel
           </button>
+          {altLabel && (
+            <button type="button" onClick={onAlt}>
+              {altLabel}
+            </button>
+          )}
           <button type="submit" className={danger ? "danger" : "primary"} autoFocus={initial === undefined}>
             {confirmLabel}
           </button>
