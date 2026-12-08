@@ -73,7 +73,7 @@ export function ExportDialog({
 
   return (
     <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && !running && onClose()}>
-      <div className="dialog" role="dialog" aria-label="Export to USB">
+      <div className="dialog export-dialog" role="dialog" aria-label="Export to USB">
         <h2>Export to USB</h2>
         {report ? (
           <>
