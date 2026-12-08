@@ -9,15 +9,15 @@ import {
   type Progress,
   type UsbLibrary,
 } from "./api";
-import { matcher, sortItems, toRow, type ColumnId, type Item, type Sort, type TrackRow } from "./model";
-import { Sidebar, type View } from "./components/Sidebar";
+import { matcher, reorderTarget, sortItems, toRow, type ColumnId, type Item, type Sort, type TrackRow } from "./model";
+import { Sidebar, type PlaylistEdits, type View } from "./components/Sidebar";
 import { TrackTable } from "./components/TrackTable";
 import { TrackDetail } from "./components/TrackDetail";
 import { DualPlayer } from "./components/decks/DualPlayer";
 import { Splitter } from "./components/Splitter";
 import { Toasts, TrackMenu, type MenuRequest } from "./components/decks/Overlays";
 import { loadToFreeDeck, setQuantizeValue, setSyncPhase } from "./decks/actions";
-import { beginTrackDrag } from "./decks/drag";
+import { beginTrackDrag, setTrackDropHandler } from "./decks/drag";
 import { useDeckEngine, useSettings } from "./decks/hooks";
 import { useDeckKeys } from "./decks/keyboard";
 import { settings as deckSettings, type QuantizeValue } from "./decks/settings";
@@ -51,6 +51,7 @@ export default function App() {
   const deferredQuery = useDeferredValue(query);
   const [sort, setSort] = useState<Sort | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const [importing, setImporting] = useState<Progress | "starting" | null>(null);
   const [lastImport, setLastImport] = useState<ImportReport | null>(null);
@@ -107,6 +108,79 @@ export default function App() {
       current = false;
     };
   }, [view]);
+
+  // Playlist edits: each refreshes the tree (counts change) and the open playlist.
+  const openPlaylist = view.kind === "playlist" ? view.id : null;
+  // Only plain playlists take hand-ordered tracks; smart ones are rules.
+  const editablePlaylist = playlists.some((p) => p.id === openPlaylist && p.kind === "playlist");
+  const reorderable = editablePlaylist && !sort && !deferredQuery;
+  const afterEdit = useCallback(
+    async (tracksOf?: { playlist: { id: number }; track_ids: number[] }) => {
+      if (tracksOf && tracksOf.playlist.id === openPlaylist) setPlaylistIds(tracksOf.track_ids);
+      setPlaylists(await api.playlists());
+    },
+    [openPlaylist],
+  );
+  const attempt = useCallback(
+    <T,>(edit: Promise<T>) =>
+      edit.catch((e) => {
+        setError(String(e));
+        return null;
+      }),
+    [],
+  );
+  const edits: PlaylistEdits = {
+    create: async (parent, folder) => {
+      const created = await attempt(api.createPlaylist(folder ? "New folder" : "New playlist", parent, folder));
+      await afterEdit();
+      return created?.id ?? null;
+    },
+    rename: (id, name) => attempt(api.renamePlaylist(id, name)).then(() => afterEdit()),
+    move: (id, parent, position) => attempt(api.movePlaylist(id, parent, position)).then(() => afterEdit()),
+    remove: (id) =>
+      attempt(api.deletePlaylist(id)).then(async () => {
+        const remaining = await api.playlists();
+        setPlaylists(remaining);
+        if (openPlaylist !== null && !remaining.some((p) => p.id === openPlaylist)) setView({ kind: "collection" });
+      }),
+  };
+
+  // A track dropped on a sidebar playlist is added to its end; dropped on a row
+  // of the open playlist it came from, it moves there.
+  useEffect(() => {
+    setTrackDropHandler((trackIds, target, from) => {
+      if (target.trackDrop === "playlist") {
+        attempt(api.addToPlaylist(Number(target.playlistId), trackIds)).then((r) => r && afterEdit(r));
+      } else if (target.trackDrop === "row" && from && from.playlistId === openPlaylist) {
+        const to = reorderTarget(from.positions, Number(target.position));
+        attempt(api.reorderPlaylist(from.playlistId, from.positions, to)).then((r) => {
+          if (!r) return;
+          afterEdit(r);
+          // The moved entries are now at to, to + 1, …: keep them selected.
+          setSelectedKeys(new Set(from.positions.map((_, i) => `${r.track_ids[to + i]}:${to + i + 1}`)));
+        });
+      }
+    });
+    return () => setTrackDropHandler(null);
+  }, [attempt, afterEdit, openPlaylist]);
+
+  // Delete or Backspace takes the selected tracks out of the open playlist.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Delete" && e.key !== "Backspace") return;
+      if (!editablePlaylist || openPlaylist === null || selectedKeys.size === 0) return;
+      if ((e.target as HTMLElement).closest("input, textarea, [contenteditable]")) return;
+      const positions = [...selectedKeys].map((key) => Number(key.split(":")[1]) - 1);
+      e.preventDefault();
+      attempt(api.removeFromPlaylist(openPlaylist, positions)).then((r) => {
+        if (!r) return;
+        afterEdit(r);
+        setSelectedKeys(new Set());
+      });
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [attempt, afterEdit, openPlaylist, editablePlaylist, selectedKeys]);
 
   // Sticks come and go; listing /Volumes is cheap, so poll.
   // ponytail: 3 s polling; a mount-event watcher if this ever shows up in a profile.
@@ -356,8 +430,10 @@ export default function App() {
           view={view}
           onSelect={(v) => {
             setView(v);
+            setSelectedKeys(new Set());
             setSort(null);
           }}
+          edits={edits}
           footer={
             <button className="link-button" onClick={runImport} disabled={importing !== null}>
               {importing ? progressLabel(importing) : "Import from rekordbox"}
@@ -387,11 +463,27 @@ export default function App() {
               <TrackTable
                 items={items}
                 selectedId={selectedId}
-                onSelect={setSelectedId}
+                selectedKeys={selectedKeys}
+                onSelect={(id, keys) => {
+                  setSelectedId(id);
+                  setSelectedKeys(keys);
+                }}
                 sort={sort}
                 onSort={onSort}
                 filter={filter}
-                onRowMouseDown={(row, e) => beginTrackDrag(row.id, [row.title, row.artist].filter(Boolean).join(" · "), e)}
+                onRowMouseDown={(dragged, e) =>
+                  beginTrackDrag(
+                    dragged.map((i) => i.row.id),
+                    dragged.length > 1
+                      ? `${dragged.length} tracks`
+                      : [dragged[0].row.title, dragged[0].row.artist].filter(Boolean).join(" · "),
+                    e,
+                    reorderable && openPlaylist !== null
+                      ? { playlistId: openPlaylist, positions: dragged.map((i) => i.position - 1) }
+                      : undefined,
+                  )
+                }
+                dropRows={reorderable}
                 onRowDoubleClick={loadToFreeDeck}
                 onRowContextMenu={(trackId, x, y) => setMenu({ trackId, x, y })}
               />

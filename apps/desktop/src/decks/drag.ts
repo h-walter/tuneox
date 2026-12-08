@@ -2,6 +2,8 @@
 // rather than HTML5 drag and drop, which the Tauri window uses for file
 // drops. Drop zones are elements with `data-deck="1" | "2"`, or
 // `data-deck="split"` (the stacked waveforms: top half = A, bottom = B).
+// Elements with `data-track-drop` (a playlist in the sidebar, a row of the
+// open playlist) go to the handler set with `setTrackDropHandler`.
 
 import { loadTrack } from "./actions";
 import type { DeckId } from "./types";
@@ -41,10 +43,27 @@ export function deckAt(x: number, y: number): DeckId | null {
   return value === "1" ? 1 : value === "2" ? 2 : null;
 }
 
+/** Where dragged tracks came from, when they're entries of the open playlist. */
+export interface DragSource {
+  playlistId: number;
+  /** From 0, one per dragged track. */
+  positions: number[];
+}
+
+type DropHandler = (trackIds: number[], target: DOMStringMap, from: DragSource | undefined) => void;
+let dropHandler: DropHandler | null = null;
+
+export function setTrackDropHandler(handler: DropHandler | null): void {
+  dropHandler = handler;
+}
+
 const THRESHOLD_PX = 5;
 
-/** Call on mousedown over a track row; becomes a drag once the mouse moves. */
-export function beginTrackDrag(trackId: number, label: string, event: MouseEvent): void {
+/**
+ * Call on mousedown over a track row; becomes a drag once the mouse moves.
+ * A deck takes the first track; a drop target takes them all.
+ */
+export function beginTrackDrag(trackIds: number[], label: string, event: MouseEvent, from?: DragSource): void {
   if (event.button !== 0) return;
   const startX = event.clientX;
   const startY = event.clientY;
@@ -71,7 +90,12 @@ export function beginTrackDrag(trackId: number, label: string, event: MouseEvent
     document.body.classList.remove("dragging-track");
     const deck = deckAt(e.clientX, e.clientY);
     set(false, null);
-    if (deck) loadTrack(deck, trackId);
+    if (deck) {
+      loadTrack(deck, trackIds[0]);
+      return;
+    }
+    const drop = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>("[data-track-drop]");
+    if (drop) dropHandler?.(trackIds, drop.dataset, from);
   };
   const cancel = (e: KeyboardEvent) => {
     if (e.key !== "Escape") return;

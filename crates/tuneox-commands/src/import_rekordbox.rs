@@ -7,6 +7,7 @@ use std::time::Instant;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tuneox_core::{BeatGrid, PlaylistKind, TrackId};
+use tuneox_library::PlaylistUpsert;
 use tuneox_pioneer::anlz::AnlzFile;
 use tuneox_pioneer::masterdb::{self, MasterDb, RbPlaylist};
 
@@ -51,6 +52,10 @@ pub struct ImportReport {
     /// Tracks whose cues were edited in TuneOx. Their TuneOx cues are kept and
     /// rekordbox's cues for them aren't imported (and aren't counted in `cues`).
     pub kept_tuneox_cues: u64,
+    /// rekordbox playlists and folders edited or deleted in TuneOx, left as
+    /// TuneOx has them (a deleted one, and what was under it, isn't brought
+    /// back).
+    pub kept_tuneox_playlists: u64,
     /// rekordbox cue kinds TuneOx doesn't map to a hot cue slot, with counts.
     /// They import as memory cues/loops and keep their raw kind.
     pub cues_with_unmapped_kind: BTreeMap<String, u64>,
@@ -285,11 +290,24 @@ pub(crate) fn import(
                 position as u32,
                 playlist.smart_rules.as_deref(),
             )?;
-            if upserted.created {
-                report.playlists.created += 1;
-            } else {
-                report.playlists.updated += 1;
-            }
+            let (id, keep_tracks) = match upserted {
+                PlaylistUpsert::Written(u) => {
+                    if u.created {
+                        report.playlists.created += 1;
+                    } else {
+                        report.playlists.updated += 1;
+                    }
+                    (u.id, false)
+                }
+                PlaylistUpsert::Kept(id) => {
+                    report.kept_tuneox_playlists += 1;
+                    (id, true)
+                }
+                PlaylistUpsert::Deleted => {
+                    report.kept_tuneox_playlists += 1;
+                    continue;
+                }
+            };
             match playlist.kind {
                 PlaylistKind::Smart => report.smart_playlists += 1,
                 PlaylistKind::Folder => {}
@@ -309,8 +327,10 @@ pub(crate) fn import(
                     None => report.skipped_playlist_entries += 1,
                 }
             }
-            import.replace_playlist_tracks(upserted.id, &entries)?;
-            queue.push((Some(playlist.id.as_str()), Some(upserted.id)));
+            if !keep_tracks {
+                import.replace_playlist_tracks(id, &entries)?;
+            }
+            queue.push((Some(playlist.id.as_str()), Some(id)));
         }
     }
 

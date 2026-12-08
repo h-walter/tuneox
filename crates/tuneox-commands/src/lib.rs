@@ -10,6 +10,7 @@ mod decks;
 mod devices;
 mod import_rekordbox;
 mod library;
+mod playlists;
 mod saves;
 mod waveform;
 
@@ -46,6 +47,12 @@ pub use library::{
     GetPlaylistOutput, GetTrack, GetTrackInput, GetTrackOutput, GridSummary, LibrarySummary,
     LibrarySummaryOutput, ListPlaylists, ListPlaylistsOutput, ListTracks, ListTracksInput,
     ListTracksOutput, NoInput, SearchTracks, SearchTracksInput, SearchTracksOutput,
+};
+pub use playlists::{
+    AddToPlaylist, AddToPlaylistInput, CreatePlaylist, CreatePlaylistInput, DeletePlaylist,
+    DeletePlaylistInput, DeletePlaylistOutput, MovePlaylist, MovePlaylistInput, PlaylistTracks,
+    RemoveFromPlaylist, RemoveFromPlaylistInput, RenamePlaylist, RenamePlaylistInput,
+    ReorderPlaylist, ReorderPlaylistInput,
 };
 pub use saves::{Save, SaveFailure, Saver};
 pub use waveform::{GetWaveform, GetWaveformInput, GetWaveformOutput};
@@ -264,6 +271,13 @@ registry![
     LibrarySummary,
     ListPlaylists,
     GetPlaylist,
+    CreatePlaylist,
+    RenamePlaylist,
+    MovePlaylist,
+    DeletePlaylist,
+    AddToPlaylist,
+    RemoveFromPlaylist,
+    ReorderPlaylist,
     SearchTracks,
     ListTracks,
     GetTrack,

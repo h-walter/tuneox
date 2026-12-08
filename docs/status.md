@@ -21,7 +21,7 @@ _Last updated: 2026-12-08_
 - Single edits that leave the rest of a track alone: add a cue (a hot cue replaces its slot), delete a hot cue by slot or a memory cue by position, set the auto gain. Cues and gains edited in TuneOx are TuneOx's from then on (but see the re-import gap below).
 
 **Commands, CLI and MCP**
-- Command registry: `library_summary`, `list_playlists`, `get_playlist`, `search_tracks`, `list_tracks`, `get_track`, `get_beat_grid`, `get_waveform`, `import_rekordbox`, plus the deck and mixer commands (see the audio engine above).
+- Command registry: `library_summary`, `list_playlists`, `get_playlist`, `create_playlist`, `rename_playlist`, `move_playlist`, `delete_playlist`, `add_to_playlist`, `remove_from_playlist`, `reorder_playlist`, `search_tracks`, `list_tracks`, `get_track`, `get_beat_grid`, `get_waveform`, `import_rekordbox`, plus the deck and mixer commands (see the audio engine above).
 - `tuneox` CLI over the registry; `tuneox mcp` serves them as MCP tools (protocol 2026-07-28 and legacy `initialize` clients), with progress notifications.
 
 **Audio engine** (`tuneox-audio`; spec part C: [specs/decks.md](specs/decks.md))
@@ -36,7 +36,7 @@ _Last updated: 2026-12-08_
 - Commands (effect `playback`, or `edit` when they can save to the library): `deck_load`, `deck_play`, `deck_pause`, `deck_cue`, `deck_hot_cue` (edit), `deck_hot_cue_delete` (edit), `deck_memory_cue`, `deck_memory_cue_set` (edit), `deck_memory_cue_delete` (edit), `deck_seek`, `deck_scrub`, `deck_beat_jump`, `deck_loop`, `deck_loop_in`, `deck_loop_out`, `deck_reloop`, `deck_loop_resize`, `deck_loop_exit`, `deck_set_tempo`, `deck_set_bpm`, `deck_tempo_reset`, `deck_set_tempo_range`, `deck_pitch_bend`, `deck_sync`, `deck_set_master`, `deck_set_quantize`, `player_set_hot_cue_gate`, `player_set_quantize_value`, `player_set_sync_phase`, `mixer_set` (edit), `preview_play`, `preview_stop`, `player_status`. The desktop app starts the engine at launch and forwards `tuneox://deck` / `tuneox://mixer` / `tuneox://preview` events.
 
 **Desktop app**
-- Library view: Collection and playlist tree, virtualized track table (10k+ tracks), instant local search and sorting, Camelot keys, responsive columns, detail panel with cues and beat grid summary, first-run import with live progress.
+- Library view: Collection and playlist tree, virtualized track table (10k+ tracks), instant local search and sorting, Camelot keys, responsive columns, detail panel with cues and beat grid summary, first-run import with live progress. Playlist editing (P01–P02): + buttons and a right-click menu make playlists and folders, double-click renames, drag moves them in the tree; drag a track onto a playlist to add it, Shift-click selects a range and Option-click (or Cmd-click) picks single rows, so several tracks can be dragged, reordered or removed (Delete) at once; reordering works in an unsorted, unfiltered playlist. Playlists edited or deleted in TuneOx stay that way on re-import.
 - Dual player (spec part D) above the library, after rekordbox's DUAL PLAYER: stacked facing detail waveforms with one shared playhead and bar counters, overviews, BLUE/RGB/3Band waveforms drawn with rekordbox's colours (3Band default), beat grid, hot cue/memory cue/loop markers, transport (CUE press/release, beat jump, loops, hot cues, memory cues), tempo −/+/typed BPM/reset, pitch bend, BEAT SYNC (orange when it falls back to BPM sync), MASTER, Q, DUAL CONTROL, A-GAIN, band kills, crossfader, mixer extras (EQ, channel faders, master), HOT CUE / MEMORY lists, loading by drag/context menu/double-click, rekordbox's EXPORT key map, error toasts. Cached waveform tiles and one animation loop driven by the engine clock (~1 ms of drawing per frame); frontend unit tests under `bun test`.
 - Cue editing: MEMORY button, M / X (set / delete the memory cue the deck is on), ⌘1–3 (⌘⇧ for deck B) to clear hot cues A–C, ✕ on HOT CUE and MEMORY rows; cue colours and comments straight from the deck state; the detail panel refreshes after a deck edits its track.
 - Dragging the enlarged waveform scrubs smoothly (`deck_scrub`); a playing deck plays on when let go.
@@ -73,7 +73,7 @@ Ordered from the [parity checklist](parity/checklist.toml) (2026-12-08: every ex
 
 1. **Stop losing edits (P0, I01–I07).** Re-import keeps TuneOx cue and gain edits; a write-behind save queue; a failed save rolls back or shows as unsaved; two decks on one track converge; import reads WAL pages; a rejected command restores the UI value; one ±dB gain policy.
 2. **USB sticks (P1).** Browsing a stick is in (U08: Devices in the sidebar, double-click loads a track). Next: export, U01–U05 and U12–U13. OneLibrary first (`exportLibrary.db` + ANLZ + audio copy), verified against the TUNEOX-TEST reference export and on an XDJ-AZ. Then Device Library (`export.pdb`/`exportExt.pdb`) for CDJ-3000 and older players. This is what makes TuneOx usable at a gig.
-3. **A library without rekordbox (P1, L02, P01–P02, T01).** Add files and folders, create and edit playlists, edit metadata. Today every track has to come from a rekordbox import.
+3. **A library without rekordbox (P1, L02, P01–P02, T01).** Add files and folders, edit metadata (playlist editing is done). Today every track has to come from a rekordbox import.
 4. **Own analysis (P1, A01, A04, A05, A10).** BPM and beat grid, key, waveforms, and a background queue for tracks rekordbox never analyzed. Then grid editing (R01–R05).
 5. **One library owner (P1, I10–I12).** Desktop, CLI and MCP share one process; undo/redo.
 6. **Sidebar design (V09).** rekordbox's left column puts every source in one place: Collection, Playlists, Devices, Histories, iTunes/Apple Music, the streaming services (Beatport, Beatsource, SoundCloud, TIDAL, Spotify), Dropbox and Google Drive. Design how TuneOx fits these in (sections, an icon rail, or a source switcher), with mockups to pick from, before adding more sources. Today's sidebar is Collection, Playlists and Devices.
@@ -82,6 +82,7 @@ Shipping: [releasing.md](releasing.md) covers updating your installed app from t
 
 ## Known gaps
 
+- **Hands-on check needed: playlist reorder drop line.** While dragging rows within a playlist, the highlight is always a line at the top of the row under the pointer, but dragging downward drops the tracks below that row. Try it in the app and decide whether the line should follow the drag direction.
 - The desktop app doesn't notice library changes made by another process (CLI/MCP) until it's reopened.
 - Smart playlists are imported with their rules but not evaluated.
 - Beat grids are stored per beat (~12 bytes/beat); a 10k-track library is ~106 MB. Can be packed much smaller without losing precision.

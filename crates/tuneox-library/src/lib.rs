@@ -10,7 +10,7 @@ use tuneox_core::{
 };
 
 const SCHEMA: &str = include_str!("schema.sql");
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 
 /// Upgrades from each older schema version: `MIGRATIONS[n]` takes a library
 /// from version n + 1 to n + 2. New libraries get `schema.sql` directly.
@@ -20,6 +20,15 @@ const MIGRATIONS: &[&str] = &[
     // 2 → 3: remember cue and gain edits made in TuneOx, so re-imports keep them.
     "ALTER TABLE track ADD COLUMN cues_edited INTEGER NOT NULL DEFAULT 0;
      ALTER TABLE track ADD COLUMN gain_edited INTEGER NOT NULL DEFAULT 0;",
+    // 3 → 4: playlist editing; re-imports keep edited playlists and don't
+    // bring back deleted ones.
+    "ALTER TABLE playlist ADD COLUMN edited INTEGER NOT NULL DEFAULT 0;
+     CREATE TABLE playlist_tombstone (
+         source         TEXT NOT NULL,
+         source_library TEXT NOT NULL,
+         source_id      TEXT NOT NULL,
+         PRIMARY KEY (source, source_library, source_id)
+     );",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -28,6 +37,10 @@ pub enum Error {
     NewerSchema(i64),
     #[error("there's no track {0} in the library")]
     NoTrack(TrackId),
+    #[error("there's no playlist or folder {0} in the library")]
+    NoPlaylist(PlaylistId),
+    #[error("{0}")]
+    InvalidEdit(String),
     #[error(transparent)]
     Sqlite(#[from] rusqlite::Error),
     #[error(transparent)]
@@ -66,6 +79,26 @@ pub struct SearchQuery {
     pub genre: Option<String>,
     pub playlist: Option<PlaylistId>,
     pub limit: u32,
+}
+
+/// What an import did with a rekordbox playlist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlaylistUpsert {
+    Written(Upserted),
+    /// Edited in TuneOx: left as it is. Its tracks shouldn't be replaced.
+    Kept(PlaylistId),
+    /// Deleted in TuneOx: not brought back, nor anything under it.
+    Deleted,
+}
+
+impl PlaylistUpsert {
+    /// The row written, unless the playlist was kept or deleted in TuneOx.
+    pub fn written(self) -> Option<Upserted> {
+        match self {
+            Self::Written(u) => Some(u),
+            _ => None,
+        }
+    }
 }
 
 /// Result of inserting or updating a row during an import.
@@ -146,11 +179,13 @@ impl Library {
     /// loaded, but they are the stick's, not part of the collection.
     pub fn summary(&self) -> Result<Summary> {
         Ok(self.conn.query_row(
-            &format!("SELECT (SELECT count(*) FROM track WHERE {IN_COLLECTION}),
+            &format!(
+                "SELECT (SELECT count(*) FROM track WHERE {IN_COLLECTION}),
                     (SELECT count(*) FROM playlist WHERE kind != 'folder'),
                     (SELECT count(*) FROM playlist WHERE kind = 'folder'),
                     (SELECT count(*) FROM cue),
-                    (SELECT count(*) FROM beat_grid)"),
+                    (SELECT count(*) FROM beat_grid)"
+            ),
             [],
             |r| {
                 Ok(Summary {
@@ -634,19 +669,30 @@ impl Import<'_> {
         kind: PlaylistKind,
         position: u32,
         smart_rules: Option<&str>,
-    ) -> Result<Upserted> {
-        let existing: Option<PlaylistId> = self
+    ) -> Result<PlaylistUpsert> {
+        let deleted = self
             .tx
             .prepare_cached(
-                "SELECT id FROM playlist
+                "SELECT 1 FROM playlist_tombstone
+                 WHERE source = ?1 AND source_library = ?2 AND source_id = ?3",
+            )?
+            .exists(params![self.source, self.source_library, source_id])?;
+        if deleted {
+            return Ok(PlaylistUpsert::Deleted);
+        }
+        let existing: Option<(PlaylistId, bool)> = self
+            .tx
+            .prepare_cached(
+                "SELECT id, edited FROM playlist
                  WHERE source = ?1 AND source_library = ?2 AND source_id = ?3",
             )?
             .query_row(params![self.source, self.source_library, source_id], |r| {
-                r.get(0)
+                Ok((r.get(0)?, r.get(1)?))
             })
             .optional()?;
-        match existing {
-            Some(id) => {
+        Ok(PlaylistUpsert::Written(match existing {
+            Some((id, true)) => return Ok(PlaylistUpsert::Kept(id)),
+            Some((id, false)) => {
                 self.tx
                     .prepare_cached(
                         "UPDATE playlist SET parent_id = ?2, name = ?3, kind = ?4,
@@ -661,7 +707,7 @@ impl Import<'_> {
                         position,
                         smart_rules
                     ])?;
-                Ok(Upserted { id, created: false })
+                Upserted { id, created: false }
             }
             None => {
                 self.tx
@@ -681,12 +727,12 @@ impl Import<'_> {
                         self.source_library,
                         source_id
                     ])?;
-                Ok(Upserted {
+                Upserted {
                     id: self.tx.last_insert_rowid(),
                     created: true,
-                })
+                }
             }
-        }
+        }))
     }
 
     pub fn replace_playlist_tracks(&self, playlist: PlaylistId, tracks: &[TrackId]) -> Result<()> {
@@ -784,5 +830,6 @@ fn mark_cues_edited(tx: &Transaction, track: TrackId) -> Result<()> {
     Ok(())
 }
 
+mod playlists;
 #[cfg(test)]
 mod tests;

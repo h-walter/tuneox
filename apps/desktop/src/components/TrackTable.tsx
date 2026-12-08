@@ -6,6 +6,8 @@ import {
   formatDuration,
   type Column,
   type ColumnId,
+  clickSelection,
+  itemKey,
   type Item,
   type Sort,
 } from "../model";
@@ -15,8 +17,11 @@ const ROW_HEIGHT = 26;
 
 interface Props {
   items: Item[];
+  /** The focused row's track: shown in the detail panel, moved by the arrow keys. */
   selectedId: number | null;
-  onSelect: (id: number) => void;
+  /** Every selected row, by `itemKey`. */
+  selectedKeys: ReadonlySet<string>;
+  onSelect: (id: number, keys: Set<string>) => void;
   sort: Sort | null;
   onSort: (column: ColumnId) => void;
   /**
@@ -25,13 +30,27 @@ interface Props {
    * search the user typed still matches it.
    */
   filter: { view: string; query: string };
-  /** Mouse down on a row: may become a drag onto a deck. */
-  onRowMouseDown?: (row: Item["row"], event: MouseEvent) => void;
+  /** Mouse down on a row: may become a drag of the selected rows (in view order). */
+  onRowMouseDown?: (items: Item[], event: MouseEvent) => void;
+  /** Rows accept dropped tracks (reordering the open playlist). */
+  dropRows?: boolean;
   onRowDoubleClick?: (id: number) => void;
   onRowContextMenu?: (id: number, x: number, y: number) => void;
 }
 
-export function TrackTable({ items, selectedId, onSelect, sort, onSort, filter, onRowMouseDown, onRowDoubleClick, onRowContextMenu }: Props) {
+export function TrackTable({
+  items,
+  selectedId,
+  selectedKeys,
+  onSelect,
+  sort,
+  onSort,
+  filter,
+  onRowMouseDown,
+  dropRows,
+  onRowDoubleClick,
+  onRowContextMenu,
+}: Props) {
   const tableRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
@@ -58,6 +77,10 @@ export function TrackTable({ items, selectedId, onSelect, sort, onSort, filter, 
   });
 
   const selectedIndex = items.findIndex((item) => item.row.id === selectedId);
+  /** Where a Shift-click range starts. */
+  const anchor = useRef(-1);
+  /** Where the last mousedown was, so a click after a drag doesn't collapse the selection. */
+  const downAt = useRef({ x: 0, y: 0 });
 
   // Scroll only when the user asked for it: a keyboard move brings the
   // selection into view; a new search or view starts at the top, unless a
@@ -95,7 +118,8 @@ export function TrackTable({ items, selectedId, onSelect, sort, onSort, filter, 
     const next = items[Math.min(items.length - 1, Math.max(0, from + step))].row.id;
     if (next === selectedId) return;
     keyboardMove.current = true;
-    onSelect(next);
+    anchor.current = items.findIndex((item) => item.row.id === next);
+    onSelect(next, new Set([itemKey(items[anchor.current])]));
   };
 
   return (
@@ -130,16 +154,39 @@ export function TrackTable({ items, selectedId, onSelect, sort, onSort, filter, 
               return (
                 <div
                   key={`${row.id}:${item.position}`}
-                  className={`tr${row.id === selectedId ? " selected" : ""}${virtual.index % 2 ? " odd" : ""}`}
+                  className={`tr${selectedKeys.has(itemKey(item)) ? " selected" : ""}${virtual.index % 2 ? " odd" : ""}`}
                   style={{ gridTemplateColumns: template, height: ROW_HEIGHT, transform: `translateY(${virtual.start}px)` }}
+                  data-track-drop={dropRows ? "row" : undefined}
+                  data-position={dropRows ? item.position - 1 : undefined}
                   onMouseDown={(e) => {
-                    onSelect(row.id);
-                    onRowMouseDown?.(row, e.nativeEvent);
+                    if (e.button !== 0) return;
+                    e.preventDefault(); // no text selection on Shift-click
+                    e.currentTarget.closest<HTMLElement>(".table-body")?.focus();
+                    const mods = { shift: e.shiftKey, toggle: e.altKey || e.metaKey };
+                    const keys = clickSelection(items, selectedKeys, anchor.current, virtual.index, mods);
+                    if (!mods.shift) anchor.current = virtual.index;
+                    downAt.current = { x: e.clientX, y: e.clientY };
+                    onSelect(row.id, keys);
+                    if (keys.has(itemKey(item)) && !mods.shift) {
+                      onRowMouseDown?.(
+                        items.filter((i) => keys.has(itemKey(i))),
+                        e.nativeEvent,
+                      );
+                    }
+                  }}
+                  onClick={(e) => {
+                    // A plain click that didn't drag narrows a group to this row.
+                    const moved = Math.hypot(e.clientX - downAt.current.x, e.clientY - downAt.current.y);
+                    if (e.shiftKey || e.altKey || e.metaKey || moved >= 5 || selectedKeys.size < 2) return;
+                    onSelect(row.id, new Set([itemKey(item)]));
                   }}
                   onDoubleClick={() => onRowDoubleClick?.(row.id)}
                   onContextMenu={(e) => {
                     e.preventDefault();
-                    onSelect(row.id);
+                    if (!selectedKeys.has(itemKey(item))) {
+                      anchor.current = virtual.index;
+                      onSelect(row.id, new Set([itemKey(item)]));
+                    }
                     onRowContextMenu?.(row.id, e.clientX, e.clientY);
                   }}
                 >
