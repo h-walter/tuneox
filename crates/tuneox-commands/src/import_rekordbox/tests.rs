@@ -240,3 +240,47 @@ fn reimport_updates_and_dry_run_changes_nothing() {
     let summary = ctx.library.summary().unwrap();
     assert_eq!((summary.tracks, summary.cues), (2, 4));
 }
+
+#[test]
+fn import_sees_committed_wal_changes() {
+    let root = tempfile::tempdir().unwrap();
+    let master = rekordbox_dir(root.path());
+    // rekordbox while running: WAL mode, with a commit not yet checkpointed
+    // into master.db. The connection stays open so the log stays put.
+    let rekordbox = Connection::open(&master).unwrap();
+    rekordbox.pragma_update(None, "key", KEY).unwrap();
+    rekordbox
+        .pragma_update_and_check(None, "journal_mode", "WAL", |_| Ok(()))
+        .unwrap();
+    rekordbox
+        .pragma_update(None, "wal_autocheckpoint", 0)
+        .unwrap();
+    rekordbox
+        .execute_batch(
+            "INSERT INTO djmdContent (ID, FolderPath, Title, rb_local_deleted)
+             VALUES ('5', '/nowhere/new.mp3', 'Added a moment ago', 0)",
+        )
+        .unwrap();
+
+    let titles = |master: &MasterDb| -> Vec<String> {
+        let rb = master.read_library().unwrap();
+        rb.tracks.into_iter().map(|t| t.info.title).collect()
+    };
+    // Copying master.db alone, as import used to, misses the new track.
+    let main_only = root.path().join("main-only.db");
+    std::fs::copy(&master, &main_only).unwrap();
+    assert!(
+        !titles(&MasterDb::open_copy_with_key(&main_only, KEY).unwrap())
+            .contains(&"Added a moment ago".to_string())
+    );
+
+    let copy = super::snapshot(&master).unwrap();
+    let snapshot = MasterDb::open_copy_with_key(copy.path().join("master.db"), KEY).unwrap();
+    assert!(titles(&snapshot).contains(&"Added a moment ago".to_string()));
+
+    let mut ctx = Context::new(Library::open_in_memory().unwrap(), None);
+    let report = import(&mut ctx, &snapshot, &root.path().join("share"), false).unwrap();
+    assert_eq!(report.tracks.created, 3);
+    // rekordbox's own files are untouched: the log is still there, uncheckpointed.
+    assert!(root.path().join("master.db-wal").metadata().unwrap().len() > 0);
+}

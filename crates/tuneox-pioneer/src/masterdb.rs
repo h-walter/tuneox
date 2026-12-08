@@ -81,10 +81,22 @@ impl MasterDb {
     }
 
     pub fn open_with_key(path: impl AsRef<Path>, key: &str) -> Result<Self> {
-        let conn = Connection::open_with_flags(
-            path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )?;
+        Self::open_flags(path, key, OpenFlags::SQLITE_OPEN_READ_ONLY)
+    }
+
+    /// Opens a private copy of `master.db` (never rekordbox's own file) with
+    /// the built-in key. It's opened read-write so SQLite can apply a copied
+    /// `master.db-wal` next to it.
+    pub fn open_copy(path: impl AsRef<Path>) -> Result<Self> {
+        Self::open_copy_with_key(path, keys::masterdb()?)
+    }
+
+    pub fn open_copy_with_key(path: impl AsRef<Path>, key: &str) -> Result<Self> {
+        Self::open_flags(path, key, OpenFlags::SQLITE_OPEN_READ_WRITE)
+    }
+
+    fn open_flags(path: impl AsRef<Path>, key: &str, flags: OpenFlags) -> Result<Self> {
+        let conn = Connection::open_with_flags(path, flags | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
         conn.pragma_update(None, "key", key)?;
         // SQLCipher doesn't check the key until the first read.
         conn.query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(()))

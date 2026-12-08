@@ -82,7 +82,7 @@ impl ImportReport {
 
 impl Command for ImportRekordbox {
     const NAME: &'static str = "import_rekordbox";
-    const DESCRIPTION: &'static str = "Imports tracks, playlists, cues and beat grids from a rekordbox 6/7 library. rekordbox's files are only read, never changed. Re-running it updates previously imported tracks instead of duplicating them; rekordbox's data wins over edits made in TuneOx. Use dry_run to preview.";
+    const DESCRIPTION: &'static str = "Imports tracks, playlists, cues and beat grids from a rekordbox 6/7 library. rekordbox's files are only read, never changed. Re-running it updates previously imported tracks instead of duplicating them; rekordbox's data wins, except cues and gain trims edited in TuneOx, which are kept. Use dry_run to preview.";
     const EFFECT: Effect = Effect::Edit;
     type Input = ImportRekordboxInput;
     type Output = ImportReport;
@@ -104,11 +104,46 @@ impl Command for ImportRekordbox {
             return Err(Error::NotFound(master_path.display().to_string()));
         }
         // Work on a copy so a running rekordbox is never locked out.
-        let copy = tempfile::NamedTempFile::new()?;
-        std::fs::copy(&master_path, copy.path())?;
-        let master = MasterDb::open(copy.path())?;
+        let copy = snapshot(&master_path)?;
+        let master = MasterDb::open_copy(copy.path().join("master.db"))?;
         import(ctx, &master, &rekordbox_dir.join("share"), input.dry_run)
     }
+}
+
+/// Copies `master.db` and its write-ahead log into a new temporary folder.
+/// rekordbox keeps the database in WAL mode while it runs, so recent changes
+/// may be only in `master.db-wal`; copying the main file alone misses them.
+/// A checkpoint during the copy rewrites the main file, so a copy that saw the
+/// main file change is retried. A commit still being appended to the log is
+/// left out: SQLite ignores frames that fail their checksum.
+pub(crate) fn snapshot(master: &Path) -> Result<tempfile::TempDir> {
+    let stamp = |p: &Path| -> std::io::Result<_> {
+        let meta = std::fs::metadata(p)?;
+        Ok((meta.len(), meta.modified()?))
+    };
+    let wal = |p: &Path| {
+        let mut name = p.as_os_str().to_owned();
+        name.push("-wal");
+        PathBuf::from(name)
+    };
+    let dir = tempfile::tempdir()?;
+    let copy = dir.path().join("master.db");
+    for _ in 0..5 {
+        let before = stamp(master)?;
+        std::fs::copy(master, &copy)?;
+        let _ = std::fs::remove_file(wal(&copy));
+        match std::fs::copy(wal(master), wal(&copy)) {
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+        if stamp(master)? == before {
+            return Ok(dir);
+        }
+    }
+    Err(Error::InvalidInput(
+        "rekordbox kept changing master.db while it was being read; try again".into(),
+    ))
 }
 
 /// The import itself, separate from file discovery so tests can supply their
