@@ -284,3 +284,55 @@ fn import_sees_committed_wal_changes() {
     // rekordbox's own files are untouched: the log is still there, uncheckpointed.
     assert!(root.path().join("master.db-wal").metadata().unwrap().len() > 0);
 }
+
+#[test]
+fn import_reports_playlist_cycles() {
+    let root = tempfile::tempdir().unwrap();
+    let master = rekordbox_dir(root.path());
+    // A folder inside itself, two folders inside each other with a playlist
+    // under them, and a playlist whose parent is gone.
+    let rekordbox = Connection::open(&master).unwrap();
+    rekordbox.pragma_update(None, "key", KEY).unwrap();
+    rekordbox
+        .execute_batch(
+            "INSERT INTO djmdPlaylist VALUES
+               ('self', 'self', 'Self', 1, 0, NULL, 0),
+               ('lx', 'ly', 'X', 1, 0, NULL, 0),
+               ('ly', 'lx', 'Y', 1, 0, NULL, 0),
+               ('uy', 'ly', 'Under Y', 0, 0, NULL, 0),
+               ('orphan', 'gone', 'Orphan', 0, 0, NULL, 0)",
+        )
+        .unwrap();
+    drop(rekordbox);
+
+    let mut ctx = Context::new(Library::open_in_memory().unwrap(), None);
+    let report = run(&mut ctx, root.path(), &master, false);
+    assert_eq!(report.playlists.found, 8);
+    assert_eq!(report.playlists.created, 8, "nothing disappears");
+    for name in ["Self", "X", "Orphan"] {
+        assert!(
+            report
+                .warnings
+                .iter()
+                .any(|w| w.contains(&format!("\"{name}\""))),
+            "{name} is reported: {:?}",
+            report.warnings
+        );
+    }
+    let lib = ctx.library.playlists().unwrap();
+    let parent_of = |name: &str| {
+        let p = lib.iter().find(|p| p.name == name).unwrap();
+        p.parent_id
+            .map(|id| lib.iter().find(|q| q.id == id).unwrap().name.clone())
+    };
+    // Each loop is broken at its lowest ID: X goes to the top, Y stays in it.
+    assert_eq!(parent_of("Self"), None);
+    assert_eq!(parent_of("X"), None);
+    assert_eq!(parent_of("Y").as_deref(), Some("X"));
+    assert_eq!(parent_of("Under Y").as_deref(), Some("Y"));
+    assert_eq!(parent_of("Orphan"), None);
+
+    // The same again: re-import is stable.
+    let again = run(&mut ctx, root.path(), &master, false);
+    assert_eq!((again.playlists.created, again.playlists.updated), (0, 8));
+}

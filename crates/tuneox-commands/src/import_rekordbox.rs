@@ -279,59 +279,110 @@ pub(crate) fn import(
     for siblings in children.values_mut() {
         siblings.sort_by(|a, b| a.seq.cmp(&b.seq).then_with(|| a.name.cmp(&b.name)));
     }
-    let mut queue: Vec<(Option<&str>, Option<i64>)> = vec![(None, None)];
-    while let Some((rb_parent, parent)) = queue.pop() {
-        for (position, playlist) in children.get(&rb_parent).into_iter().flatten().enumerate() {
-            let upserted = import.upsert_playlist(
-                &playlist.id,
-                parent,
-                &playlist.name,
-                playlist.kind,
-                position as u32,
-                playlist.smart_rules.as_deref(),
-            )?;
-            let (id, keep_tracks) = match upserted {
-                PlaylistUpsert::Written(u) => {
-                    if u.created {
-                        report.playlists.created += 1;
-                    } else {
-                        report.playlists.updated += 1;
-                    }
-                    (u.id, false)
-                }
-                PlaylistUpsert::Kept(id) => {
-                    report.kept_tuneox_playlists += 1;
-                    (id, true)
-                }
-                PlaylistUpsert::Deleted => {
-                    report.kept_tuneox_playlists += 1;
-                    continue;
-                }
-            };
-            match playlist.kind {
-                PlaylistKind::Smart => report.smart_playlists += 1,
-                PlaylistKind::Folder => {}
-                PlaylistKind::Playlist => {
-                    if playlist.attribute != 0 {
-                        report.warn(format!(
-                            "playlist \"{}\" has unknown rekordbox attribute {}; imported as a playlist",
-                            playlist.name, playlist.attribute
-                        ));
-                    }
-                }
-            }
-            let mut entries = Vec::with_capacity(playlist.track_ids.len());
-            for rb_track in &playlist.track_ids {
-                match track_ids.get(rb_track.as_str()) {
-                    Some(&id) => entries.push(id),
-                    None => report.skipped_playlist_entries += 1,
-                }
-            }
-            if !keep_tracks {
-                import.replace_playlist_tracks(id, &entries)?;
-            }
-            queue.push((Some(playlist.id.as_str()), Some(id)));
+    // Walk down from the top level. Playlists in a folder loop (a folder
+    // inside itself, directly or not) are never reached that way: each loop
+    // is broken at its member with the lowest ID, which goes to the top level.
+    let mut stack: Vec<(&RbPlaylist, Option<i64>, u32)> = Vec::new();
+    let push_children = |stack: &mut Vec<_>, rb_parent: Option<&str>, parent: Option<i64>| {
+        let kids = children.get(&rb_parent).map_or(&[][..], |k| k.as_slice());
+        for (position, playlist) in kids.iter().enumerate().rev() {
+            stack.push((*playlist, parent, position as u32));
         }
+    };
+    push_children(&mut stack, None, None);
+    let mut top = children.get(&None).map_or(0, |c| c.len()) as u32;
+    let mut visited: HashSet<&str> = HashSet::new();
+    loop {
+        let Some((playlist, parent, position)) = stack.pop() else {
+            let Some(start) = rb
+                .playlists
+                .iter()
+                .filter(|p| !visited.contains(p.id.as_str()))
+                .min_by(|a, b| a.id.cmp(&b.id))
+            else {
+                break;
+            };
+            // Follow parents from an unreached playlist until one repeats: that's the loop.
+            let by_id: HashMap<&str, &RbPlaylist> =
+                rb.playlists.iter().map(|p| (p.id.as_str(), p)).collect();
+            let mut seen = Vec::new();
+            let mut at = start;
+            while !seen.contains(&at.id.as_str()) {
+                seen.push(at.id.as_str());
+                at = by_id[at
+                    .parent_id
+                    .as_deref()
+                    .expect("unreached playlists have parents")];
+            }
+            let first = seen
+                .iter()
+                .position(|&id| id == at.id)
+                .expect("the repeat is in seen");
+            let breaker = seen[first..]
+                .iter()
+                .min()
+                .map(|id| by_id[id])
+                .expect("a loop has members");
+            report.warn(format!(
+                "playlist \"{}\" is inside itself (a folder loop in rekordbox); imported at the top level",
+                breaker.name
+            ));
+            stack.push((breaker, None, top));
+            top += 1;
+            continue;
+        };
+        if !visited.insert(playlist.id.as_str()) {
+            continue;
+        }
+        let upserted = import.upsert_playlist(
+            &playlist.id,
+            parent,
+            &playlist.name,
+            playlist.kind,
+            position,
+            playlist.smart_rules.as_deref(),
+        )?;
+        let (id, keep_tracks) = match upserted {
+            PlaylistUpsert::Written(u) => {
+                if u.created {
+                    report.playlists.created += 1;
+                } else {
+                    report.playlists.updated += 1;
+                }
+                (u.id, false)
+            }
+            PlaylistUpsert::Kept(id) => {
+                report.kept_tuneox_playlists += 1;
+                (id, true)
+            }
+            PlaylistUpsert::Deleted => {
+                report.kept_tuneox_playlists += 1;
+                continue;
+            }
+        };
+        match playlist.kind {
+            PlaylistKind::Smart => report.smart_playlists += 1,
+            PlaylistKind::Folder => {}
+            PlaylistKind::Playlist => {
+                if playlist.attribute != 0 {
+                    report.warn(format!(
+                        "playlist \"{}\" has unknown rekordbox attribute {}; imported as a playlist",
+                        playlist.name, playlist.attribute
+                    ));
+                }
+            }
+        }
+        let mut entries = Vec::with_capacity(playlist.track_ids.len());
+        for rb_track in &playlist.track_ids {
+            match track_ids.get(rb_track.as_str()) {
+                Some(&id) => entries.push(id),
+                None => report.skipped_playlist_entries += 1,
+            }
+        }
+        if !keep_tracks {
+            import.replace_playlist_tracks(id, &entries)?;
+        }
+        push_children(&mut stack, Some(playlist.id.as_str()), Some(id));
     }
 
     for (kind, count) in &report.cues_with_unmapped_kind.clone() {
