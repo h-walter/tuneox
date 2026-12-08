@@ -192,6 +192,32 @@ impl Command for AddToPlaylist {
     }
 }
 
+pub struct SetPlaylistTracks;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetPlaylistTracksInput {
+    pub id: PlaylistId,
+    /// The playlist's whole new track list, in order.
+    pub track_ids: Vec<TrackId>,
+}
+
+impl Command for SetPlaylistTracks {
+    const NAME: &'static str = "set_playlist_tracks";
+    const DESCRIPTION: &'static str =
+        "Replaces a playlist's tracks with this list, in order (used to undo track edits).";
+    const EFFECT: Effect = Effect::Edit;
+    type Input = SetPlaylistTracksInput;
+    type Output = PlaylistTracks;
+
+    fn run(ctx: &mut Context, input: SetPlaylistTracksInput) -> Result<PlaylistTracks> {
+        edit_tracks(ctx, input.id, |tracks| {
+            *tracks = input.track_ids;
+            Ok(())
+        })
+    }
+}
+
 pub struct RemoveFromPlaylist;
 
 #[derive(Debug, Deserialize, JsonSchema)]

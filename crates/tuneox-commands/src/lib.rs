@@ -54,8 +54,9 @@ pub use decks::{
 };
 pub use device_playlists::*;
 pub use devices::{
-    Device, DeviceInput, ImportUsbTracks, ImportUsbTracksInput, ImportUsbTracksOutput, ListDevices,
-    ListDevicesOutput, ReadUsbLibrary, ReadUsbLibraryOutput, UsbPlaylist,
+    CopyUsbTracks, CopyUsbTracksInput, Device, DeviceInput, ImportUsbTracks, ImportUsbTracksInput,
+    ImportUsbTracksOutput, ListDevices, ListDevicesOutput, ReadUsbLibrary, ReadUsbLibraryOutput,
+    UsbPlaylist,
 };
 pub use edit_tracks::{UpdateTracks, UpdateTracksInput, UpdateTracksOutput};
 pub use export_usb::{ExportUsb, ExportUsbInput, ExportUsbOutput};
@@ -70,7 +71,8 @@ pub use playlists::{
     AddToPlaylist, AddToPlaylistInput, CreatePlaylist, CreatePlaylistInput, DeletePlaylist,
     DeletePlaylistInput, DeletePlaylistOutput, MergePlaylists, MergePlaylistsInput, MovePlaylist,
     MovePlaylistInput, PlaylistTracks, RemoveFromPlaylist, RemoveFromPlaylistInput, RenamePlaylist,
-    RenamePlaylistInput, ReorderPlaylist, ReorderPlaylistInput,
+    RenamePlaylistInput, ReorderPlaylist, ReorderPlaylistInput, SetPlaylistTracks,
+    SetPlaylistTracksInput,
 };
 pub use saves::{Save, SaveFailure, Saver};
 pub use trash::{
@@ -310,6 +312,7 @@ registry![
     RemoveFromPlaylist,
     ReorderPlaylist,
     MergePlaylists,
+    SetPlaylistTracks,
     SearchTracks,
     ListTracks,
     GetTrack,
@@ -330,6 +333,7 @@ registry![
     ListDevices,
     ReadUsbLibrary,
     ImportUsbTracks,
+    CopyUsbTracks,
     ExportUsb,
     CreateDevicePlaylist,
     RenameDevicePlaylist,
@@ -337,6 +341,7 @@ registry![
     DeleteDevicePlaylist,
     AddToDevicePlaylist,
     RemoveFromDevicePlaylist,
+    UndoDeviceEdit,
     DeckLoad,
     DeckPlay,
     DeckPause,

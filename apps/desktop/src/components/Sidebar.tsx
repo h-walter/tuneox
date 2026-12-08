@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Device, Playlist, UsbLibrary } from "../api";
+import type { Device, Playlist, UsbLibrary, UsbPlaylist } from "../api";
 import { clickSelection } from "../model";
 import { ContextMenu, Dialog, type MenuItem } from "./decks/Overlays";
 
@@ -8,8 +8,8 @@ export type View =
   | { kind: "playlist"; id: number }
   /** Tracks removed from the collection. */
   | { kind: "trash" }
-  /** A USB stick: all its tracks (playlist null) or one of its playlists. */
-  | { kind: "device"; path: string; playlist: number | null };
+  /** A USB stick: all its tracks (playlist null), one of its playlists, or a play history. */
+  | { kind: "device"; path: string; playlist: number | null; history?: boolean };
 
 /** Where dragged playlists go: into a folder (at its end), before a playlist, or to the top. */
 export type MoveTarget = { into: number } | { before: number } | "top";
@@ -26,6 +26,20 @@ export interface PlaylistEdits {
   merge: (ids: number[], name: string) => Promise<number | null>;
 }
 
+/** Playlist edits on a stick; each re-reads the stick when done. */
+export interface DeviceEdits {
+  create: (path: string, parent: number | null, folder: boolean, name: string) => void;
+  rename: (path: string, id: number, name: string) => void;
+  /** Into `parent` (null: top level) at `position` among its children (null: the end). */
+  move: (path: string, id: number, parent: number | null, position: number | null) => void;
+  remove: (path: string, id: number) => void;
+}
+
+type DeviceAsk =
+  | { kind: "create"; path: string; parent: number | null; folder: boolean }
+  | { kind: "rename"; path: string; playlist: UsbPlaylist }
+  | { kind: "delete"; path: string; playlist: UsbPlaylist };
+
 interface Props {
   playlists: Playlist[];
   trackCount: number;
@@ -36,6 +50,7 @@ interface Props {
   view: View;
   onSelect: (view: View) => void;
   edits: PlaylistEdits;
+  deviceEdits: DeviceEdits;
   footer: React.ReactNode;
 }
 
@@ -43,7 +58,18 @@ const DRAG_THRESHOLD_PX = 5;
 
 type Ask = { kind: "merge" | "delete"; ids: number[] };
 
-export function Sidebar({ playlists, trackCount, trashCount, devices, usb, view, onSelect, edits, footer }: Props) {
+export function Sidebar({
+  playlists,
+  trackCount,
+  trashCount,
+  devices,
+  usb,
+  view,
+  onSelect,
+  edits,
+  deviceEdits,
+  footer,
+}: Props) {
   const children = useMemo(() => {
     const map = new Map<number | null, Playlist[]>();
     for (const p of playlists) {
@@ -67,7 +93,13 @@ export function Sidebar({ playlists, trackCount, trashCount, devices, usb, view,
     });
   /** The "+ New" menu or a device's right-click menu. */
   const [newMenu, setNewMenu] = useState<{ x: number; y: number; parent: number | null } | null>(null);
-  const [deviceMenu, setDeviceMenu] = useState<{ x: number; y: number; onPlaylist: boolean } | null>(null);
+  const [deviceMenu, setDeviceMenu] = useState<{
+    x: number;
+    y: number;
+    device: Device;
+    playlist: UsbPlaylist | null;
+  } | null>(null);
+  const [deviceAsk, setDeviceAsk] = useState<DeviceAsk | null>(null);
   const [editing, setEditing] = useState<number | null>(null);
   /** Selected playlists and folders, by ID as text. */
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -238,7 +270,7 @@ export function Sidebar({ playlists, trackCount, trashCount, devices, usb, view,
       chosen.length > 1 ? `${chosen.length} items` : p.kind === "folder" ? "folder and its contents" : "playlist";
     items.push(
       confirmDelete
-        ? { label: `Delete ${what}`, danger: true, onSelect: () => edits.remove(ids) }
+        ? { label: `Delete ${what}, tracks to Trash`, danger: true, onSelect: () => edits.remove(ids) }
         : { label: "Delete…", danger: true, keepOpen: true, onSelect: () => setConfirmDelete(true) },
     );
     return items;
@@ -374,14 +406,19 @@ export function Sidebar({ playlists, trackCount, trashCount, devices, usb, view,
             <ul className="tree">
               {devices.map((d) => {
                 const open = view.kind === "device" && view.path === d.path;
-                const deviceContextMenu = (e: React.MouseEvent, onPlaylist: boolean) => {
+                const deviceContextMenu = (e: React.MouseEvent, playlist: UsbPlaylist | null) => {
                   e.preventDefault();
                   e.stopPropagation();
-                  setDeviceMenu({ x: e.clientX, y: e.clientY, onPlaylist });
+                  setDeviceMenu({ x: e.clientX, y: e.clientY, device: d, playlist });
                 };
                 return (
                   <li key={d.path}>
-                    <div className="device-row" onContextMenu={(e) => deviceContextMenu(e, false)}>
+                    <div
+                      className="device-row"
+                      data-stick-drop="root"
+                      data-device-path={d.path}
+                      onContextMenu={(e) => deviceContextMenu(e, null)}
+                    >
                       <button
                         className={`tree-item device${open && view.playlist === null ? " selected" : ""}`}
                         onClick={() => onSelect({ kind: "device", path: d.path, playlist: null })}
@@ -400,13 +437,18 @@ export function Sidebar({ playlists, trackCount, trashCount, devices, usb, view,
                       </button>
                       <NewButton
                         tip={`Create a playlist or folder on ${d.name}`}
-                        onOpen={(x, y) => setDeviceMenu({ x, y, onPlaylist: false })}
+                        onOpen={(x, y) => setDeviceMenu({ x, y, device: d, playlist: null })}
                       />
                     </div>
                     {open && usb?.path === d.path && (
-                      <div onContextMenu={(e) => deviceContextMenu(e, true)}>
-                        <UsbTree library={usb.library} path={d.path} view={view} onSelect={onSelect} />
-                      </div>
+                      <UsbTree
+                        library={usb.library}
+                        path={d.path}
+                        view={view}
+                        onSelect={onSelect}
+                        onMenu={deviceContextMenu}
+                        onMove={(id, parent, position) => deviceEdits.move(d.path, id, parent, position)}
+                      />
                     )}
                   </li>
                 );
@@ -434,17 +476,47 @@ export function Sidebar({ playlists, trackCount, trashCount, devices, usb, view,
           x={deviceMenu.x}
           y={deviceMenu.y}
           onClose={() => setDeviceMenu(null)}
-          items={[
-            { label: "New playlist", disabled: true, onSelect: () => {} },
-            { label: "New folder", disabled: true, onSelect: () => {} },
-            ...(deviceMenu.onPlaylist
-              ? [
-                  { label: "Rename", disabled: true, onSelect: () => {} },
-                  { label: "Delete…", disabled: true, onSelect: () => {} },
-                ]
-              : []),
-            { label: "Editing a stick needs USB export (coming)", disabled: true, onSelect: () => {} },
-          ]}
+          items={deviceMenuItems(deviceMenu.device, deviceMenu.playlist, setDeviceAsk)}
+        />
+      )}
+      {deviceAsk && deviceAsk.kind !== "delete" && (
+        <Dialog
+          title={
+            deviceAsk.kind === "rename"
+              ? `Rename "${deviceAsk.playlist.name}"`
+              : deviceAsk.folder
+                ? "New folder on the stick"
+                : "New playlist on the stick"
+          }
+          initial={
+            deviceAsk.kind === "rename" ? deviceAsk.playlist.name : deviceAsk.folder ? "New folder" : "New playlist"
+          }
+          confirmLabel={deviceAsk.kind === "rename" ? "Rename" : "Create"}
+          onCancel={() => setDeviceAsk(null)}
+          onSubmit={(value) => {
+            setDeviceAsk(null);
+            const name = value.trim();
+            if (!name) return;
+            if (deviceAsk.kind === "rename") deviceEdits.rename(deviceAsk.path, deviceAsk.playlist.id, name);
+            else deviceEdits.create(deviceAsk.path, deviceAsk.parent, deviceAsk.folder, name);
+          }}
+        />
+      )}
+      {deviceAsk?.kind === "delete" && (
+        <Dialog
+          title={`Delete "${deviceAsk.playlist.name}" from the stick?`}
+          message={
+            deviceAsk.playlist.is_folder
+              ? "The folder is deleted with everything in it. The audio files stay on the stick."
+              : "The audio files stay on the stick."
+          }
+          confirmLabel="Delete"
+          danger
+          onCancel={() => setDeviceAsk(null)}
+          onSubmit={() => {
+            setDeviceAsk(null);
+            deviceEdits.remove(deviceAsk.path, deviceAsk.playlist.id);
+          }}
         />
       )}
       {ask?.kind === "merge" && (
@@ -469,8 +541,8 @@ export function Sidebar({ playlists, trackCount, trashCount, devices, usb, view,
           title={ask.ids.length === 1 ? `Delete "${askNames[0]}"?` : `Delete ${ask.ids.length} items?`}
           message={
             ask.ids.some((id) => byId.get(id)?.kind === "folder")
-              ? "Folders are deleted with everything in them. Tracks stay in the collection."
-              : "Tracks stay in the collection."
+              ? "Folders are deleted with everything in them. Their tracks go to the Trash (⌘Z or Undo brings it all back)."
+              : "Its tracks go to the Trash (⌘Z or Undo brings it all back)."
           }
           confirmLabel="Delete"
           danger
@@ -486,40 +558,101 @@ export function Sidebar({ playlists, trackCount, trashCount, devices, usb, view,
   );
 }
 
+/** A stick's right-click menu: create, rename, delete on its playlists. */
+function deviceMenuItems(d: Device, p: UsbPlaylist | null, ask: (a: DeviceAsk) => void): MenuItem[] {
+  if (!d.device_library) return [{ label: "Export to this stick first to edit it", disabled: true, onSelect: () => {} }];
+  const parent = p ? (p.is_folder ? p.id : p.parent_id) : null;
+  const items: MenuItem[] = [
+    { label: "New playlist…", onSelect: () => ask({ kind: "create", path: d.path, parent, folder: false }) },
+    { label: "New folder…", onSelect: () => ask({ kind: "create", path: d.path, parent, folder: true }) },
+  ];
+  if (p) {
+    items.push(
+      { label: "Rename…", onSelect: () => ask({ kind: "rename", path: d.path, playlist: p }) },
+      { label: "Delete…", danger: true, onSelect: () => ask({ kind: "delete", path: d.path, playlist: p }) },
+    );
+  }
+  if (d.onelibrary) {
+    // ponytail: OneLibrary isn't written yet (needs the keys).
+    items.push({ label: "Newer players (OneLibrary) won't see edits yet", disabled: true, onSelect: () => {} });
+  }
+  return items;
+}
+
+/** The "History" folder under a stick: the play histories its players recorded. */
+const HISTORY_FOLDER = -1;
+
 function UsbTree({
   library,
   path,
   view,
   onSelect,
+  onMenu,
+  onMove,
 }: {
   library: UsbLibrary;
   path: string;
   view: View;
   onSelect: (view: View) => void;
+  onMenu: (e: React.MouseEvent, playlist: UsbPlaylist | null) => void;
+  onMove: (id: number, parent: number | null, position: number | null) => void;
 }) {
-  const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
+  const [dragging, setDragging] = useState<number | null>(null);
+  // Dragging a stick playlist: onto a folder moves it inside, onto a playlist
+  // puts it just before, onto the stick's own row moves it to the top level.
+  const beginDrag = (p: UsbPlaylist, event: React.MouseEvent) => {
+    if (event.button !== 0) return;
+    const [startX, startY] = [event.clientX, event.clientY];
+    let started = false;
+    const move = (e: MouseEvent) => {
+      if (!started && Math.hypot(e.clientX - startX, e.clientY - startY) < DRAG_THRESHOLD_PX) return;
+      started = true;
+      setDragging(p.id);
+    };
+    const up = (e: MouseEvent) => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      if (!started) return;
+      setDragging(null);
+      const target = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>("[data-stick-drop]");
+      if (!target || target.dataset.devicePath !== path) return;
+      if (target.dataset.stickDrop === "root") return onMove(p.id, null, null);
+      const onto = library.playlists.find((x) => x.id === Number(target.dataset.stickDrop));
+      if (!onto || onto.id === p.id) return;
+      if (onto.is_folder) return onMove(p.id, onto.id, null);
+      const siblings = library.playlists.filter((x) => x.parent_id === onto.parent_id && x.id !== p.id);
+      onMove(p.id, onto.parent_id, siblings.indexOf(onto));
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
+  const [collapsed, setCollapsed] = useState<Set<number>>(new Set([HISTORY_FOLDER]));
+  const toggle = (id: number) =>
+    setCollapsed((c) => {
+      const next = new Set(c);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
   const level = (parent: number | null, depth: number): React.ReactNode => (
     <ul>
       {library.playlists
         .filter((p) => p.parent_id === parent)
         .map((p) => {
           const open = p.is_folder && !collapsed.has(p.id);
-          const selected = view.kind === "device" && view.playlist === p.id;
+          const selected = view.kind === "device" && !view.history && view.playlist === p.id;
           return (
             <li key={p.id}>
               <button
-                className={`tree-item${selected ? " selected" : ""}`}
+                className={`tree-item${selected ? " selected" : ""}${dragging === p.id ? " dragging" : ""}`}
                 style={{ paddingLeft: 12 + depth * 14 }}
                 title={p.name}
-                onClick={() =>
-                  p.is_folder
-                    ? setCollapsed((c) => {
-                        const next = new Set(c);
-                        if (!next.delete(p.id)) next.add(p.id);
-                        return next;
-                      })
-                    : onSelect({ kind: "device", path, playlist: p.id })
-                }
+                data-stick-drop={p.id}
+                onMouseDown={(e) => beginDrag(p, e)}
+                data-track-drop={p.is_folder ? undefined : "device-playlist"}
+                data-playlist-id={p.id}
+                data-device-path={path}
+                onContextMenu={(e) => onMenu(e, p)}
+                onClick={() => (p.is_folder ? toggle(p.id) : onSelect({ kind: "device", path, playlist: p.id }))}
               >
                 <span className="tree-icon" aria-hidden>
                   {p.is_folder ? (open ? "▾" : "▸") : "♪"}
@@ -533,7 +666,49 @@ function UsbTree({
         })}
     </ul>
   );
-  return level(null, 1);
+  const historyOpen = !collapsed.has(HISTORY_FOLDER);
+  return (
+    <>
+      {level(null, 1)}
+      {library.histories.length > 0 && (
+        <ul>
+          <li>
+            <button
+              className="tree-item"
+              style={{ paddingLeft: 26 }}
+              title="Tracks played from this stick, as the players recorded them"
+              onClick={() => toggle(HISTORY_FOLDER)}
+            >
+              <span className="tree-icon" aria-hidden>
+                {historyOpen ? "▾" : "▸"}
+              </span>
+              <span className="tree-name">History</span>
+            </button>
+            {historyOpen && (
+              <ul>
+                {library.histories.map((h) => (
+                  <li key={h.id}>
+                    <button
+                      className={`tree-item${view.kind === "device" && view.history && view.playlist === h.id ? " selected" : ""}`}
+                      style={{ paddingLeft: 40 }}
+                      title={h.name}
+                      onClick={() => onSelect({ kind: "device", path, playlist: h.id, history: true })}
+                    >
+                      <span className="tree-icon" aria-hidden>
+                        ◷
+                      </span>
+                      <span className="tree-name">{h.name}</span>
+                      <span className="tree-count">{h.track_ids.length}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </li>
+        </ul>
+      )}
+    </>
+  );
 }
 
 function SectionHeading({ name, closed, onToggle }: { name: string; closed: boolean; onToggle: () => void }) {

@@ -37,9 +37,41 @@ fn edit<T>(path: &str, f: impl FnOnce(&Path, &mut DeviceLibrary) -> Result<T>) -
     let patched = pdb_patch::edit(&data, |lib| out = Some(f(&root, lib)))
         .map_err(|e| Error::InvalidInput(format!("{}: {e}", file.display())))?;
     let out = out.expect("the edit runs once the file parses")?;
+    save_undo(&root, &data)?;
     write_atomic(&file, &patched)?;
     remove_apple_double(&root, "/PIONEER/rekordbox/export.pdb");
     Ok(out)
+}
+
+/// Earlier versions of the stick's `export.pdb`, newest last, for `undo_device_edit`.
+const UNDO_DIR: &str = "PIONEER/TuneOx/undo";
+const UNDO_KEEP: u32 = 20;
+
+/// The numbered snapshots in the undo folder, oldest first.
+fn undo_files(root: &Path) -> Vec<(u32, PathBuf)> {
+    let mut files: Vec<_> = std::fs::read_dir(root.join(UNDO_DIR))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let n = e.file_name().to_str()?.strip_suffix(".pdb")?.parse().ok()?;
+            Some((n, e.path()))
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+fn save_undo(root: &Path, data: &[u8]) -> Result<()> {
+    let files = undo_files(root);
+    let next = files.last().map_or(1, |(n, _)| n + 1);
+    std::fs::create_dir_all(root.join(UNDO_DIR))?;
+    std::fs::write(root.join(UNDO_DIR).join(format!("{next}.pdb")), data)?;
+    let excess = (files.len() + 1).saturating_sub(UNDO_KEEP as usize);
+    for (_, old) in &files[..excess] {
+        let _ = std::fs::remove_file(old);
+    }
+    Ok(())
 }
 
 fn find(lib: &mut DeviceLibrary, id: u32) -> Result<&mut PdbPlaylist> {
@@ -353,6 +385,34 @@ impl Command for RemoveFromDevicePlaylist {
     }
 }
 
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct UndoDeviceEditOutput {
+    /// False when there was nothing left to undo.
+    pub undone: bool,
+}
+
+pub struct UndoDeviceEdit;
+
+impl Command for UndoDeviceEdit {
+    const NAME: &'static str = "undo_device_edit";
+    const DESCRIPTION: &'static str = "Undoes the last playlist edit on a USB stick by putting its previous export.pdb back (up to 20 steps). Audio copied to the stick stays.";
+    const EFFECT: Effect = Effect::Edit;
+    type Input = crate::DeviceInput;
+    type Output = UndoDeviceEditOutput;
+
+    fn run(_: &mut Context, i: crate::DeviceInput) -> Result<UndoDeviceEditOutput> {
+        let root = PathBuf::from(&i.path);
+        let Some((_, last)) = undo_files(&root).pop() else {
+            return Ok(UndoDeviceEditOutput { undone: false });
+        };
+        let file = root.join(REKORDBOX_DIR).join("export.pdb");
+        write_atomic(&file, &std::fs::read(&last)?)?;
+        std::fs::remove_file(last)?;
+        remove_apple_double(&root, "/PIONEER/rekordbox/export.pdb");
+        Ok(UndoDeviceEditOutput { undone: true })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -468,6 +528,48 @@ mod tests {
             },
         )
         .unwrap();
+        // Undo puts the move back, then the rename.
+        let undo = |ctx: &mut Context| {
+            UndoDeviceEdit::run(ctx, crate::DeviceInput { path: path.clone() })
+                .unwrap()
+                .undone
+        };
+        assert!(undo(&mut ctx));
+        assert_eq!(
+            read()
+                .playlists
+                .iter()
+                .find(|p| p.id == warmup)
+                .unwrap()
+                .parent_id,
+            sets
+        );
+        assert!(undo(&mut ctx));
+        let w = read()
+            .playlists
+            .into_iter()
+            .find(|p| p.id == warmup)
+            .unwrap();
+        assert_eq!(w.name, "Warmup");
+        MoveDevicePlaylist::run(
+            &mut ctx,
+            MoveDevicePlaylistInput {
+                path: path.clone(),
+                id: warmup,
+                parent_id: None,
+                position: Some(0),
+            },
+        )
+        .unwrap();
+        RenameDevicePlaylist::run(
+            &mut ctx,
+            RenameDevicePlaylistInput {
+                path: path.clone(),
+                id: warmup,
+                name: "Opening".into(),
+            },
+        )
+        .unwrap();
         let lib = read();
         let w = lib.playlists.iter().find(|p| p.id == warmup).unwrap();
         assert_eq!(
@@ -503,5 +605,39 @@ mod tests {
         .unwrap();
         let names: Vec<_> = read().playlists.into_iter().map(|p| p.name).collect();
         assert_eq!(names, ["Opening", "Sets"]);
+
+        // Copying stick tracks to this Mac makes collection tracks with their own files.
+        let on_stick: Vec<u32> = read().tracks.iter().map(|t| t.id).collect();
+        let lib_ids = crate::ImportUsbTracks::run(
+            &mut ctx,
+            crate::ImportUsbTracksInput {
+                path: path.clone(),
+                track_ids: on_stick,
+            },
+        )
+        .unwrap()
+        .track_ids;
+        let mac = tmp.path().join("mac");
+        let copy = |ctx: &mut Context| {
+            crate::CopyUsbTracks::run(
+                ctx,
+                crate::CopyUsbTracksInput {
+                    path: path.clone(),
+                    track_ids: lib_ids.clone(),
+                    folder: Some(mac.display().to_string()),
+                },
+            )
+            .unwrap()
+            .track_ids
+        };
+        let copies = copy(&mut ctx);
+        assert_eq!(copies.len(), 2);
+        assert!(copies.iter().all(|id| !lib_ids.contains(id)));
+        let t = ctx.library.track(copies[0]).unwrap().unwrap();
+        assert!(
+            t.info.path.starts_with(&mac.display().to_string())
+                && Path::new(&t.info.path).is_file()
+        );
+        assert_eq!(copy(&mut ctx), copies, "copying again reuses them");
     }
 }

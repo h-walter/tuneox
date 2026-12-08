@@ -26,4 +26,12 @@ fn main() {
             p.track_ids.len()
         );
     }
+    for h in &lib.histories {
+        println!(
+            "  history {} {} ({} tracks)",
+            h.id,
+            h.name,
+            h.track_ids.len()
+        );
+    }
 }
