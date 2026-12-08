@@ -6,7 +6,7 @@
 //! advances `rate / device_rate` seconds per output sample and reads the
 //! track with 4-point cubic (Catmull-Rom) interpolation, which resamples
 //! track rate → device rate and applies the tempo in one step. Pitch follows
-//! tempo (vinyl mode).
+//! tempo (vinyl mode) unless master tempo is on (see `key_lock`).
 //!
 //! Transport follows rekordbox 7's EXPORT-mode players as researched in
 //! research/rekordbox-decks.md §2. Each rule lives in a small function named
@@ -16,6 +16,7 @@
 use std::sync::Arc;
 
 use crate::grid::Grid;
+use crate::key_lock::{self, KeyLock};
 use crate::pcm::TrackPcm;
 pub use crate::state::SyncMode;
 
@@ -128,11 +129,11 @@ impl Loop {
         }
     }
 
-    fn len(&self) -> f64 {
+    pub(crate) fn len(&self) -> f64 {
         self.end - self.start
     }
 
-    fn contains(&self, t: f64) -> bool {
+    pub(crate) fn contains(&self, t: f64) -> bool {
         t >= self.start - SAME_POSITION && t < self.end + SAME_POSITION
     }
 }
@@ -242,6 +243,9 @@ pub(crate) struct Deck {
     pub nominal_rate: f64,
     /// Tempo factor the read head moves at.
     pub rate: f64,
+    /// Master tempo: tempo changes keep the pitch.
+    pub key_lock: bool,
+    stretcher: Box<KeyLock>,
 
     /// Counts position discontinuities (jumps, loop wraps, loads).
     pub jumps: u32,
@@ -280,6 +284,8 @@ impl Default for Deck {
             bend: 0,
             nominal_rate: 1.0,
             rate: 1.0,
+            key_lock: false,
+            stretcher: Box::new(KeyLock::new(48_000)),
             jumps: 0,
             stalled: false,
             audible: false,
@@ -956,6 +962,31 @@ impl Deck {
         let smoothing = 1.0 - (-1.0 / (SCRUB_SMOOTH * device_rate)).exp();
         let mut ended = false;
         self.stalled = false;
+        let locked = self.key_lock
+            && moving
+            && self.scrub.is_none()
+            && (key_lock::MIN_RATE..=key_lock::MAX_RATE).contains(&self.rate);
+        if locked
+            && !self.stretcher.render(
+                pcm,
+                readable,
+                done,
+                self.pos,
+                self.rate,
+                self.active_loop,
+                device_rate,
+                left,
+                right,
+            )
+        {
+            // The decoder hasn't got to the stretcher's input yet.
+            self.stalled = true;
+            self.audible = false;
+            self.fade_in = FADE;
+        }
+        if !locked {
+            self.stretcher.unprime();
+        }
 
         for i in 0..left.len() {
             let (mut l, mut r) = (0.0, 0.0);
@@ -982,7 +1013,11 @@ impl Deck {
                     self.audible = false;
                     self.fade_in = FADE;
                 } else {
-                    let (ml, mr) = read(pcm, sample_rate, readable, self.pos);
+                    let (ml, mr) = if locked {
+                        (left[i], right[i])
+                    } else {
+                        read(pcm, sample_rate, readable, self.pos)
+                    };
                     // Fades in from silence: 0 on the first sample, 1 after FADE.
                     let gain = 1.0 - self.fade_in as f32 / FADE as f32;
                     self.fade_in = self.fade_in.saturating_sub(1);

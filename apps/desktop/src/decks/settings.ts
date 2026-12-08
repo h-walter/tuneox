@@ -33,6 +33,7 @@ export interface Settings {
   hud: boolean;
   quantizeBeats: QuantizeValue;
   syncPhase: SyncPhase;
+  masterTempo: [boolean, boolean];
 }
 
 const STORAGE_KEY = "tuneox.decks.v1";
@@ -47,6 +48,7 @@ const PERSISTED: (keyof Settings)[] = [
   "decksVisible",
   "quantizeBeats",
   "syncPhase",
+  "masterTempo",
 ];
 
 const defaults: Settings = {
@@ -63,6 +65,7 @@ const defaults: Settings = {
   hud: false,
   quantizeBeats: 1,
   syncPhase: "beat",
+  masterTempo: [false, false],
 };
 
 function valid(s: Settings): Settings {
@@ -82,6 +85,7 @@ function valid(s: Settings): Settings {
     decksVisible: s.decksVisible !== false,
     quantizeBeats: QUANTIZE_VALUES.includes(s.quantizeBeats) ? s.quantizeBeats : 1,
     syncPhase: s.syncPhase === "bar" ? "bar" : "beat",
+    masterTempo: pair(s.masterTempo, (v) => typeof v === "boolean", defaults.masterTempo),
   };
 }
 
@@ -118,7 +122,7 @@ class SettingsStore {
   }
 
   /** Replaces one deck's entry of a per-deck pair. */
-  updateDeck<K extends "jump" | "loopBeats" | "timeMode" | "cueTab">(key: K, deck: 1 | 2, value: Settings[K][number]): void {
+  updateDeck<K extends "jump" | "loopBeats" | "timeMode" | "cueTab" | "masterTempo">(key: K, deck: 1 | 2, value: Settings[K][number]): void {
     this.update((s) => {
       const pair = [...s[key]] as Settings[K];
       pair[deck - 1] = value;

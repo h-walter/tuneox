@@ -807,7 +807,9 @@ feature = "Master tempo (key lock) via time-stretching"
 rekordbox = "f2dsp::TimeStretch; MySettingMasterTempoComponent"
 priority = "P1"
 commands = ["deck_set_master_tempo"]
+tests = ["master_tempo_keeps_the_pitch", "master_tempo_is_heard_on_the_playhead"]
 manual = ["A/B listen at ±8% against rekordbox: no audible artefacts on vocals"]
+notes = "MT button by the tempo readout, remembered per deck. Signalsmith Stretch (MIT) on the audio thread, read ahead by its latency so what you hear stays on the playhead (sync, quantize, waveforms). Two locked decks ≈ 1.7% CPU (release, M-series). Scrubbing and rates outside 0.25–4× play without it."
 
 [[item]]
 id = "D05"

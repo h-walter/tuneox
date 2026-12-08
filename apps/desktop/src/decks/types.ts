@@ -56,6 +56,8 @@ export interface DeckState {
   sync_mode: SyncMode;
   master: boolean;
   quantize: boolean;
+  /** Master tempo (key lock): tempo changes keep the pitch. */
+  master_tempo: boolean;
   pitch_bend: BendDirection | null;
   cue_us: number | null;
   loop: LoopState | null;
@@ -193,6 +195,7 @@ export function emptyDeck(deck: DeckId): DeckState {
     sync_mode: "off",
     master: false,
     quantize: true,
+    master_tempo: false,
     pitch_bend: null,
     cue_us: null,
     loop: null,

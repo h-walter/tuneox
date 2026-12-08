@@ -81,6 +81,7 @@ export const commands = {
   sync: (d: DeckId, on: boolean) => run<DeckState>("deck_sync", { deck: d, on }),
   setMaster: deck("deck_set_master"),
   setQuantize: (d: DeckId, on: boolean) => run<DeckState>("deck_set_quantize", { deck: d, on }),
+  setMasterTempo: (d: DeckId, on: boolean) => run<DeckState>("deck_set_master_tempo", { deck: d, on }),
   mixer: (input: MixerInput) => run<MixerState>("mixer_set", input),
   status: () => run<PlayerStatus>("player_status"),
   quantizeValue: (beats: number) => run<PlayerStatus>("player_set_quantize_value", { beats }),
