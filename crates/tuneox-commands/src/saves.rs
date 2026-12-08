@@ -190,10 +190,12 @@ fn reset(library: &Library, engine: &Engine, save: &Save) -> Vec<u8> {
     }
     let ok = match save {
         Save::SetGain { .. } => {
-            let info = library.track(track).ok().flatten().map(|t| t.info);
-            let db = info
-                .as_ref()
-                .and_then(crate::decks::track_gain_db)
+            let db = library
+                .track(track)
+                .ok()
+                .flatten()
+                .and_then(|t| crate::decks::track_gain_db(library, track, &t.info).ok())
+                .flatten()
                 .unwrap_or(0.0);
             decks.iter().all(|&deck| {
                 engine

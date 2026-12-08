@@ -400,6 +400,20 @@ impl Library {
         Ok(changed > 0)
     }
 
+    /// Whether the track's gain was set in TuneOx (A-GAIN) rather than
+    /// imported. False for a track that isn't there.
+    pub fn gain_edited(&self, track: TrackId) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT gain_edited FROM track WHERE id = ?1",
+                [track],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or(false))
+    }
+
     /// Folder holding a track's analysis files, if it has any.
     pub fn analysis_dir(&self, track: TrackId) -> Result<Option<String>> {
         Ok(self

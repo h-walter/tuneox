@@ -22,6 +22,7 @@ use tuneox_audio::{
     SyncPhase,
 };
 use tuneox_core::{Cue, TrackId, TrackInfo};
+use tuneox_library::Library;
 
 use crate::library::NoInput;
 use crate::saves::Save;
@@ -97,20 +98,32 @@ pub struct DeckLoadInput {
     /// 1 or 2.
     pub deck: u8,
     pub track_id: TrackId,
-    /// Auto gain in dB. Defaults to the track's own (imported from
-    /// rekordbox), capped at ±12 dB, or 0 dB if it has none.
+    /// Auto gain in dB. Defaults to the track's own: an A-GAIN trim saved in
+    /// TuneOx as set, a gain imported from rekordbox capped at ±12 dB, or
+    /// 0 dB if it has none.
     pub auto_gain_db: Option<f32>,
 }
 
-/// The most auto gain a track's stored value can apply. rekordbox stores
-/// gains above +15 dB only for short sound effects.
-const MAX_TRACK_GAIN_DB: f64 = 12.0;
+/// The most auto gain an imported rekordbox value can apply. rekordbox
+/// stores gains above +15 dB only for short sound effects.
+const MAX_IMPORTED_GAIN_DB: f64 = 12.0;
 
-/// The auto gain a library track plays at: its stored gain (rekordbox's
-/// analysis or a saved A-GAIN trim), capped.
-pub(crate) fn track_gain_db(info: &TrackInfo) -> Option<f32> {
-    info.auto_gain_db
-        .map(|db| db.clamp(-MAX_TRACK_GAIN_DB, MAX_TRACK_GAIN_DB) as f32)
+/// The auto gain a library track plays at. An A-GAIN trim saved in TuneOx
+/// plays as set (the mixer's own ±24 dB range applies), so reloading a track
+/// gives back what was saved; a gain imported from rekordbox is capped.
+pub(crate) fn track_gain_db(
+    library: &Library,
+    id: TrackId,
+    info: &TrackInfo,
+) -> Result<Option<f32>> {
+    let edited = library.gain_edited(id)?;
+    Ok(info.auto_gain_db.map(|db| {
+        if edited {
+            db as f32
+        } else {
+            db.clamp(-MAX_IMPORTED_GAIN_DB, MAX_IMPORTED_GAIN_DB) as f32
+        }
+    }))
 }
 
 /// A library track and its audio file.
@@ -150,7 +163,10 @@ impl Command for DeckLoad {
             cues: ctx.library.cues(id)?,
             bpm: info.bpm,
             duration_secs: info.duration_secs,
-            auto_gain_db: input.auto_gain_db.or_else(|| track_gain_db(&info)),
+            auto_gain_db: match input.auto_gain_db {
+                Some(db) => Some(db),
+                None => track_gain_db(&ctx.library, id, &info)?,
+            },
         };
         Ok(ctx.engine()?.load(deck, request)?)
     }
@@ -894,7 +910,7 @@ impl Command for PreviewPlay {
             source: Source::File(path),
             position_us: input.position_us.unwrap_or(0).max(0),
             duration_secs: info.duration_secs,
-            auto_gain_db: track_gain_db(&info),
+            auto_gain_db: track_gain_db(&ctx.library, id, &info)?,
         };
         Ok(ctx.engine()?.preview_play(request)?)
     }
@@ -1693,6 +1709,28 @@ mod tests {
         // So does previewing it.
         let preview = run(ctx, "preview_play", json!({ "track_id": track }));
         assert!((preview["auto_gain_db"].as_f64().unwrap() + 4.3).abs() < 1e-6);
+    }
+
+    #[test]
+    fn gain_outside_twelve_db_survives_reload() {
+        let Fixture {
+            _dir,
+            mut ctx,
+            engine,
+            track,
+            ..
+        } = fixture();
+        let ctx = &mut ctx;
+        run(ctx, "deck_load", json!({ "deck": 1, "track_id": track }));
+        run(ctx, "mixer_set", json!({ "deck": 1, "auto_gain_db": 18 }));
+        run(ctx, "deck_load", json!({ "deck": 2, "track_id": track }));
+        assert_eq!(engine.mixer().channels[1].auto_gain_db, 18.0);
+        let preview = run(ctx, "preview_play", json!({ "track_id": track }));
+        assert_eq!(preview["auto_gain_db"], 18.0);
+
+        run(ctx, "mixer_set", json!({ "deck": 1, "auto_gain_db": -20 }));
+        run(ctx, "deck_load", json!({ "deck": 2, "track_id": track }));
+        assert_eq!(engine.mixer().channels[1].auto_gain_db, -20.0);
     }
 
     #[test]
