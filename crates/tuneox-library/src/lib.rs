@@ -40,6 +40,9 @@ pub struct Library {
     conn: Connection,
 }
 
+const IN_COLLECTION: &str = "id NOT IN (SELECT track_id FROM track_source
+    GROUP BY track_id HAVING min(source = 'usb') = 1)";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Summary {
     pub tracks: u64,
@@ -138,13 +141,16 @@ impl Library {
         })
     }
 
+    /// Tracks and the track count leave out tracks that only came from a USB
+    /// stick: browsing a stick imports it so its tracks can be previewed and
+    /// loaded, but they are the stick's, not part of the collection.
     pub fn summary(&self) -> Result<Summary> {
         Ok(self.conn.query_row(
-            "SELECT (SELECT count(*) FROM track),
+            &format!("SELECT (SELECT count(*) FROM track WHERE {IN_COLLECTION}),
                     (SELECT count(*) FROM playlist WHERE kind != 'folder'),
                     (SELECT count(*) FROM playlist WHERE kind = 'folder'),
                     (SELECT count(*) FROM cue),
-                    (SELECT count(*) FROM beat_grid)",
+                    (SELECT count(*) FROM beat_grid)"),
             [],
             |r| {
                 Ok(Summary {
@@ -295,7 +301,7 @@ impl Library {
     /// Tracks in ID order, a page at a time.
     pub fn tracks(&self, offset: u32, limit: u32) -> Result<Vec<Track>> {
         let mut stmt = self.conn.prepare_cached(&format!(
-            "SELECT {TRACK_COLUMNS} FROM track ORDER BY id LIMIT ?1 OFFSET ?2"
+            "SELECT {TRACK_COLUMNS} FROM track WHERE {IN_COLLECTION} ORDER BY id LIMIT ?1 OFFSET ?2"
         ))?;
         let rows = stmt.query_map([limit, offset], track_from_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)

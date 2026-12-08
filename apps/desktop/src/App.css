@@ -155,10 +155,9 @@ button {
 .sidebar {
   display: flex;
   flex-direction: column;
-  width: 240px;
+  width: var(--sidebar-w, 240px);
   flex-shrink: 0;
   background: var(--panel);
-  border-right: 1px solid var(--border);
 }
 
 .sidebar-scroll {
@@ -472,12 +471,11 @@ button {
 /* Detail panel */
 
 .detail {
-  width: 320px;
+  width: var(--detail-w, 320px);
   flex-shrink: 0;
   overflow-y: auto;
   padding: 18px 18px 24px;
   background: var(--panel);
-  border-left: 1px solid var(--border);
   user-select: text;
 }
 
@@ -657,4 +655,38 @@ button {
   height: 100%;
   background: var(--accent);
   transition: width 120ms linear;
+}
+
+/* Panel resize handles: a 1px line with a wider invisible grab area. */
+
+.splitter {
+  position: relative;
+  flex-shrink: 0;
+  background: var(--border);
+  z-index: 5;
+}
+
+.splitter-x {
+  width: 1px;
+  cursor: col-resize;
+}
+
+.splitter-y {
+  height: 1px;
+  cursor: row-resize;
+}
+
+.splitter::after {
+  content: "";
+  position: absolute;
+  inset: 0 -4px;
+}
+
+.splitter-y::after {
+  inset: -4px 0;
+}
+
+.splitter:hover,
+.splitter:active {
+  background: var(--accent, #2f7cf6);
 }
