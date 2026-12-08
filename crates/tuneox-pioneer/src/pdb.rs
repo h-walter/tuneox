@@ -75,6 +75,9 @@ pub struct PdbPlaylist {
 pub struct DeviceLibrary {
     pub tracks: Vec<PdbTrack>,
     pub playlists: Vec<PdbPlaylist>,
+    /// Play histories players recorded on the stick (HISTORY 001, …), in
+    /// their order. Read only: TuneOx's export doesn't write them.
+    pub histories: Vec<PdbPlaylist>,
 }
 
 // Table (= page) types.
@@ -86,6 +89,8 @@ const LABELS: u32 = 4;
 const KEYS: u32 = 5;
 const PLAYLIST_TREE: u32 = 7;
 const PLAYLIST_ENTRIES: u32 = 8;
+const HISTORY_PLAYLISTS: u32 = 11;
+const HISTORY_ENTRIES: u32 = 12;
 const ARTWORK: u32 = 13;
 
 const PAGE_HEADER: usize = 0x28;
@@ -107,28 +112,12 @@ pub fn parse(data: &[u8]) -> Result<DeviceLibrary> {
             }
             Ok(map)
         };
-    let genres = names(GENRES, |r| Some((le_u32(r, 0)?, string(r, 4)?)))?;
-    let labels = names(LABELS, |r| Some((le_u32(r, 0)?, string(r, 4)?)))?;
-    let keys = names(KEYS, |r| Some((le_u32(r, 0)?, string(r, 8)?)))?;
-    let artwork = names(ARTWORK, |r| Some((le_u32(r, 0)?, string(r, 4)?)))?;
-    let artists = names(ARTISTS, |r| {
-        let far = le_u16(r, 0)? == 0x64;
-        let ofs = if far {
-            le_u16(r, 0x0a)? as usize
-        } else {
-            *r.get(0x09)? as usize
-        };
-        Some((le_u32(r, 4)?, string(r, ofs)?))
-    })?;
-    let albums = names(ALBUMS, |r| {
-        let far = le_u16(r, 0)? == 0x84;
-        let ofs = if far {
-            le_u16(r, 0x16)? as usize
-        } else {
-            *r.get(0x15)? as usize
-        };
-        Some((le_u32(r, 0x0c)?, string(r, ofs)?))
-    })?;
+    let genres = names(GENRES, id_name_row)?;
+    let labels = names(LABELS, id_name_row)?;
+    let keys = names(KEYS, key_row)?;
+    let artwork = names(ARTWORK, id_name_row)?;
+    let artists = names(ARTISTS, artist_row)?;
+    let albums = names(ALBUMS, |r| album_row(r).map(|(id, _, name)| (id, name)))?;
     let lookup =
         |map: &HashMap<u32, String>, id: u32| map.get(&id).filter(|s| !s.is_empty()).cloned();
 
@@ -200,7 +189,69 @@ pub fn parse(data: &[u8]) -> Result<DeviceLibrary> {
     }
     playlists.sort_by_key(|p| (p.parent_id, p.sort_order));
 
-    Ok(DeviceLibrary { tracks, playlists })
+    // Play histories the players recorded: names in table 11, entries
+    // (track, history, position) in table 12.
+    let mut history_entries: HashMap<u32, Vec<(u32, u32)>> = HashMap::new();
+    for r in db.rows(HISTORY_ENTRIES)? {
+        let b = r.bytes;
+        let (track, history, index) = (|| Some((le_u32(b, 0)?, le_u32(b, 4)?, le_u32(b, 8)?)))()
+            .ok_or(Error::Corrupt(r.at))?;
+        history_entries
+            .entry(history)
+            .or_default()
+            .push((index, track));
+    }
+    let mut histories = Vec::new();
+    for r in db.rows(HISTORY_PLAYLISTS)? {
+        let (id, name) = id_name_row(r.bytes).ok_or(Error::Corrupt(r.at))?;
+        let mut e = history_entries.remove(&id).unwrap_or_default();
+        e.sort_unstable();
+        histories.push(PdbPlaylist {
+            id,
+            parent_id: 0,
+            sort_order: histories.len() as u32,
+            name,
+            is_folder: false,
+            track_ids: e.into_iter().map(|(_, t)| t).collect(),
+        });
+    }
+
+    Ok(DeviceLibrary {
+        tracks,
+        playlists,
+        histories,
+    })
+}
+
+/// Genre, label, artwork and history-name rows: id, then the name.
+pub(crate) fn id_name_row(r: &[u8]) -> Option<(u32, String)> {
+    Some((le_u32(r, 0)?, string(r, 4)?))
+}
+
+pub(crate) fn key_row(r: &[u8]) -> Option<(u32, String)> {
+    Some((le_u32(r, 0)?, string(r, 8)?))
+}
+
+/// Artist rows keep their name at a near (one-byte) or far (two-byte) offset.
+pub(crate) fn artist_row(r: &[u8]) -> Option<(u32, String)> {
+    let far = le_u16(r, 0)? == 0x64;
+    let ofs = if far {
+        le_u16(r, 0x0a)? as usize
+    } else {
+        *r.get(0x09)? as usize
+    };
+    Some((le_u32(r, 4)?, string(r, ofs)?))
+}
+
+/// (album id, artist id, name).
+pub(crate) fn album_row(r: &[u8]) -> Option<(u32, u32, String)> {
+    let far = le_u16(r, 0)? == 0x84;
+    let ofs = if far {
+        le_u16(r, 0x16)? as usize
+    } else {
+        *r.get(0x15)? as usize
+    };
+    Some((le_u32(r, 0x0c)?, le_u32(r, 0x08)?, string(r, ofs)?))
 }
 
 struct Db<'a> {

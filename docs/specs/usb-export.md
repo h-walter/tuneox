@@ -1,6 +1,6 @@
 # USB export: one stick, any player
 
-Status, 2026-12-08: the stick reader (U08) and the Device Library export (`export_usb`, "Export to USB…") are built; the export is checked on an XDJ-RX3 (browse, sort, deck title, waveform, cues, beat grid). Playlist editing on TuneOx-written sticks is built (no UI yet). OneLibrary, the merged reader, bring-home and `stick.json` bookkeeping are not.
+Status, 2026-12-08: the stick reader (U08) and the Device Library export (`export_usb`, "Export to USB…") are built; the export is checked on an XDJ-RX3 (browse, sort, deck title, waveform, cues, beat grid). Playlist editing on any stick is built (no UI yet): `export.pdb` is patched in place, rewriting only the tables an edit touches, so rekordbox-written sticks keep their history and artwork. OneLibrary is not updated by these edits yet. OneLibrary, the merged reader, bring-home and `stick.json` bookkeeping are not.
 
 ## The goal
 
@@ -29,7 +29,7 @@ The root cause is that rekordbox treats each database as its own library, with i
 
 ### One source of truth
 
-The TuneOx library is the only library. A stick is an **output** of it, like a rendered file. Every export builds one plan from the library and writes each ticked format from that plan. TuneOx never writes one format from the other, and never edits a stick's database in place. Both formats then always match, because they come from the same data in the same run.
+The TuneOx library is the only library. A stick is an **output** of it, like a rendered file. Every export builds one plan from the library and writes each ticked format from that plan. TuneOx never writes one format from the other, and never edits a stick's database in place, except for the stick playlist commands (U14), which patch `export.pdb` table by table. Both formats then always match, because they come from the same data in the same run.
 
 ```
 TuneOx library ──► export plan ──┬─► copy audio      (/Contents/…)          shared

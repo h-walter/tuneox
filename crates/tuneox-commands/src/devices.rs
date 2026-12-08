@@ -120,13 +120,24 @@ pub struct ReadUsbLibraryOutput {
     /// ID; use `import_usb_tracks` to get library IDs for the decks.
     pub tracks: Vec<Track>,
     pub playlists: Vec<UsbPlaylist>,
+    /// Play history the players recorded on the stick, oldest first.
+    pub histories: Vec<UsbHistory>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct UsbHistory {
+    pub id: u32,
+    /// As the player named it, e.g. "HISTORY 001".
+    pub name: String,
+    /// Stick track IDs, in play order.
+    pub track_ids: Vec<u32>,
 }
 
 pub struct ReadUsbLibrary;
 
 impl Command for ReadUsbLibrary {
     const NAME: &'static str = "read_usb_library";
-    const DESCRIPTION: &'static str = "Reads the tracks and playlists on a rekordbox USB stick (its Device Library) without changing the stick or the TuneOx library.";
+    const DESCRIPTION: &'static str = "Reads the tracks, playlists and play history on a rekordbox USB stick (its Device Library) without changing the stick or the TuneOx library.";
     const EFFECT: Effect = Effect::Read;
     type Input = DeviceInput;
     type Output = ReadUsbLibraryOutput;
@@ -156,6 +167,15 @@ impl Command for ReadUsbLibrary {
                     name: p.name,
                     is_folder: p.is_folder,
                     track_ids: p.track_ids,
+                })
+                .collect(),
+            histories: lib
+                .histories
+                .into_iter()
+                .map(|h| UsbHistory {
+                    id: h.id,
+                    name: h.name,
+                    track_ids: h.track_ids,
                 })
                 .collect(),
         })
