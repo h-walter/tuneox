@@ -75,6 +75,11 @@ fn save_undo(root: &Path, data: &[u8]) -> Result<()> {
 }
 
 fn find(lib: &mut DeviceLibrary, id: u32) -> Result<&mut PdbPlaylist> {
+    if id >= tuneox_pioneer::onelibrary::ONLY_ONELIBRARY {
+        return Err(Error::InvalidInput(
+            "this playlist is only in the stick's OneLibrary (for newer players); TuneOx can't edit that yet".into(),
+        ));
+    }
     lib.playlists
         .iter_mut()
         .find(|p| p.id == id)

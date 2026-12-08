@@ -3,6 +3,7 @@
 pub mod anlz;
 pub mod keys;
 pub mod masterdb;
+pub mod onelibrary;
 pub mod pdb;
 mod pdb_fixed;
 pub mod pdb_patch;

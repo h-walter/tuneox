@@ -423,9 +423,9 @@ export function Sidebar({
                         className={`tree-item device${open && view.playlist === null ? " selected" : ""}`}
                         onClick={() => onSelect({ kind: "device", path: d.path, playlist: null })}
                         title={
-                          d.device_library ? `${d.name}: all tracks` : `${d.name}: no Device Library (export.pdb) to read`
+                          d.device_library || d.onelibrary ? `${d.name}: all tracks` : `${d.name}: no rekordbox library to read`
                         }
-                        disabled={!d.device_library}
+                        disabled={!d.device_library && !d.onelibrary}
                       >
                         <span className="tree-icon" aria-hidden>
                           {open ? "▾" : "▸"}
@@ -561,6 +561,8 @@ export function Sidebar({
 /** A stick's right-click menu: create, rename, delete on its playlists. */
 function deviceMenuItems(d: Device, p: UsbPlaylist | null, ask: (a: DeviceAsk) => void): MenuItem[] {
   if (!d.device_library) return [{ label: "Export to this stick first to edit it", disabled: true, onSelect: () => {} }];
+  if (p?.format === "onelibrary")
+    return [{ label: "Only on newer players (OneLibrary): can't edit yet", disabled: true, onSelect: () => {} }];
   const parent = p ? (p.is_folder ? p.id : p.parent_id) : null;
   const items: MenuItem[] = [
     { label: "New playlist…", onSelect: () => ask({ kind: "create", path: d.path, parent, folder: false }) },
