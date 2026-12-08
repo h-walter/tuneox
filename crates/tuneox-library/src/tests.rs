@@ -261,11 +261,15 @@ fn migrates_a_version_1_library() {
         let tombstone = schema.find("-- Imported playlists deleted").unwrap();
         let tombstone_end = tombstone + schema[tombstone..].find(");").unwrap() + 2;
         let schema = format!("{}{}", &schema[..tombstone], &schema[tombstone_end..]);
+        let trash = schema.find("-- Where trashed tracks").unwrap();
+        let trash_end = trash + schema[trash..].find(");").unwrap() + 2;
+        let schema = format!("{}{}", &schema[..trash], &schema[trash_end..]);
         let v1 = schema
             .lines()
             // Columns and tables added after version 1.
             .filter(|l| {
                 !l.contains("auto_gain_db")
+                    && !l.contains("trashed_at")
                     && !l.contains("_edited")
                     && !l.trim_start().starts_with("edited ")
             })
@@ -689,4 +693,60 @@ fn reimport_keeps_tags_edited_in_tuneox() {
     assert_eq!((a.genre.as_deref(), a.year), (Some("Techno"), Some(2024)));
     let b = lib.track(b).unwrap().unwrap().info;
     assert_eq!((b.title.as_str(), b.artist), ("B", None));
+}
+
+#[test]
+fn trashed_tracks_leave_and_come_back_with_their_playlists() {
+    let mut lib = Library::open_in_memory().unwrap();
+    let import = lib.import("rekordbox", "db1").unwrap();
+    let ids: Vec<TrackId> = ["a", "b", "c"]
+        .iter()
+        .map(|n| {
+            import
+                .upsert_track(n, &track(&format!("/m/{n}.mp3"), n, "X", 120.0, "C"), None)
+                .unwrap()
+                .id
+        })
+        .collect();
+    let set = import
+        .upsert_playlist("p1", None, "Set", PlaylistKind::Playlist, 0, None)
+        .unwrap()
+        .written()
+        .unwrap()
+        .id;
+    import.replace_playlist_tracks(set, &ids).unwrap();
+    import.commit().unwrap();
+
+    assert_eq!(lib.trash_tracks(&[ids[1]]).unwrap(), 1);
+    assert_eq!(lib.summary().unwrap().tracks, 2);
+    assert_eq!(lib.playlist_tracks(set).unwrap(), [ids[0], ids[2]]);
+    assert_eq!(lib.trash().unwrap()[0].0.id, ids[1]);
+    assert!(
+        lib.search(&query("b")).unwrap().is_empty(),
+        "not searchable"
+    );
+
+    // A re-import doesn't put it back in rekordbox's playlist.
+    let import = lib.import("rekordbox", "db1").unwrap();
+    import.replace_playlist_tracks(set, &ids).unwrap();
+    import.commit().unwrap();
+    assert_eq!(lib.playlist_tracks(set).unwrap(), [ids[0], ids[2]]);
+
+    assert_eq!(lib.restore_tracks(&[ids[1]]).unwrap(), 1);
+    assert_eq!(
+        lib.playlist_tracks(set).unwrap(),
+        ids,
+        "back in its old place"
+    );
+    assert_eq!(lib.summary().unwrap().tracks, 3);
+
+    lib.trash_tracks(&[ids[2]]).unwrap();
+    assert_eq!(lib.empty_trash(None).unwrap(), 1);
+    assert!(lib.trash().unwrap().is_empty());
+    assert_eq!(lib.summary().unwrap().tracks, 2);
+    assert_eq!(
+        lib.restore_tracks(&[ids[2]]).unwrap(),
+        0,
+        "emptied: gone for good"
+    );
 }

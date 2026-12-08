@@ -10,7 +10,7 @@ use tuneox_core::{
 };
 
 const SCHEMA: &str = include_str!("schema.sql");
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 6;
 
 /// Upgrades from each older schema version: `MIGRATIONS[n]` takes a library
 /// from version n + 1 to n + 2. New libraries get `schema.sql` directly.
@@ -31,6 +31,13 @@ const MIGRATIONS: &[&str] = &[
      );",
     // 4 → 5: track tag editing; re-imports keep tags edited in TuneOx.
     "ALTER TABLE track ADD COLUMN meta_edited INTEGER NOT NULL DEFAULT 0;",
+    // 5 → 6: the trash.
+    "ALTER TABLE track ADD COLUMN trashed_at INTEGER;
+     CREATE TABLE trash_entry (
+         track_id    INTEGER NOT NULL REFERENCES track (id) ON DELETE CASCADE,
+         playlist_id INTEGER NOT NULL REFERENCES playlist (id) ON DELETE CASCADE,
+         position    INTEGER NOT NULL
+     );",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -55,7 +62,7 @@ pub struct Library {
     conn: Connection,
 }
 
-const IN_COLLECTION: &str = "id NOT IN (SELECT track_id FROM track_source
+const IN_COLLECTION: &str = "trashed_at IS NULL AND id NOT IN (SELECT track_id FROM track_source
     GROUP BY track_id HAVING min(source = 'usb') = 1)";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -271,7 +278,7 @@ impl Library {
 
     pub fn search(&self, query: &SearchQuery) -> Result<Vec<Track>> {
         let mut from = "track".to_string();
-        let mut conditions: Vec<String> = Vec::new();
+        let mut conditions: Vec<String> = vec!["track.trashed_at IS NULL".to_string()];
         let mut args: Vec<Box<dyn ToSql>> = Vec::new();
         let mut order = "track.artist COLLATE NOCASE, track.title COLLATE NOCASE";
 
@@ -310,11 +317,7 @@ impl Library {
             );
             args.push(Box::new(playlist));
         }
-        let filter = if conditions.is_empty() {
-            String::new()
-        } else {
-            format!("WHERE {}", conditions.join(" AND "))
-        };
+        let filter = format!("WHERE {}", conditions.join(" AND "));
         let columns = TRACK_COLUMNS
             .split(", ")
             .map(|c| format!("track.{c}"))
@@ -487,6 +490,16 @@ impl Import<'_> {
             .prepare_cached("SELECT id FROM track WHERE path = ?1")?
             .query_row([path], |r| r.get(0))
             .optional()?)
+    }
+
+    /// Brings a track back into the collection, whether it's in the trash or
+    /// the trash was emptied (used when its file is added again).
+    pub fn untrash(&self, id: TrackId) -> Result<()> {
+        self.tx
+            .execute("UPDATE track SET trashed_at = NULL WHERE id = ?1", [id])?;
+        self.tx
+            .execute("DELETE FROM trash_entry WHERE track_id = ?1", [id])?;
+        Ok(())
     }
 
     /// Today's local date, `YYYY-MM-DD`.
@@ -765,11 +778,24 @@ impl Import<'_> {
         self.tx
             .prepare_cached("DELETE FROM playlist_track WHERE playlist_id = ?1")?
             .execute([playlist])?;
+        // Tracks removed in TuneOx stay out of re-imported playlists.
+        let mut trashed = self
+            .tx
+            .prepare_cached("SELECT trashed_at IS NOT NULL FROM track WHERE id = ?1")?;
         let mut insert = self.tx.prepare_cached(
             "INSERT INTO playlist_track (playlist_id, position, track_id) VALUES (?1, ?2, ?3)",
         )?;
-        for (position, track) in tracks.iter().enumerate() {
-            insert.execute(params![playlist, position as i64, track])?;
+        let mut position = 0i64;
+        for track in tracks {
+            if trashed
+                .query_row([track], |r| r.get::<_, bool>(0))
+                .optional()?
+                == Some(true)
+            {
+                continue;
+            }
+            insert.execute(params![playlist, position, track])?;
+            position += 1;
         }
         Ok(())
     }
@@ -858,6 +884,7 @@ fn mark_cues_edited(tx: &Transaction, track: TrackId) -> Result<()> {
 
 mod playlists;
 mod tracks;
+mod trash;
 
 pub use tracks::TrackEdit;
 #[cfg(test)]

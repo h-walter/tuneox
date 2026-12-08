@@ -153,6 +153,10 @@ export interface AddFilesReport {
 }
 
 export const api = {
+  removeTracks: (ids: number[]) => run<{ count: number }>("remove_tracks", { ids }),
+  listTrash: () => run<{ tracks: (Track & { trashed_at: number })[] }>("list_trash").then((r) => r.tracks),
+  restoreFromTrash: (ids: number[]) => run<{ count: number }>("restore_from_trash", { ids }),
+  emptyTrash: (ids?: number[]) => run<{ count: number }>("empty_trash", ids ? { ids } : {}),
   updateTracks: (ids: number[], changes: object) =>
     run<{ updated: number }>("update_tracks", { ids, ...changes }),
   addFiles: (paths: string[]) => run<AddFilesReport>("add_files", { paths }),

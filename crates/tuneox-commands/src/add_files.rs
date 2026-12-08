@@ -97,8 +97,10 @@ fn add(ctx: &mut Context, paths: Vec<PathBuf>) -> Result<AddFilesOutput> {
         }
         let text = file.to_string_lossy();
         if let Some(existing) = import.track_at(&text)? {
-            // Also brings a track that was only on a USB stick into the collection.
+            // Also brings a track that was only on a USB stick, or was
+            // removed to the trash, back into the collection.
             import.link_source(&text, existing)?;
+            import.untrash(existing)?;
             out.already_in_library += 1;
             continue;
         }

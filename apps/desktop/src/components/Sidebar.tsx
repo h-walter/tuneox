@@ -6,6 +6,8 @@ import { ContextMenu, Dialog, type MenuItem } from "./decks/Overlays";
 export type View =
   | { kind: "collection" }
   | { kind: "playlist"; id: number }
+  /** Tracks removed from the collection. */
+  | { kind: "trash" }
   /** A USB stick: all its tracks (playlist null) or one of its playlists. */
   | { kind: "device"; path: string; playlist: number | null };
 
@@ -27,6 +29,7 @@ export interface PlaylistEdits {
 interface Props {
   playlists: Playlist[];
   trackCount: number;
+  trashCount: number;
   devices: Device[];
   /** The open stick's contents, once read. */
   usb: { path: string; library: UsbLibrary } | null;
@@ -40,7 +43,7 @@ const DRAG_THRESHOLD_PX = 5;
 
 type Ask = { kind: "merge" | "delete"; ids: number[] };
 
-export function Sidebar({ playlists, trackCount, devices, usb, view, onSelect, edits, footer }: Props) {
+export function Sidebar({ playlists, trackCount, trashCount, devices, usb, view, onSelect, edits, footer }: Props) {
   const children = useMemo(() => {
     const map = new Map<number | null, Playlist[]>();
     for (const p of playlists) {
@@ -349,6 +352,18 @@ export function Sidebar({ playlists, trackCount, devices, usb, view, onSelect, e
             <div className="tree-drop-new" data-track-drop="new">
               Drop tracks here for a new playlist
             </div>
+            <button
+              className={`tree-item trash${view.kind === "trash" ? " selected" : ""}`}
+              data-track-drop="trash"
+              title="Tracks removed from the collection. Drop tracks here to remove them."
+              onClick={() => onSelect({ kind: "trash" })}
+            >
+              <span className="tree-icon" aria-hidden>
+                ⌫
+              </span>
+              <span className="tree-name">Trash</span>
+              {trashCount > 0 && <span className="tree-count">{trashCount.toLocaleString()}</span>}
+            </button>
           </>
         )}
         <SectionHeading name="Devices" closed={closedSections.has("devices")} onToggle={() => toggleSection("devices")} />
