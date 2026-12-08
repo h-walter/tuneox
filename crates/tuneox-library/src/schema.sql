@@ -69,6 +69,8 @@ CREATE INDEX cue_track ON cue (track_id);
 
 CREATE TABLE beat_grid (
     track_id INTEGER PRIMARY KEY REFERENCES track (id) ON DELETE CASCADE,
+    -- Its rekordbox analysis went missing, unreadable or empty on re-import.
+    stale    INTEGER NOT NULL DEFAULT 0,
     beats    BLOB NOT NULL          -- tuneox_core::BeatGrid::to_bytes
 );
 

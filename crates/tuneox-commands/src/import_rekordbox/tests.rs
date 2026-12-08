@@ -336,3 +336,50 @@ fn import_reports_playlist_cycles() {
     let again = run(&mut ctx, root.path(), &master, false);
     assert_eq!((again.playlists.created, again.playlists.updated), (0, 8));
 }
+
+#[test]
+fn reimport_without_analysis_marks_grid_stale() {
+    use crate::{Command, GetBeatGrid, GetBeatGridInput};
+    let root = tempfile::tempdir().unwrap();
+    let master = rekordbox_dir(root.path());
+    let anlz = root
+        .path()
+        .join("share/PIONEER/USBANLZ/abc/def/ANLZ0000.DAT");
+    let mut ctx = Context::new(Library::open_in_memory().unwrap(), None);
+    assert_eq!(run(&mut ctx, root.path(), &master, false).beat_grids, 1);
+    let track = ctx
+        .library
+        .tracks(0, 10)
+        .unwrap()
+        .into_iter()
+        .find(|t| ctx.library.beat_grid(t.id).unwrap().is_some())
+        .unwrap()
+        .id;
+    let grid = |ctx: &mut Context| {
+        let g = GetBeatGrid::run(ctx, GetBeatGridInput { track_id: track }).unwrap();
+        (g.beats.len(), g.stale)
+    };
+    assert_eq!(grid(&mut ctx), (3, false));
+
+    // Analysis gone, then empty, then corrupt: the old grid stays, flagged
+    // once and reported; nothing else changes.
+    std::fs::remove_file(&anlz).unwrap();
+    let report = run(&mut ctx, root.path(), &master, false);
+    assert_eq!(report.stale_beat_grids, 1);
+    assert!(report.warnings.iter().any(|w| w.contains("marked stale")));
+    assert_eq!(grid(&mut ctx), (3, true));
+    std::fs::write(&anlz, anlz_with_grid(&[])).unwrap();
+    assert_eq!(
+        run(&mut ctx, root.path(), &master, false).stale_beat_grids,
+        0,
+        "already flagged"
+    );
+    std::fs::write(&anlz, b"not an analysis file").unwrap();
+    run(&mut ctx, root.path(), &master, false);
+    assert_eq!(grid(&mut ctx), (3, true));
+
+    // Fresh analysis replaces it and clears the flag.
+    std::fs::write(&anlz, anlz_with_grid(&[(1, 14000, 24), (2, 14000, 452)])).unwrap();
+    assert_eq!(run(&mut ctx, root.path(), &master, false).beat_grids, 1);
+    assert_eq!(grid(&mut ctx), (2, false));
+}

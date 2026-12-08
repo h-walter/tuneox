@@ -280,6 +280,9 @@ pub struct GetBeatGridOutput {
     pub track_id: TrackId,
     /// Every beat in order. Empty if the track has no beat grid.
     pub beats: Vec<Beat>,
+    /// The grid came from rekordbox analysis that has since gone missing or
+    /// empty; it may no longer match the audio.
+    pub stale: bool,
 }
 
 impl Command for GetBeatGrid {
@@ -300,6 +303,7 @@ impl Command for GetBeatGrid {
                 .beat_grid(input.track_id)?
                 .map(|grid| grid.beats)
                 .unwrap_or_default(),
+            stale: ctx.library.grid_stale(input.track_id)?,
         })
     }
 }

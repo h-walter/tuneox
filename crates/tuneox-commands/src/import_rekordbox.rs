@@ -60,6 +60,10 @@ pub struct ImportReport {
     /// They import as memory cues/loops and keep their raw kind.
     pub cues_with_unmapped_kind: BTreeMap<String, u64>,
     pub beat_grids: u64,
+    /// Tracks whose rekordbox analysis is now missing, unreadable or empty
+    /// but which still have a grid from before. The old grid is kept and
+    /// flagged stale (`get_beat_grid` says so) until a fresh one replaces it.
+    pub stale_beat_grids: u64,
     /// Tracks whose audio file wasn't found on disk. They're still imported.
     pub missing_audio_files: u64,
     /// Tracks whose analysis file wasn't found, so no beat grid was imported.
@@ -259,6 +263,12 @@ pub(crate) fn import(
         if let Some(grid) = grid {
             import.set_beat_grid(upserted.id, grid)?;
             report.beat_grids += 1;
+        } else if !upserted.created && import.mark_grid_stale(upserted.id)? {
+            report.stale_beat_grids += 1;
+            report.warn(format!(
+                "\"{}\": rekordbox's analysis is gone, so its old beat grid is kept but marked stale; re-analyse it in rekordbox",
+                track.info.title
+            ));
         }
     }
 
