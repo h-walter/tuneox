@@ -1,0 +1,1344 @@
+# TuneOx ↔ rekordbox 7.3 parity checklist
+#
+# One [[item]] per capability. `python3 scripts/parity_check.py` turns this into a
+# done / partial / missing report. It never fails a build unless run with --strict.
+#
+# Automatic checks (all optional; an item with none is tracked by `manual` only):
+#   commands   command names that must be in the registry (crates/tuneox-commands).
+#              "Every feature is a command first", so this is the main oracle.
+#              Names for features that don't exist yet are the proposed contract:
+#              rename here if the implementation picks a different name.
+#   ui         command names the desktop app must call (string appears in apps/desktop/src)
+#   tests      Rust test function names that prove the behavior (static check; run with --run)
+#   bun_tests  desktop `bun test` names (substring of the test title)
+#   grep       [{ path = "...", pattern = "regex" }] that must match somewhere under path
+#   absent     same shape; must NOT match (guards, e.g. no license checks)
+# Manual checks (hardware, listening, side-by-side with rekordbox):
+#   manual     list of checks a person does
+#   verified   { "<manual check text>" = "YYYY-MM-DD who" } once done
+#
+# Priorities follow the audit: P0 data/control correctness, P1 standalone prep +
+# USB, P2 performance, P3 specialist/connected, external = needs a third party.
+# Evidence for each rekordbox behavior: docs/audits/2026-12-08-rekordbox-parity.md,
+# research/rekordbox-7.3-feature-surface.md and the other research/ notes.
+
+# ───────────────────────── Integrity (audit findings) ─────────────────────────
+
+[[item]]
+id = "I01"
+area = "Integrity"
+feature = "Re-import from rekordbox keeps cues, deletions and gain edited in TuneOx"
+rekordbox = "n/a (TuneOx-specific); audit finding High #1"
+priority = "P0"
+tests = ["reimport_keeps_tuneox_cue_edits", "reimport_keeps_deleted_cues_deleted", "reimport_keeps_tuneox_gain"]
+notes = "Today `a_reimport_replaces_cues_edited_in_tuneox` documents the opposite behavior."
+
+[[item]]
+id = "I02"
+area = "Integrity"
+feature = "Deck edits persist through a write-behind queue; transport never waits on SQLite"
+rekordbox = "n/a; architecture 'Latency rules' 1"
+priority = "P0"
+tests = ["deck_commands_do_not_wait_for_a_locked_library"]
+manual = ["Hold an import's write lock, press play/pause/seek repeatedly: no visible lag"]
+
+[[item]]
+id = "I03"
+area = "Integrity"
+feature = "A failed save rolls the engine back or shows the edit as unsaved"
+rekordbox = "n/a; audit finding High #3"
+priority = "P0"
+tests = ["failed_cue_save_is_reported_and_reconciled"]
+
+[[item]]
+id = "I04"
+area = "Integrity"
+feature = "Same track on two decks: cue edits converge (or stale edits are rejected)"
+rekordbox = "rekordbox shares cue state per track across players"
+priority = "P0"
+tests = ["cue_edits_reach_every_deck_holding_the_track"]
+
+[[item]]
+id = "I05"
+area = "Integrity"
+feature = "Import reads a consistent snapshot of master.db including committed WAL pages"
+rekordbox = "rekordbox keeps master.db in WAL mode while running"
+priority = "P0"
+tests = ["import_sees_committed_wal_changes"]
+
+[[item]]
+id = "I06"
+area = "Integrity"
+feature = "A rejected mixer/deck command restores the displayed value"
+rekordbox = "n/a; reproduced in mixer-rejection probe"
+priority = "P0"
+bun_tests = ["rejected mixer change restores the previous value"]
+
+[[item]]
+id = "I07"
+area = "Integrity"
+feature = "One gain policy: what A-GAIN saves is what reload applies (±24 vs ±12 dB)"
+rekordbox = "rekordbox stores auto gain per track"
+priority = "P0"
+tests = ["gain_outside_twelve_db_survives_reload"]
+
+[[item]]
+id = "I08"
+area = "Integrity"
+feature = "Missing/removed analysis on re-import marks the grid stale instead of keeping the old one silently"
+rekordbox = "rekordbox re-analysis replaces the grid"
+priority = "P1"
+tests = ["reimport_without_analysis_marks_grid_stale"]
+
+[[item]]
+id = "I09"
+area = "Integrity"
+feature = "Cyclic / dangling playlist parents are reported and recovered deterministically"
+rekordbox = "rekordbox repairs orders (repairPlaylistTrackOrder etc.)"
+priority = "P1"
+tests = ["import_reports_playlist_cycles"]
+
+[[item]]
+id = "I10"
+area = "Integrity"
+feature = "Detail panel refreshes on a commit event, not a 300 ms timer"
+rekordbox = "n/a"
+priority = "P1"
+grep = [{ path = "apps/desktop/src", pattern = "tuneox://library" }]
+
+[[item]]
+id = "I11"
+area = "Integrity"
+feature = "Undo/redo for library edits (cues, grid, metadata, playlists)"
+rekordbox = "rekordbox has undo in grid edit, lighting and EDIT mode only"
+priority = "P1"
+commands = ["undo", "redo", "list_history_of_edits"]
+
+[[item]]
+id = "I12"
+area = "Integrity"
+feature = "One process owns the library; desktop, CLI and MCP share it and see each other's changes live"
+rekordbox = "n/a (TuneOx automation requirement)"
+priority = "P1"
+commands = ["subscribe_events"]
+manual = ["Load and play a track via `tuneox run deck_load` while the desktop is open: the desktop deck shows it"]
+
+# ───────────────────────── Import and interop ─────────────────────────
+
+[[item]]
+id = "M01"
+area = "Import"
+feature = "Import rekordbox 6/7 master.db: tracks, playlists, folders, cues A–H, grids, gain"
+rekordbox = "Source of truth for migrating users"
+priority = "P0"
+commands = ["import_rekordbox"]
+ui = ["import_rekordbox"]
+tests = ["imports_a_rekordbox_library", "imports_tracks_cues_grids_and_playlists", "reimport_updates_instead_of_duplicating", "reimport_updates_and_dry_run_changes_nothing", "dropped_import_rolls_back"]
+manual = ["Import a real ~10k-track library; counts match rekordbox's collection"]
+verified = { "Import a real ~10k-track library; counts match rekordbox's collection" = "2026-10-12 maintainers (7.2.19)" }
+
+[[item]]
+id = "M02"
+area = "Import"
+feature = "Hot cues I–P (kinds 10–17) import as hot cues, not memory cues"
+rekordbox = "7.3 UI shows A–P; index→kind conversion in research/rekordbox-7.3-cue-audit.md"
+priority = "P1"
+tests = ["imports_hot_cues_i_to_p"]
+
+[[item]]
+id = "M03"
+area = "Import"
+feature = "Import 7.3 tables: stem cues/sets, hot cue bank lists, related-track rules, sampler, tag list, censor, playlist icon colours, sort/category; skip trash"
+rekordbox = "djmdStemCue/StemSet/StemSource, djmdHotCueBanklist, djmdRelatedTracks, djmdSampler, djmdSongTagList, djmdActiveCensor, djmdPlaylistIconColor, djmdTrash*"
+priority = "P1"
+tests = ["imports_hot_cue_bank_lists", "imports_related_track_rules", "imports_censor_regions", "skips_trashed_tracks_and_playlists"]
+grep = [{ path = "crates/tuneox-pioneer/src", pattern = "djmdHotCueBanklist|djmdActiveCensor" }]
+
+[[item]]
+id = "M04"
+area = "Import"
+feature = "Import My Tags and track assignments"
+rekordbox = "djmdMyTag, djmdSongMyTag"
+priority = "P1"
+tests = ["imports_my_tags"]
+grep = [{ path = "crates/tuneox-library/src/schema.sql", pattern = "my_tag" }]
+
+[[item]]
+id = "M05"
+area = "Import"
+feature = "Import history sessions and play counts"
+rekordbox = "djmdHistory, djmdSongHistory; DJ play count"
+priority = "P2"
+tests = ["imports_history_sessions"]
+
+[[item]]
+id = "M06"
+area = "Import"
+feature = "Import and export rekordbox XML (collection, playlists, cues, grids)"
+rekordbox = "File > Export Collection in xml format; Bridge setting 'Imported Library'"
+priority = "P1"
+commands = ["import_rekordbox_xml", "export_rekordbox_xml"]
+
+[[item]]
+id = "M07"
+area = "Import"
+feature = "Import from Apple Music / iTunes library and playlists"
+rekordbox = "Bridge: iTunes/Music library browsing and import (PlaylistSyncManager::syncItunes)"
+priority = "P2"
+commands = ["import_apple_music"]
+
+[[item]]
+id = "M08"
+area = "Import"
+feature = "Import m3u/m3u8 playlists; export playlist as m3u8 and text"
+rekordbox = "Playlist context menu: Export a playlist to a file (m3u8, txt)"
+priority = "P2"
+commands = ["import_m3u", "export_playlist_file"]
+
+[[item]]
+id = "M09"
+area = "Import"
+feature = "Import a library from a USB stick (Device Library or OneLibrary) into the collection"
+rekordbox = "DatabaseMediator::preProcessForMergingDB: needs export.pdb + exportExt.pdb, merges on a thread"
+priority = "P2"
+commands = ["import_usb_library"]
+
+# ───────────────────────── Collection management ─────────────────────────
+
+[[item]]
+id = "L01"
+area = "Collection"
+feature = "Browse collection and playlist tree; virtualized track table"
+rekordbox = "Browser"
+priority = "P1"
+commands = ["library_summary", "list_playlists", "get_playlist", "list_tracks", "get_track"]
+ui = ["list_playlists", "list_tracks"]
+tests = ["pages_through_tracks_and_finds_playlists"]
+manual = ["Scroll a 10k and a 100k collection at 60 fps"]
+
+[[item]]
+id = "L02"
+area = "Collection"
+feature = "Add files and folders (drag-drop or picker); read tags; deduplicate by path/content"
+rekordbox = "File > Import > Track/Folder; drag from Finder"
+priority = "P1"
+commands = ["add_files", "add_folder"]
+ui = ["add_files"]
+
+[[item]]
+id = "L03"
+area = "Collection"
+feature = "Watch folders: new files appear automatically (rekordbox 'Auto Import')"
+rekordbox = "Preferences > Advanced > Database: auto import folders; recording auto-import"
+priority = "P2"
+commands = ["set_watch_folders"]
+
+[[item]]
+id = "L04"
+area = "Collection"
+feature = "Remove tracks from collection (to a trash); restore from trash; empty trash"
+rekordbox = "Collection delete; djmdTrashContent / djmdTrashPlaylist"
+priority = "P1"
+commands = ["remove_tracks", "list_trash", "restore_from_trash", "empty_trash"]
+
+[[item]]
+id = "L05"
+area = "Collection"
+feature = "Find missing files; relocate one, relocate by folder, auto-relocate"
+rekordbox = "MissingFileDialog, MissingFileTable::relocateSelectedFiles, DetailAutoRelocate"
+priority = "P1"
+commands = ["list_missing_files", "relocate_tracks", "auto_relocate"]
+
+[[item]]
+id = "L06"
+area = "Collection"
+feature = "Find and merge duplicate files; find duplicate playlists"
+rekordbox = "SearchDuplicatedFile, DuplicatedFileMergeDialog, SearchDuplicatedPlaylist"
+priority = "P1"
+commands = ["find_duplicate_tracks", "merge_duplicate_tracks", "find_duplicate_playlists"]
+
+[[item]]
+id = "L07"
+area = "Collection"
+feature = "Reload tags from files; write edited tags back to files (ID3/MP4/Vorbis/AIFF)"
+rekordbox = "Reload Tag; rekordbox writes some fields back"
+priority = "P2"
+commands = ["reload_tags", "write_tags"]
+
+[[item]]
+id = "L08"
+area = "Collection"
+feature = "File format conversion (WAV/AIFF/MP3/AAC)"
+rekordbox = "Convert file format (context menu)"
+priority = "P3"
+commands = ["convert_files"]
+
+[[item]]
+id = "L09"
+area = "Collection"
+feature = "Artwork: read embedded/folder art, cache thumbnails, show in browser/decks, set/replace"
+rekordbox = "ArtworkCache, browse::EditArtworkButton, djmdImage"
+priority = "P1"
+commands = ["get_artwork", "set_artwork"]
+ui = ["get_artwork"]
+
+[[item]]
+id = "L10"
+area = "Collection"
+feature = "Library backup and restore (zip), automatic backups"
+rekordbox = "db::BackupZipBuilder, LibraryBackupThread, RestoreFromLocalBackupThread, getAutoBackupDBFileName"
+priority = "P1"
+commands = ["backup_library", "restore_library"]
+
+[[item]]
+id = "L11"
+area = "Collection"
+feature = "Explorer pane: browse the file system and play/import from it"
+rekordbox = "Explorer node in the tree"
+priority = "P3"
+commands = ["list_directory"]
+
+# ───────────────────────── Metadata ─────────────────────────
+
+[[item]]
+id = "T01"
+area = "Metadata"
+feature = "Edit title, artist, album, genre, label, composer, remixer, year, comment, track/disc no"
+rekordbox = "Track information dialog; DevSqliteDBController::modify* mirrors the fields"
+priority = "P1"
+commands = ["update_tracks"]
+ui = ["update_tracks"]
+
+[[item]]
+id = "T02"
+area = "Metadata"
+feature = "Rating (0–5) and track colour"
+rekordbox = "Rating column; colour palette (8 colours)"
+priority = "P1"
+commands = ["update_tracks"]
+tests = ["maps_track_colors"]
+
+[[item]]
+id = "T03"
+area = "Metadata"
+feature = "Batch edit multiple tracks at once"
+rekordbox = "Multi-select > Information"
+priority = "P1"
+commands = ["update_tracks"]
+tests = ["update_tracks_edits_many_tracks_in_one_transaction"]
+
+[[item]]
+id = "T04"
+area = "Metadata"
+feature = "Edit key and BPM by hand (with analysis lock)"
+rekordbox = "modifyKeyName, modifyBPM, modAnalysisLockIfNeed"
+priority = "P1"
+commands = ["update_tracks", "set_analysis_lock"]
+
+[[item]]
+id = "T05"
+area = "Metadata"
+feature = "Key notation display (Classic / Alphanumeric / Camelot / Open Key)"
+rekordbox = "Preferences > View > Key display format"
+priority = "P2"
+tests = ["camelot_round_trips_for_every_key", "parses_camelot_and_open_key", "parses_classic_names"]
+grep = [{ path = "apps/desktop/src", pattern = "(?i)key.?notation|keyFormat" }]
+
+# ───────────────────────── Browsing and search ─────────────────────────
+
+[[item]]
+id = "B01"
+area = "Browse"
+feature = "Instant text search; sort by any column"
+rekordbox = "Search box; column sort"
+priority = "P1"
+commands = ["search_tracks"]
+tests = ["searches_by_text_bpm_and_key"]
+manual = ["Search returns in <16 ms on 100k tracks"]
+
+[[item]]
+id = "B02"
+area = "Browse"
+feature = "Collection Filter: BPM range, key, rating, colour, My Tag, date added"
+rekordbox = "Collection Filter (paid in rekordbox, free here); browse::BrowseMytagFilter"
+priority = "P1"
+commands = ["search_tracks"]
+grep = [{ path = "apps/desktop/src", pattern = "(?i)bpm_min|bpmMin|filter" }]
+
+[[item]]
+id = "B03"
+area = "Browse"
+feature = "Harmonic / matching search (Camelot neighbours, BPM window)"
+rekordbox = "DB Matching button; RelatedTrackMatchingSearch"
+priority = "P1"
+tests = ["compatible_keys_are_camelot_neighbors"]
+commands = ["search_tracks"]
+
+[[item]]
+id = "B04"
+area = "Browse"
+feature = "Related Tracks: rule sets by artist, BPM, colour, comment, composer, date, format, genre, history, key, label, matching, My Tag"
+rekordbox = "db::RelatedTrack*Search, browse::RelatedTracksSetting, djmdRelatedTracks"
+priority = "P1"
+commands = ["related_tracks", "save_related_tracks_rule"]
+
+[[item]]
+id = "B05"
+area = "Browse"
+feature = "Track Suggestion / AI recommendations from audio embeddings (local, no cloud)"
+rekordbox = "AIRecommend*, embed_model, .3EX embeddings, browse::TrackSuggestionHeader"
+priority = "P2"
+commands = ["suggest_tracks"]
+
+[[item]]
+id = "B06"
+area = "Browse"
+feature = "Customizable columns (show/hide, order, width) persisted"
+rekordbox = "Column View; djmdSort / djmdCategory / djmdMenuItems"
+priority = "P2"
+grep = [{ path = "apps/desktop/src", pattern = "(?i)columnOrder|visibleColumns" }]
+
+[[item]]
+id = "B07"
+area = "Browse"
+feature = "Layouts: split browser, playlist palette, tag list panel"
+rekordbox = "Five screen layouts; Playlist Palette; Tag List"
+priority = "P2"
+commands = ["get_tag_list", "set_tag_list"]
+
+[[item]]
+id = "B08"
+area = "Browse"
+feature = "Browser preview player with waveform thumbnails and cue markers"
+rekordbox = "Preview in browser; ⌘P / ⌘[ keys"
+priority = "P1"
+commands = ["preview_play", "preview_stop", "get_waveform"]
+ui = ["preview_play"]
+tests = ["preview_plays_a_library_track_and_pauses_the_decks", "the_preview_stops_at_the_end_and_reuses_decoded_files"]
+grep = [{ path = "apps/desktop/src", pattern = "(?i)preview.*cue|cueMarker" }]
+
+[[item]]
+id = "B09"
+area = "Browse"
+feature = "History view of past sessions; play counts update when a track is played"
+rekordbox = "History folder; DJ play count"
+priority = "P2"
+commands = ["list_history", "get_history"]
+
+# ───────────────────────── Playlists ─────────────────────────
+
+[[item]]
+id = "P01"
+area = "Playlists"
+feature = "Create, rename, move, delete playlists and folders"
+rekordbox = "Tree context menu; DevSqliteDBController::movePlaylist etc."
+priority = "P1"
+commands = ["create_playlist", "rename_playlist", "move_playlist", "delete_playlist"]
+ui = ["create_playlist"]
+
+[[item]]
+id = "P02"
+area = "Playlists"
+feature = "Add, remove and reorder tracks in a playlist (drag and drop)"
+rekordbox = "Drag to playlist; reorder by drag when sorted by No."
+priority = "P1"
+commands = ["add_to_playlist", "remove_from_playlist", "reorder_playlist"]
+ui = ["add_to_playlist"]
+
+[[item]]
+id = "P03"
+area = "Playlists"
+feature = "Smart playlists: create/edit rules and evaluate them live"
+rekordbox = "Intelligent Playlist; modifySmartPlaylistCriteria"
+priority = "P1"
+commands = ["create_smart_playlist", "update_smart_playlist"]
+tests = ["smart_playlists_evaluate_their_rules"]
+
+[[item]]
+id = "P04"
+area = "Playlists"
+feature = "Playlist icon colours / artwork"
+rekordbox = "djmdPlaylistIconColor; getPlaylistHasArtwork"
+priority = "P3"
+commands = ["set_playlist_color"]
+
+[[item]]
+id = "P05"
+area = "Playlists"
+feature = "Hot cue bank lists: create, fill, load into a deck's pads"
+rekordbox = "Hot Cue Bank List (djmdHotCueBanklist; exported to USB)"
+priority = "P2"
+commands = ["create_hot_cue_bank_list", "add_to_hot_cue_bank_list", "deck_load_hot_cue_bank"]
+
+# ───────────────────────── My Tag ─────────────────────────
+
+[[item]]
+id = "G01"
+area = "My Tag"
+feature = "My Tag categories and tags: create, rename, reorder, delete"
+rekordbox = "browse::BrowseMyTagView, moveMyTag, modifyMyTagName"
+priority = "P1"
+commands = ["create_my_tag", "rename_my_tag", "move_my_tag", "delete_my_tag"]
+
+[[item]]
+id = "G02"
+area = "My Tag"
+feature = "Assign/unassign My Tags on tracks (batch); filter by My Tag; write tags to comment"
+rekordbox = "WriteOrEraseMyTagWindow; BrowseMytagFilter"
+priority = "P1"
+commands = ["tag_tracks", "untag_tracks"]
+
+# ───────────────────────── Analysis ─────────────────────────
+
+[[item]]
+id = "A01"
+area = "Analysis"
+feature = "Own BPM and beat-grid analysis (constant tempo)"
+rekordbox = "BeatAnalyzer_2_0 (DSP)"
+priority = "P1"
+commands = ["analyze_tracks"]
+tests = ["detects_bpm_within_tolerance_on_the_corpus"]
+manual = ["≥98% of a labelled 200-track corpus within ±0.05 BPM and grid offset ≤5 ms"]
+
+[[item]]
+id = "A02"
+area = "Analysis"
+feature = "Dynamic (variable tempo) grids"
+rekordbox = "Track analysis: dynamic BPM mode"
+priority = "P2"
+tests = ["detects_tempo_changes_into_a_variable_grid"]
+
+[[item]]
+id = "A03"
+area = "Analysis"
+feature = "High-precision (neural) beat detection mode"
+rekordbox = "AnalysisTrackAnalysisHighPrecisionBeatComponent; models/detect_beat model7/model8"
+priority = "P2"
+commands = ["analyze_tracks"]
+notes = "Needs an openly licensed model; don't ship rekordbox's."
+
+[[item]]
+id = "A04"
+area = "Analysis"
+feature = "Key detection with confidence"
+rekordbox = "AnalysisKeyAnalysis"
+priority = "P1"
+tests = ["detects_key_on_the_corpus"]
+manual = ["≥80% exact or relative-key match on a labelled corpus"]
+
+[[item]]
+id = "A05"
+area = "Analysis"
+feature = "Own waveform generation: overview + detail in BLUE, RGB and 3Band"
+rekordbox = "Computed at analysis; ANLZ PWAV/PWV2–PWV7"
+priority = "P1"
+tests = ["generated_waveforms_match_anlz_shape"]
+
+[[item]]
+id = "A06"
+area = "Analysis"
+feature = "Imported ANLZ waveforms displayed (BLUE/RGB/3Band)"
+rekordbox = "ANLZ PWV*"
+priority = "P1"
+commands = ["get_waveform"]
+tests = ["decodes_blue", "decodes_rgb", "decodes_three_band_and_gains"]
+bun_tests = ["overview: 3Band paints blue at the bottom", "RGB detail widens 3-bit channels"]
+
+[[item]]
+id = "A07"
+area = "Analysis"
+feature = "Auto gain / loudness analysis for new tracks"
+rekordbox = "djmdMixerParam auto gain"
+priority = "P1"
+tests = ["measures_auto_gain"]
+
+[[item]]
+id = "A08"
+area = "Analysis"
+feature = "Phrase analysis (intro/verse/chorus/…) with mood; editable"
+rekordbox = "analyzer::PhraseInfo, PSSI in .EXT, phrase_data"
+priority = "P2"
+commands = ["get_phrases", "set_phrases"]
+
+[[item]]
+id = "A09"
+area = "Analysis"
+feature = "Vocal position detection"
+rekordbox = "VocalDetectView, vd_param.pb, PVDI in .2EX"
+priority = "P3"
+commands = ["get_vocal_regions"]
+
+[[item]]
+id = "A10"
+area = "Analysis"
+feature = "Background analysis queue: auto-analyze on import, progress, cancel, all CPU cores"
+rekordbox = "AnalysisProcess; auto analysis setting"
+priority = "P1"
+commands = ["analyze_tracks", "analysis_status", "cancel_analysis"]
+manual = ["Analyze 1,000 tracks faster than rekordbox on the same Mac"]
+
+[[item]]
+id = "A11"
+area = "Analysis"
+feature = "Analysis lock (protect grid/key from re-analysis)"
+rekordbox = "Analysis lock column"
+priority = "P2"
+commands = ["set_analysis_lock"]
+
+[[item]]
+id = "A12"
+area = "Analysis"
+feature = "Audio embeddings for similarity"
+rekordbox = "Embedding analysis; embed_model; .3EX"
+priority = "P2"
+commands = ["analyze_tracks"]
+tests = ["computes_track_embeddings"]
+
+[[item]]
+id = "A13"
+area = "Analysis"
+feature = "Cloud analysis download"
+rekordbox = "Cloud Analysis (AlphaTheta servers)"
+priority = "external"
+manual = ["Decide: not needed if local analysis is fast enough (feature-parity.md)"]
+
+# ───────────────────────── Beat grid editing ─────────────────────────
+
+[[item]]
+id = "R01"
+area = "Grid edit"
+feature = "Set first beat / downbeat at the playhead"
+rekordbox = "BeatGridAdjustment::SetFirstBeat"
+priority = "P1"
+commands = ["grid_set_downbeat"]
+
+[[item]]
+id = "R02"
+area = "Grid edit"
+feature = "Shift grid left/right by small steps"
+rekordbox = "BeatGridAdjustment::MoveBeatPos"
+priority = "P1"
+commands = ["grid_shift"]
+
+[[item]]
+id = "R03"
+area = "Grid edit"
+feature = "Type or tap a new BPM; double / halve"
+rekordbox = "ApplyNewBpm, DoubleBeat"
+priority = "P1"
+commands = ["grid_set_bpm", "grid_double", "grid_halve", "tap_tempo"]
+
+[[item]]
+id = "R04"
+area = "Grid edit"
+feature = "Stretch/shrink beat interval; 1.1-bar shift"
+rekordbox = "ExpandBeatInterval, Set11Bars"
+priority = "P2"
+commands = ["grid_stretch", "grid_shift_bars"]
+
+[[item]]
+id = "R05"
+area = "Grid edit"
+feature = "Grid edits are undoable and saved; decks update live"
+rekordbox = "Grid edit undo"
+priority = "P1"
+commands = ["undo"]
+tests = ["grid_edits_reach_loaded_decks"]
+
+[[item]]
+id = "R06"
+area = "Grid edit"
+feature = "Read beat grids (ANLZ PQTZ) and expose them"
+rekordbox = "PQTZ"
+priority = "P1"
+commands = ["get_beat_grid"]
+tests = ["reads_beat_grid", "single_beat_grids_extrapolate_from_the_tempo", "bar_positions_come_from_the_grid"]
+
+# ───────────────────────── Cues and loops ─────────────────────────
+
+[[item]]
+id = "C01"
+area = "Cues"
+feature = "Hot cues A–H: set, call (jump+play), delete, gate mode"
+rekordbox = "Hot cues"
+priority = "P0"
+commands = ["deck_hot_cue", "deck_hot_cue_delete", "player_set_hot_cue_gate"]
+ui = ["deck_hot_cue"]
+tests = ["hot_cues_jump_and_play", "hot_cues_can_be_deleted", "cue_edits_on_a_deck_are_saved_to_the_library"]
+
+[[item]]
+id = "C02"
+area = "Cues"
+feature = "Hot cues I–P (16 pads)"
+rekordbox = "7.3 PERFORMANCE shows A–P"
+priority = "P1"
+tests = ["hot_cues_i_to_p_set_and_call"]
+grep = [{ path = "apps/desktop/src", pattern = "['\"]P['\"]" }]
+
+[[item]]
+id = "C03"
+area = "Cues"
+feature = "Memory cues and memory loops: set, call, delete (up to 10 shown)"
+rekordbox = "MEMORY button"
+priority = "P0"
+commands = ["deck_memory_cue", "deck_memory_cue_set", "deck_memory_cue_delete"]
+tests = ["memory_cues_are_set_and_deleted", "memory_cues_jump_and_pause"]
+
+[[item]]
+id = "C04"
+area = "Cues"
+feature = "Edit cue colour, comment/name"
+rekordbox = "modifyCueColor, modifyCueComment"
+priority = "P1"
+commands = ["set_cue_color", "set_cue_comment"]
+
+[[item]]
+id = "C05"
+area = "Cues"
+feature = "Active loop (auto-engage loop on load/reach)"
+rekordbox = "ActiveLoopBehavior; modifyCueOptionActiveLoop"
+priority = "P2"
+commands = ["set_active_loop"]
+
+[[item]]
+id = "C06"
+area = "Cues"
+feature = "Smart Cue (show/load the next cue state)"
+rekordbox = "SmartCueStatusPresenter"
+priority = "P3"
+manual = ["Spec Smart Cue from a controlled reference test before building"]
+
+[[item]]
+id = "C07"
+area = "Cues"
+feature = "Auto cue on load (first beat / silence threshold) and 'hot cue auto load'"
+rekordbox = "AutoCueBehavior; MySettingAutoCueLevelComponent; modifyHotCueAutoLoad"
+priority = "P2"
+commands = ["player_set_auto_cue", "set_hot_cue_auto_load"]
+
+[[item]]
+id = "C08"
+area = "Cues"
+feature = "Automatic cue suggestions (model-based in rekordbox; rule-based or LLM via MCP here)"
+rekordbox = "detect_cue_model; Intelligent Cue Creation (paid)"
+priority = "P2"
+commands = ["suggest_cues"]
+
+[[item]]
+id = "C09"
+area = "Cues"
+feature = "Convert hot↔memory cues; copy cues between tracks; sort hot cues"
+rekordbox = "Cue list context menu"
+priority = "P2"
+commands = ["convert_cues", "copy_cues"]
+
+[[item]]
+id = "C10"
+area = "Cues"
+feature = "Loops: auto beat loop, manual in/out, reloop, resize, exit; beat jump; quantize resolution"
+rekordbox = "Loop section; Quantize Beat Value"
+priority = "P0"
+commands = ["deck_loop", "deck_loop_in", "deck_loop_out", "deck_reloop", "deck_loop_resize", "deck_loop_exit", "deck_beat_jump", "deck_set_quantize", "player_set_quantize_value"]
+tests = ["loops_wrap_sample_accurately", "manual_loops_reloop_and_resize", "beat_jump_inside_a_loop_moves_the_loop", "quantize_snaps_at_the_chosen_resolution"]
+
+[[item]]
+id = "C11"
+area = "Cues"
+feature = "Loop roll / slip loop"
+rekordbox = "Pad mode: Beat Loop / roll"
+priority = "P2"
+commands = ["deck_loop_roll"]
+
+[[item]]
+id = "C12"
+area = "Cues"
+feature = "Censor regions (reverse/mute over a range)"
+rekordbox = "djmdActiveCensor; updateActiveCensor*"
+priority = "P3"
+commands = ["set_censor"]
+
+# ───────────────────────── Decks and transport ─────────────────────────
+
+[[item]]
+id = "D01"
+area = "Decks"
+feature = "Two decks: load, play/pause, CUE, seek, end of track"
+rekordbox = "DUAL PLAYER / 2-deck"
+priority = "P0"
+commands = ["deck_load", "deck_play", "deck_pause", "deck_cue", "deck_seek", "player_status"]
+ui = ["deck_load", "deck_play"]
+tests = ["deck_commands_drive_the_engine", "cue_button_follows_rekordbox", "track_end_stops_the_deck", "play_and_pause_move_the_clock"]
+manual = ["Load-to-ready under 300 ms for a 6-minute MP3"]
+
+[[item]]
+id = "D02"
+area = "Decks"
+feature = "Tempo fader ranges ±6/10/16/WIDE, typed BPM, reset, pitch bend"
+rekordbox = "Tempo range; pitch bend"
+priority = "P0"
+commands = ["deck_set_tempo", "deck_set_bpm", "deck_tempo_reset", "deck_set_tempo_range", "deck_pitch_bend"]
+tests = ["tempo_changes_rate_and_bpm", "bpm_entry_reset_and_limits", "pitch_bend_nudges_while_held"]
+
+[[item]]
+id = "D03"
+area = "Decks"
+feature = "Beat sync / BPM sync, master handover"
+rekordbox = "BEAT SYNC, MASTER"
+priority = "P0"
+commands = ["deck_sync", "deck_set_master", "player_set_sync_phase"]
+tests = ["sync_matches_tempo_and_phase", "sync_matches_half_and_double_time", "bpm_sync_matches_tempo_only", "sync_with_no_master_makes_the_deck_master"]
+
+[[item]]
+id = "D04"
+area = "Decks"
+feature = "Master tempo (key lock) via time-stretching"
+rekordbox = "f2dsp::TimeStretch; MySettingMasterTempoComponent"
+priority = "P1"
+commands = ["deck_set_master_tempo"]
+manual = ["A/B listen at ±8% against rekordbox: no audible artefacts on vocals"]
+
+[[item]]
+id = "D05"
+area = "Decks"
+feature = "Key shift and key sync"
+rekordbox = "KeyShiftView; KeySyncManager"
+priority = "P2"
+commands = ["deck_key_shift", "deck_key_sync"]
+
+[[item]]
+id = "D06"
+area = "Decks"
+feature = "Scrubbing / vinyl mode jog"
+rekordbox = "Jog / scratch (PERFORMANCE)"
+priority = "P1"
+commands = ["deck_scrub"]
+tests = ["scrubbing_follows_the_drag_smoothly", "deck_scrub_drags_and_lets_go"]
+
+[[item]]
+id = "D07"
+area = "Decks"
+feature = "Slip mode, reverse, brake/spin-back"
+rekordbox = "SLIP, REV"
+priority = "P2"
+commands = ["deck_slip", "deck_reverse"]
+
+[[item]]
+id = "D08"
+area = "Decks"
+feature = "Four decks"
+rekordbox = "4-deck layouts"
+priority = "P2"
+tests = ["four_decks_play_independently"]
+
+[[item]]
+id = "D09"
+area = "Decks"
+feature = "Deck info: phrase bars, vocal marks, artwork, key/BPM display, INFO tab"
+rekordbox = "ViewLayoutPhrasesComponent, ViewLayoutVocalComponent, WidgetArtwork"
+priority = "P2"
+grep = [{ path = "apps/desktop/src", pattern = "(?i)phrase" }]
+
+[[item]]
+id = "D10"
+area = "Decks"
+feature = "Waveform display: stacked detail, overviews, zoom, beat grid, cue markers, colours"
+rekordbox = "Waveform styles; 62-colour palette"
+priority = "P0"
+bun_tests = ["detail tile takes each band", "has 62 colours plus black and white", "zoom is shared"]
+manual = ["60 fps with both decks playing on a Retina display"]
+verified = { "60 fps with both decks playing on a Retina display" = "2026-10-12 maintainers" }
+
+[[item]]
+id = "D11"
+area = "Decks"
+feature = "Codecs: MP3, AAC-LC, ALAC, FLAC, WAV, AIFF; HE-AAC; 24-bit kept"
+rekordbox = "Supported file formats"
+priority = "P1"
+tests = ["decodes_wav_and_aiff_files_and_plays_them_exactly", "lame_info_frames_get_one_frame"]
+manual = ["Corpus of each format from 3 encoders plays and cues line up with rekordbox"]
+
+[[item]]
+id = "D12"
+area = "Decks"
+feature = "Keyboard control map (rekordbox EXPORT keys) and customizable shortcuts"
+rekordbox = "Preferences > Keyboard"
+priority = "P1"
+bun_tests = ["plain keys act on deck A", "transport, cues and loops"]
+commands = ["set_keyboard_mapping"]
+
+# ───────────────────────── Mixer and audio ─────────────────────────
+
+[[item]]
+id = "X01"
+area = "Mixer"
+feature = "Channel faders, crossfader + curve, EQ/isolator, kills, trim/A-GAIN, master volume"
+rekordbox = "Internal mixer"
+priority = "P0"
+commands = ["mixer_set"]
+tests = ["crossfader_and_faders_set_gains", "eq_bands_boost_cut_and_kill", "isolator_bands_sum_flat", "crossfader_curve"]
+
+[[item]]
+id = "X02"
+area = "Mixer"
+feature = "Audio device selection, buffer size, sample rate; reconnect"
+rekordbox = "Preferences > Audio; rb::AudioDeviceManager"
+priority = "P1"
+commands = ["list_audio_devices", "set_audio_device"]
+tests = ["opens_the_default_device_silently", "resamples_to_the_device_rate"]
+
+[[item]]
+id = "X03"
+area = "Mixer"
+feature = "Headphone cue (separate output or split mono), cue/master mix"
+rekordbox = "Headphones cue; channel CUE buttons"
+priority = "P2"
+commands = ["mixer_set_cue"]
+
+[[item]]
+id = "X04"
+area = "Mixer"
+feature = "External mixer mode / multichannel routing; booth output"
+rekordbox = "Mixer mode: Internal / External"
+priority = "P2"
+commands = ["set_output_routing"]
+
+[[item]]
+id = "X05"
+area = "Mixer"
+feature = "Level meters and limiter on master"
+rekordbox = "rb::AudioDeviceManager::LevelMeter"
+priority = "P2"
+grep = [{ path = "crates/tuneox-audio/src", pattern = "(?i)limiter|peak_level" }]
+
+[[item]]
+id = "X06"
+area = "Mixer"
+feature = "Real-time safety: render path never allocates or blocks"
+rekordbox = "n/a"
+priority = "P0"
+tests = ["render_path_does_not_allocate"]
+
+# ───────────────────────── Effects, sampler, stems ─────────────────────────
+
+[[item]]
+id = "F01"
+area = "Effects"
+feature = "Beat FX (delay, echo, reverb, flanger, phaser, filter, roll, trans, …) with beat sync"
+rekordbox = "Beat FX (414 effect classes)"
+priority = "P2"
+commands = ["fx_set", "fx_enable"]
+
+[[item]]
+id = "F02"
+area = "Effects"
+feature = "Sound Colour FX (filter, space, dub echo, noise, crush) per channel"
+rekordbox = "Colour FX"
+priority = "P2"
+commands = ["fx_set_color"]
+
+[[item]]
+id = "F03"
+area = "Effects"
+feature = "Release FX (vinyl brake, echo out, backspin) and Pad FX"
+rekordbox = "ReleaseFxVinylBrake, ReleaseFxVinylBrakeEchoOut"
+priority = "P2"
+commands = ["fx_release"]
+
+[[item]]
+id = "F04"
+area = "Effects"
+feature = "Merge FX / FX presets"
+rekordbox = "MERGE FX pack"
+priority = "P3"
+
+[[item]]
+id = "S01"
+area = "Sampler"
+feature = "Sampler: 16+ slots, banks, one-shot/loop, gain, sync, sampler playlists"
+rekordbox = "Sampler; djmdSampler; updateSamplerGain"
+priority = "P2"
+commands = ["sampler_load", "sampler_play", "sampler_set"]
+
+[[item]]
+id = "S02"
+area = "Sampler"
+feature = "Sequencer: record, play, save patterns"
+rekordbox = "MidiSequencerAudioRecorderUnit (Sampler Sequencer save is paid)"
+priority = "P3"
+commands = ["sequencer_record", "sequencer_save"]
+
+[[item]]
+id = "S03"
+area = "Stems"
+feature = "Stem separation (vocal/drums/bass/inst) with a cache"
+rekordbox = "audiopart::AudioPartSeparatorManager; libDemucs3/libSpleeter; djmdStemSet/StemSource"
+priority = "P2"
+commands = ["separate_stems", "stems_status"]
+notes = "Use an openly licensed model (e.g. Demucs v4 weights under MIT)."
+
+[[item]]
+id = "S04"
+area = "Stems"
+feature = "Per-stem mute/solo/level/FX on decks; stem cues"
+rekordbox = "StemsPadView (mute/solo/FX), StemCue"
+priority = "P2"
+commands = ["deck_stem_set", "set_stem_cue"]
+
+[[item]]
+id = "S05"
+area = "Stems"
+feature = "Drum capture / swap (GROOVE CIRCUIT)"
+rekordbox = "GROOVE_CIRCUIT_FACTORY_SAMPLES"
+priority = "P3"
+
+# ───────────────────────── Automation and sync ─────────────────────────
+
+[[item]]
+id = "Y01"
+area = "Automix"
+feature = "Automix from a playlist with transition settings"
+rekordbox = "djplay::AutoMixUnit, AutoMixTempoController, AutoMixCrossfader"
+priority = "P2"
+commands = ["automix_start", "automix_stop", "automix_set"]
+
+[[item]]
+id = "Y02"
+area = "Automix"
+feature = "MIX POINT LINK (align a mix point between two tracks)"
+rekordbox = "rbxfrm::DjPlayerMixPointLink"
+priority = "P2"
+commands = ["mix_point_link"]
+
+[[item]]
+id = "Y03"
+area = "Automix"
+feature = "Ableton Link tempo sync"
+rekordbox = "rbxfrm::AbletonLinkUnit"
+priority = "P3"
+commands = ["link_enable"]
+
+[[item]]
+id = "Y04"
+area = "Automix"
+feature = "MCP/CLI control of every feature (TuneOx extra: LLM-driven prep)"
+rekordbox = "n/a"
+priority = "P1"
+tests = ["legacy_handshake_and_tools", "modern_requests_are_stateless"]
+manual = ["Claude can import, search, build a playlist and set cues through MCP alone"]
+
+# ───────────────────────── Controllers and DVS ─────────────────────────
+
+[[item]]
+id = "H01"
+area = "Controllers"
+feature = "MIDI input/output with mappings; read rekordbox .midi.csv mappings from an installed rekordbox"
+rekordbox = "Resources/MidiMappings/*.midi.csv (71 devices)"
+priority = "P2"
+commands = ["list_midi_devices", "load_controller_mapping"]
+manual = ["DDJ-400 (or FLX4): pads, jogs, mixer and LEDs work for a full mix"]
+
+[[item]]
+id = "H02"
+area = "Controllers"
+feature = "MIDI Learn and mapping editor"
+rekordbox = "MIDI Learn (paid)"
+priority = "P2"
+commands = ["midi_learn"]
+
+[[item]]
+id = "H03"
+area = "Controllers"
+feature = "HID controllers / CDJs in HID mode, jog displays"
+rekordbox = "djplay::PdjUsbHidOutputHelper, ControllerJogDisplayArtWorkComponent"
+priority = "P3"
+
+[[item]]
+id = "H04"
+area = "Controllers"
+feature = "DVS: timecode decode, calibration, relative/absolute modes"
+rekordbox = "rbxfrm::DVSSignalDecoder, DVSBehavior"
+priority = "P3"
+commands = ["dvs_enable", "dvs_calibrate"]
+
+[[item]]
+id = "H05"
+area = "Controllers"
+feature = "Pad editor / custom pad modes"
+rekordbox = "pad/ presets"
+priority = "P3"
+
+# ───────────────────────── Recording ─────────────────────────
+
+[[item]]
+id = "Q01"
+area = "Recording"
+feature = "Record the master to WAV/AIFF; levels; disk-full handling"
+rekordbox = "rbxfrm::AudioRecorderUnit (notifyOfShortageInStorageCapacity)"
+priority = "P2"
+commands = ["record_start", "record_stop"]
+
+[[item]]
+id = "Q02"
+area = "Recording"
+feature = "Auto split on silence, auto normalize, auto import into the collection"
+rekordbox = "ControllerRecordingAutoSplitComponent, AutoNormalize, AutoImport"
+priority = "P3"
+commands = ["record_set"]
+
+# ───────────────────────── USB export and devices ─────────────────────────
+
+[[item]]
+id = "U01"
+area = "USB"
+feature = "OneLibrary export (exportLibrary.db, 22 tables, encrypted) with audio copy"
+rekordbox = "db::DevSqliteDBController; research/usb-export.md schema"
+priority = "P1"
+commands = ["export_usb"]
+tests = ["onelibrary_export_round_trips_through_our_reader"]
+manual = ["XDJ-AZ browses, plays and shows cues from a TuneOx-only stick", "rekordbox 7.3 opens the stick without repair prompts"]
+
+[[item]]
+id = "U02"
+area = "USB"
+feature = "Device Library export (export.pdb + exportExt.pdb) for CDJ-2000NXS2/3000 and older"
+rekordbox = "DeviceSQL page format (Deep Symmetry, rekordcrate); research/rekordbox-7.3-usb-unification.md"
+priority = "P1"
+commands = ["export_usb"]
+tests = ["device_library_export_round_trips_through_rekordcrate"]
+manual = ["CDJ-3000 and CDJ-2000NXS2 browse and play a TuneOx-only stick"]
+
+[[item]]
+id = "U03"
+area = "USB"
+feature = "ANLZ files per track (.DAT/.EXT/.2EX): grid, waveforms, cues, phrases"
+rekordbox = "PPTH PVBR PQTZ PWAV PWV2 PCOB / PWV3–7 PCO2 PSSI / PWVC PVDI"
+priority = "P1"
+tests = ["writes_anlz_files_our_reader_reads_back"]
+manual = ["Cues and waveforms on a CDJ-3000 match rekordbox's export of the same track"]
+
+[[item]]
+id = "U04"
+area = "USB"
+feature = "Both formats consistent; device-only playlists/history offered for import before overwrite; WAL checkpoint after write"
+rekordbox = "LibraryUnificationWindowManager; DeviceMasterDBController::unificateDeviceDB"
+priority = "P1"
+commands = ["read_usb_library", "export_usb"]
+tests = ["export_leaves_no_wal_or_shm_files"]
+
+[[item]]
+id = "U05"
+area = "USB"
+feature = "Incremental export (only changed tracks/playlists), dry run, cancel, space check, unplug recovery"
+rekordbox = "isEnoughDeviceAvailSize; Sync Manager"
+priority = "P1"
+commands = ["export_usb"]
+tests = ["export_is_incremental", "export_dry_run_writes_nothing"]
+
+[[item]]
+id = "U06"
+area = "USB"
+feature = "Player settings files on the stick (MYSETTING, DEVSETTING, DJMMYSETTING, colours, My Tag)"
+rekordbox = "Preferences > My Settings exported to USB"
+priority = "P2"
+commands = ["set_player_settings"]
+
+[[item]]
+id = "U07"
+area = "USB"
+feature = "Artwork thumbnails and hot cue bank lists on the stick"
+rekordbox = "PIONEER/Artwork; hotCueBankList tables"
+priority = "P2"
+tests = ["export_writes_artwork_thumbnails"]
+
+[[item]]
+id = "U08"
+area = "USB"
+feature = "Browse a stick in the app; import its history (players write history to the stick)"
+rekordbox = "Devices node; importHistoryForUnification"
+priority = "P2"
+commands = ["read_usb_library", "import_usb_history"]
+
+[[item]]
+id = "U09"
+area = "USB"
+feature = "Sync Manager: keep chosen playlists in sync with a stick automatically"
+rekordbox = "PlaylistSyncManager, DeviceSyncSetting"
+priority = "P2"
+commands = ["set_usb_sync"]
+
+[[item]]
+id = "U10"
+area = "USB"
+feature = "exportSyncCore.db (7.3 sync bookkeeping file)"
+rekordbox = "7.3 stick path table + merge/update message block (research/rekordbox-7.3-usb-unification.md); schema not in the binary"
+priority = "P2"
+manual = ["Export a stick with rekordbox 7.3 and inspect exportSyncCore.db"]
+
+[[item]]
+id = "U11"
+area = "USB"
+feature = "Device library backup to a folder / restore"
+rekordbox = "Device Library Backup (paid, cloud); BackupedDeviceLibDialog"
+priority = "P3"
+commands = ["backup_usb", "restore_usb"]
+
+[[item]]
+id = "U12"
+area = "USB"
+feature = "Stick limits: 10,000 tracks/playlist, 1,000 lists/folders, 999 histories; trims with a warning; path-length and invalid-character checks"
+rekordbox = "7.3 export warning strings (research/rekordbox-7.3-usb-unification.md, Stick limits)"
+priority = "P1"
+tests = ["export_trims_playlists_over_ten_thousand_tracks", "export_caps_lists_and_histories", "export_rejects_invalid_path_characters"]
+
+[[item]]
+id = "U13"
+area = "USB"
+feature = "Filesystems: FAT32/FAT16/exFAT/HFS+ sticks detected; free-space check before export; broken-DB marker respected"
+rekordbox = "Filesystem names in export code; isEnoughDeviceAvailSize; brokenDBIndicatorFileExists"
+priority = "P1"
+tests = ["export_checks_free_space_first", "export_refuses_a_stick_marked_broken"]
+manual = ["Export to a FAT32 stick and an exFAT stick; both load on a CDJ-3000"]
+
+# ───────────────────────── Network ─────────────────────────
+
+[[item]]
+id = "N01"
+area = "Network"
+feature = "PRO DJ LINK: LINK EXPORT (players browse the computer library over Ethernet)"
+rekordbox = "LINK EXPORT; 7.2.20 security changes"
+priority = "P3"
+commands = ["link_export_start"]
+
+[[item]]
+id = "N02"
+area = "Network"
+feature = "PRO DJ LINK monitoring: beat/tempo/status from players (for lighting, sync)"
+rekordbox = "Beat Link (Deep Symmetry)"
+priority = "P3"
+
+# ───────────────────────── Connected / specialist ─────────────────────────
+
+[[item]]
+id = "Z01"
+area = "Specialist"
+feature = "EDIT mode: non-destructive edit and render to file"
+rekordbox = "editapp::ExportEditFileWindow (render is paid)"
+priority = "P3"
+commands = ["render_edit"]
+
+[[item]]
+id = "Z02"
+area = "Specialist"
+feature = "Video playback and output (Syphon)"
+rekordbox = "Syphon.framework; video lists"
+priority = "P3"
+
+[[item]]
+id = "Z03"
+area = "Specialist"
+feature = "Lighting: fixtures, scenes by phrase, DMX (ENTTEC), Art-Net/sACN"
+rekordbox = "LightingPhraseModel, EnttecDMXUSBPro, LIGHTING_DB"
+priority = "P3"
+
+[[item]]
+id = "Z04"
+area = "Specialist"
+feature = "Cloud library sync across computers via user's own storage"
+rekordbox = "rb-cloud-agent (Electron); Cloud Library Sync (paid)"
+priority = "P3"
+
+[[item]]
+id = "Z05"
+area = "Specialist"
+feature = "Mobile companion sync"
+rekordbox = "rekordbox for iOS/Android; rb_http_server"
+priority = "P3"
+
+[[item]]
+id = "Z06"
+area = "Specialist"
+feature = "Streaming services (Beatport, TIDAL, SoundCloud, Apple Music, Spotify)"
+rekordbox = "Streaming integrations"
+priority = "external"
+manual = ["Needs partner agreements"]
+
+[[item]]
+id = "Z07"
+area = "Specialist"
+feature = "Collaborative playlists and audience requests"
+rekordbox = "SharedPlaylist, SongRequestList (paid)"
+priority = "P3"
+
+[[item]]
+id = "Z08"
+area = "Specialist"
+feature = "SoundSwitch"
+rekordbox = "SoundSwitch integration"
+priority = "external"
+
+# ───────────────────────── App, performance, quality ─────────────────────────
+
+[[item]]
+id = "V01"
+area = "App"
+feature = "Preferences persisted and applied at launch (quantize, sync, waveform, key format, audio)"
+rekordbox = "Preferences"
+priority = "P1"
+commands = ["get_settings", "set_settings"]
+tests = ["quantize_value_and_sync_phase_are_player_settings"]
+
+[[item]]
+id = "V02"
+area = "App"
+feature = "Startup faster than rekordbox"
+rekordbox = "Benchmark target"
+priority = "P1"
+manual = ["Cold start to usable library < rekordbox's on the same Mac (record both)"]
+
+[[item]]
+id = "V03"
+area = "App"
+feature = "Command latency budget under load"
+rekordbox = "n/a"
+priority = "P0"
+manual = ["p99 deck command latency < 10 ms while importing/analysing"]
+
+[[item]]
+id = "V04"
+area = "App"
+feature = "Library schema migrations are forward-only and tested"
+rekordbox = "n/a"
+priority = "P0"
+tests = ["migrates_a_version_1_library", "reopens_an_existing_library"]
+
+[[item]]
+id = "V05"
+area = "App"
+feature = "Accessibility: keyboard reachability, focus order, screen-reader labels"
+rekordbox = "n/a"
+priority = "P2"
+manual = ["Every control reachable without a mouse; VoiceOver reads track rows"]
+
+[[item]]
+id = "V06"
+area = "App"
+feature = "Localization"
+rekordbox = "Resources/locale"
+priority = "P3"
+grep = [{ path = "apps/desktop/src", pattern = "(?i)i18n|translate\\(" }]
+
+[[item]]
+id = "V07"
+area = "App"
+feature = "Crash reporting / logs the user can share (no telemetry by default)"
+rekordbox = "Bugsnag.framework, Analytics::Manager"
+priority = "P3"
+manual = ["Decide on opt-in crash reports"]
+
+[[item]]
+id = "V08"
+area = "App"
+feature = "Everything is free: no plan gating or license checks"
+rekordbox = "clatc.framework licensing; plans"
+priority = "P0"
+absent = [{ path = "crates", pattern = "(?i)license_check|plan_gate|is_paid_feature|subscription_tier" }, { path = "apps/desktop/src", pattern = "(?i)license_check|plan_gate|isPaidFeature|subscriptionTier" }]

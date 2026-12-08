@@ -1,0 +1,30 @@
+name: Parity checklist
+
+# Reports how far TuneOx is from rekordbox 7.3, item by item
+# (docs/parity/checklist.toml). Informational only: it never fails, so it
+# can't block a merge. Test pass/fail comes from the CI workflow; this job
+# only checks what exists (commands, UI wiring, tests, code).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Self-test
+        run: python3 scripts/parity_check.py --self-test
+      - name: Report
+        run: python3 scripts/parity_check.py --out parity-report.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: parity-report
+          path: parity-report.md

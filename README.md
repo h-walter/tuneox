@@ -2,9 +2,9 @@
 
 An open-source DJ library manager and rekordbox alternative. [tuneox.com](https://tuneox.com)
 
-TuneOx imports your existing rekordbox library, analyzes your tracks, lets you prep cues and playlists, and exports USB drives that Pioneer DJ / AlphaTheta media players read natively.
+TuneOx imports your existing rekordbox library and lets you browse tracks and prepare cues with two decks. Independent track analysis, broader library editing and native Pioneer DJ / AlphaTheta USB export are planned.
 
-> Status: pre-alpha. Nothing to download yet. What works today: importing a rekordbox library, browsing and searching it in the desktop app, and driving it from Claude through the MCP server.
+> Status: pre-alpha, build from source. Implemented: rekordbox import, library browsing/search, imported waveforms, two preparation decks, preview, cue/loop editing, sync and mixer controls. USB export and independent analysis are not implemented. See the [rekordbox 7.3 audit](docs/audits/2026-12-08-rekordbox-parity.md) for feature coverage, correctness findings and verification limits. CLI/MCP share the command registry but do not yet control the running desktop's engine.
 
 ## Try it from source
 
