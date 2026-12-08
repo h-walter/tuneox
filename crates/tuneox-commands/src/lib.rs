@@ -6,6 +6,7 @@
 //! written for both people and LLMs, and an [`Effect`] class that front ends
 //! use to decide what needs confirmation.
 
+mod artwork;
 mod decks;
 mod devices;
 mod import_rekordbox;
@@ -23,6 +24,7 @@ use serde_json::Value;
 use tuneox_audio::Engine;
 use tuneox_library::Library;
 
+pub use artwork::{GetArtwork, GetArtworkInput, GetArtworkOutput};
 pub use decks::{
     ButtonAction, DeckBeatJump, DeckBeatJumpInput, DeckCue, DeckCueInput, DeckHotCue,
     DeckHotCueDelete, DeckHotCueDeleteInput, DeckHotCueInput, DeckInput, DeckLoad, DeckLoadInput,
@@ -284,6 +286,7 @@ registry![
     GetTrack,
     GetBeatGrid,
     GetWaveform,
+    GetArtwork,
     ImportRekordbox,
     ListDevices,
     ReadUsbLibrary,

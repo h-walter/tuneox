@@ -15,7 +15,7 @@ use tuneox_pioneer::pdb::{self, PdbTrack};
 
 use crate::{Command, Context, Effect, Error, NoInput, Result};
 
-const DEVICE_LIBRARY: &str = "PIONEER/rekordbox/export.pdb";
+pub(crate) const DEVICE_LIBRARY: &str = "PIONEER/rekordbox/export.pdb";
 const ONELIBRARY: &str = "PIONEER/rekordbox/exportLibrary.db";
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -158,7 +158,7 @@ impl Command for ReadUsbLibrary {
     }
 }
 
-fn read_stick(root: &Path) -> Result<pdb::DeviceLibrary> {
+pub(crate) fn read_stick(root: &Path) -> Result<pdb::DeviceLibrary> {
     let file = root.join(DEVICE_LIBRARY);
     if !file.is_file() {
         return Err(Error::NotFound(format!(
@@ -170,7 +170,7 @@ fn read_stick(root: &Path) -> Result<pdb::DeviceLibrary> {
 }
 
 /// A path stored on the stick (`/Contents/…`) as a path on this computer.
-fn on_stick(root: &Path, stored: &str) -> PathBuf {
+pub(crate) fn on_stick(root: &Path, stored: &str) -> PathBuf {
     root.join(stored.trim_start_matches('/'))
 }
 
