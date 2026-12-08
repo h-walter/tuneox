@@ -97,6 +97,7 @@ feature = "Cyclic / dangling playlist parents are reported and recovered determi
 rekordbox = "rekordbox repairs orders (repairPlaylistTrackOrder etc.)"
 priority = "P1"
 tests = ["import_reports_playlist_cycles"]
+notes = "A missing parent puts the playlist at the top level; a folder loop (a folder inside itself, directly or not) is broken at its member with the lowest rekordbox ID, which goes to the top level with everything under it. Both are reported in the import warnings; re-import gives the same tree."
 
 [[item]]
 id = "I10"
