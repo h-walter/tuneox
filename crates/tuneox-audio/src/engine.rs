@@ -245,6 +245,7 @@ impl Shared {
         state.sync_mode = s.sync;
         state.master = s.master;
         state.quantize = s.quantize;
+        state.master_tempo = s.key_lock;
         let Some(pcm) = meta.pcm.as_ref() else {
             return state;
         };
@@ -1201,6 +1202,13 @@ impl Engine {
     pub fn set_quantize(&self, deck: u8, on: bool) -> Result<DeckState> {
         let index = Self::deck_index(deck)?;
         self.send(Control::Quantize { deck: index, on })?;
+        self.deck(deck)
+    }
+
+    /// Master tempo (key lock) for one deck.
+    pub fn set_master_tempo(&self, deck: u8, on: bool) -> Result<DeckState> {
+        let index = Self::deck_index(deck)?;
+        self.send(Control::KeyLock { deck: index, on })?;
         self.deck(deck)
     }
 

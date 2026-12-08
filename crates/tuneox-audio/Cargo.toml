@@ -13,6 +13,7 @@ cpal.workspace = true
 rtrb.workspace = true
 schemars.workspace = true
 serde.workspace = true
+signalsmith-stretch.workspace = true
 symphonia.workspace = true
 thiserror.workspace = true
 triple_buffer.workspace = true

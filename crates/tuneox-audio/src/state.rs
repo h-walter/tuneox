@@ -47,6 +47,8 @@ pub struct DeckState {
     /// Quantize for this deck: cue/loop/hot cue set and hot cue jumps snap
     /// to the beat.
     pub quantize: bool,
+    /// Master tempo (key lock): tempo changes keep the pitch.
+    pub master_tempo: bool,
     /// A pitch bend button held right now.
     pub pitch_bend: Option<BendDirection>,
     /// The cue point; none until one is set (a freshly loaded deck has none).
@@ -153,6 +155,7 @@ impl DeckState {
             sync_mode: SyncMode::Off,
             master: false,
             quantize: true,
+            master_tempo: false,
             pitch_bend: None,
             cue_us: None,
             active_loop: None,

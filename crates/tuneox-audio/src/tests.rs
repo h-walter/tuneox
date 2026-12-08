@@ -517,6 +517,77 @@ fn tempo_changes_rate_and_bpm() {
     ));
 }
 
+#[test]
+fn master_tempo_keeps_the_pitch() {
+    let engine = Engine::offline(RATE);
+    engine
+        .load(
+            1,
+            samples(RATE, tones(RATE, 8.0, &[(440.0, 0.5)]), None, vec![]),
+        )
+        .unwrap();
+    engine.set_tempo(1, 8.0).unwrap();
+    assert!(engine.set_master_tempo(1, true).unwrap().master_tempo);
+    engine.play(1).unwrap();
+    render(&engine, 0.5);
+    let locked = left(&render(&engine, 2.0));
+    let (kept, shifted) = (440.0, 440.0 * 1.08);
+    let level = |signal: &[f32], freq| db(amplitude(signal, freq, RATE) / 0.5);
+
+    // Off: pitch follows tempo again. Its level is the reference (the mixer
+    // has headroom).
+    assert!(!engine.set_master_tempo(1, false).unwrap().master_tempo);
+    render(&engine, 0.1);
+    let vinyl = left(&render(&engine, 1.0));
+    let full = level(&vinyl, shifted);
+    assert!(level(&vinyl, kept) < full - 30.0);
+
+    let kept_db = level(&locked, kept);
+    assert!(
+        (kept_db - full).abs() < 0.5,
+        "440 Hz stays, at {kept_db:.1} dB vs {full:.1}"
+    );
+    assert!(level(&locked, shifted) < full - 30.0);
+    assert_near(
+        engine.deck(1).unwrap().position_us,
+        3_888_000,
+        1.0,
+        "+8% for 3.6 s",
+    );
+}
+
+#[test]
+fn master_tempo_is_heard_on_the_playhead() {
+    // Clicks every 0.5 s: with key lock at +8% each is heard when the
+    // deck's position reaches it, despite the stretcher's latency.
+    let engine = Engine::offline(RATE);
+    engine
+        .load(
+            1,
+            samples(RATE, click_track(RATE, 120.0, 0.0, 20.0), None, vec![]),
+        )
+        .unwrap();
+    engine.set_tempo(1, 8.0).unwrap();
+    engine.set_master_tempo(1, true).unwrap();
+    engine.seek(1, 3_900_000).unwrap();
+    engine.play(1).unwrap();
+    let out = left(&render(&engine, 1.0));
+    for beat in [4.0, 4.5] {
+        let heard = (beat - 3.9) / 1.08;
+        let at = (heard * RATE as f64) as usize;
+        let window = RATE as usize / 100;
+        let peak = (at - window..at + window)
+            .max_by(|&a, &b| out[a].abs().total_cmp(&out[b].abs()))
+            .unwrap();
+        let off_ms = (peak as f64 - at as f64) / RATE as f64 * 1000.0;
+        assert!(out[peak].abs() > 0.2, "a click near {beat} s");
+        assert!(
+            off_ms.abs() < 3.0,
+            "click at {beat} s is {off_ms:.2} ms off"
+        );
+    }
+}
+
 fn click_deck(engine: &Engine, deck: u8, bpm: f64, first_beat: f64, cues: Vec<Cue>) {
     let seconds = 40.0;
     let beats = ((seconds - first_beat) * bpm / 60.0) as usize;
@@ -2259,6 +2330,7 @@ fn render_path_does_not_allocate() {
     use crate::deck::ScrubPhase;
     let controls = vec![
         Control::Play(0),
+        Control::KeyLock { deck: 0, on: true },
         Control::QuantizeBeats(0.25),
         Control::SyncBars(true),
         Control::Sync {

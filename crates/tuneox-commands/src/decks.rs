@@ -750,6 +750,29 @@ impl Command for DeckSetQuantize {
     }
 }
 
+pub struct DeckSetMasterTempo;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeckSetMasterTempoInput {
+    /// 1 or 2.
+    pub deck: u8,
+    pub on: bool,
+}
+
+impl Command for DeckSetMasterTempo {
+    const NAME: &'static str = "deck_set_master_tempo";
+    const DESCRIPTION: &'static str = "Turns master tempo (key lock) on or off for one deck (off by default). With it on, tempo changes, sync and pitch bend keep the track's pitch (time-stretched); off, the pitch follows the tempo like vinyl.";
+    const EFFECT: Effect = Effect::Playback;
+    const PLAYER: bool = true;
+    type Input = DeckSetMasterTempoInput;
+    type Output = DeckState;
+
+    fn run(ctx: &mut Context, input: DeckSetMasterTempoInput) -> Result<DeckState> {
+        on_deck(ctx, input.deck, |e, d| e.set_master_tempo(d, input.on))
+    }
+}
+
 pub struct PlayerSetHotCueGate;
 
 #[derive(Debug, Deserialize, JsonSchema)]

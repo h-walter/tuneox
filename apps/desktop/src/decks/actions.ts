@@ -375,8 +375,12 @@ export function setSyncPhase(unit: SyncPhase): void {
 }
 
 /** At launch: hands the persisted player preferences to the engine. */
-export function applyPlayerSettings(status: { quantize_beats: number; sync_phase: SyncPhase }): void {
+export function applyPlayerSettings(status: { quantize_beats: number; sync_phase: SyncPhase; decks: DeckState[] }): void {
   const s = settings.get();
+  status.decks.forEach((d, i) => {
+    const on = s.masterTempo[i];
+    if (d.master_tempo !== on) commands.setMasterTempo((i + 1) as DeckId, on).then((state) => store.applyDeck(state)).catch(toast);
+  });
   if (status.quantize_beats !== s.quantizeBeats) commands.quantizeValue(s.quantizeBeats).catch(toast);
   if (status.sync_phase !== s.syncPhase) commands.syncPhase(s.syncPhase).catch(toast);
 }
@@ -434,6 +438,13 @@ export function tapTempo(deck: DeckId, now = performance.now()): number | null {
   if (list.length > 16) list.shift();
   taps.set(deck, list);
   return tapBpm(list);
+}
+
+/** MASTER TEMPO: remembered per deck, like rekordbox. */
+export function toggleMasterTempo(deck: DeckId): void {
+  const on = !store.deck(deck).master_tempo;
+  settings.updateDeck("masterTempo", deck, on);
+  send(deck, commands.setMasterTempo(deck, on), { master_tempo: on });
 }
 
 export function toggleQuantize(deck: DeckId): void {

@@ -138,6 +138,10 @@ pub(crate) enum Control {
         mode: SyncMode,
     },
     SetMaster(usize),
+    KeyLock {
+        deck: usize,
+        on: bool,
+    },
     Quantize {
         deck: usize,
         on: bool,
@@ -187,6 +191,7 @@ pub(crate) struct DeckSnapshot {
     /// Takes its tempo from the master (so its own tempo can't change).
     pub following: bool,
     pub quantize: bool,
+    pub key_lock: bool,
     pub bend: i8,
     pub cue: Option<f64>,
     pub active_loop: Option<Loop>,
@@ -482,6 +487,7 @@ impl Core {
                 }
             }
             Control::Quantize { deck, on } => self.decks[deck].quantize = on,
+            Control::KeyLock { deck, on } => self.decks[deck].key_lock = on,
             Control::HotCueGate(on) => self.hot_cue_gate = on,
             Control::QuantizeBeats(beats) => {
                 for deck in &mut self.decks {
@@ -754,6 +760,7 @@ impl Core {
             master: self.master == Some(deck),
             following,
             quantize: d.quantize,
+            key_lock: d.key_lock,
             bend: d.bend,
             cue: d.cue,
             active_loop: d.active_loop,

@@ -29,6 +29,7 @@ mod decode;
 mod engine;
 mod events;
 mod grid;
+mod key_lock;
 mod mixer;
 mod output;
 mod pcm;

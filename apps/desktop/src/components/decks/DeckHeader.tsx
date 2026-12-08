@@ -188,6 +188,9 @@ function FunctionRow({ deck, state, onGrid }: { deck: DeckId; state: DeckState; 
           {percent > 0 ? "+" : percent < 0 ? "−" : "±"}
           {Math.abs(percent).toFixed(2)}%
         </span>
+        <DeckButton className="txt mt" active={state.master_tempo} title="Master tempo: tempo changes keep the key" onClick={() => act.toggleMasterTempo(deck)}>
+          MT
+        </DeckButton>
       </div>
       <div className="group">
         <HoldButton
