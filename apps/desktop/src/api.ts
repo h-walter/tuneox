@@ -134,6 +134,8 @@ export interface ExportReport {
   newer_players: boolean;
   /** Plays from the stick's history brought home before it was replaced. */
   history_plays: number;
+  /** Audio and analysis files only an earlier export needed, removed from the stick. */
+  removed: number;
 }
 
 /** A play history session brought home from a stick. */

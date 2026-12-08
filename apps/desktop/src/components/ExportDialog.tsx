@@ -86,6 +86,7 @@ export function ExportDialog({
               {report.audio_copied > 0
                 ? `Copied ${report.audio_copied} audio files (${formatBytes(report.bytes_copied)}).`
                 : "No new audio to copy."}{" "}
+              {report.removed > 0 && `Removed ${report.removed} files earlier exports needed and this one doesn't. `}
               {report.newer_players ? "Works on older and newer players." : "Works on older players."}
             </p>
             {report.history_plays > 0 && (
