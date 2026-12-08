@@ -1118,9 +1118,9 @@ rekordbox = "Devices pane: playlists edited directly on a connected device"
 priority = "P2"
 commands = ["create_device_playlist", "rename_device_playlist", "move_device_playlist", "delete_device_playlist", "add_to_device_playlist", "remove_from_device_playlist"]
 ui = ["create_device_playlist", "add_to_device_playlist"]
-tests = ["edits_playlists_on_an_exported_stick"]
+tests = ["edits_playlists_on_an_exported_stick", "a_playlist_edit_leaves_every_other_table_alone", "added_tracks_reuse_names_and_keep_existing_rows", "growing_a_table_past_its_pages_appends_new_ones"]
 manual = ["Edit a playlist on a stick in TuneOx; the XDJ-RX3 shows the change"]
-notes = "TuneOx-written sticks only for now: rewriting a rekordbox-written export.pdb would drop tables TuneOx doesn't read (history, artwork). Next: patch only the touched tables in place. A full export_usb still rewrites the stick from the library, dropping playlists made only on the stick."
+notes = "Works on TuneOx- and rekordbox-written sticks: export.pdb is patched in place (pdb_patch), rewriting only the playlist tables and, when tracks are added, the track/name tables; history, artwork and unknown tables keep their bytes. OneLibrary (exportLibrary.db) isn't updated yet (needs keys), so CDJ-3000 FW 3.30+ / XDJ-AZ still show the old playlists. A full export_usb still rewrites the stick from the library, dropping playlists made only on the stick."
 
 [[item]]
 id = "U03"
@@ -1176,7 +1176,7 @@ commands = ["list_devices", "read_usb_library", "import_usb_tracks", "import_usb
 ui = ["list_devices", "read_usb_library", "import_usb_tracks"]
 tests = ["reads_tracks_and_playlists", "browses_and_imports_a_real_stick_if_present"]
 manual = ["Plug in a stick exported by rekordbox: it appears under Devices within 3 s; its playlists match rekordbox; double-click plays a track with its grid, cues and waveform; unplugging returns to Collection"]
-notes = "Reads the Device Library (export.pdb), which needs no keys. History import and OneLibrary-only sticks are still open."
+notes = "Reads the Device Library (export.pdb), which needs no keys. read_usb_library returns the players' histories (tables 11/12); importing them into TuneOx (import_usb_history) and OneLibrary-only sticks are still open."
 
 [[item]]
 id = "U09"

@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 
-use crate::pdb::{DeviceLibrary, PdbTrack};
+use crate::pdb::{DeviceLibrary, PdbPlaylist, PdbTrack};
 use crate::pdb_fixed::*;
 
 const PAGE: usize = 4096;
@@ -56,23 +56,7 @@ pub fn write_export(lib: &DeviceLibrary) -> Vec<u8> {
         track_rows.push(track_row(t, &ids));
     }
 
-    let mut tree = Vec::new();
-    let mut entries = Vec::new();
-    for p in &lib.playlists {
-        let mut row = Vec::new();
-        for v in [p.parent_id, 0, p.sort_order, p.id, p.is_folder as u32] {
-            row.extend(v.to_le_bytes());
-        }
-        row.extend(dstring(&p.name));
-        tree.push(row);
-        for (i, track) in p.track_ids.iter().enumerate() {
-            let mut row = Vec::new();
-            for v in [i as u32 + 1, *track, p.id] {
-                row.extend(v.to_le_bytes());
-            }
-            entries.push(row);
-        }
-    }
+    let (tree, entries) = playlist_rows(&lib.playlists);
 
     let fixed = |rows: &[&[u8]]| rows.iter().map(|r| r.to_vec()).collect::<Vec<_>>();
     let tables = vec![
@@ -81,15 +65,7 @@ pub fn write_export(lib: &DeviceLibrary) -> Vec<u8> {
         Table::shifted(2, artists.rows(artist_row)),
         Table::shifted(3, album_rows),
         Table::new(4, labels.rows(id_name)),
-        Table::new(
-            5,
-            keys.rows(|id, name| {
-                let mut r = id.to_le_bytes().to_vec();
-                r.extend(id.to_le_bytes());
-                r.extend(dstring(name));
-                r
-            }),
-        ),
+        Table::new(5, keys.rows(key_row)),
         Table::fixed(6, fixed(COLOR_ROWS)),
         Table::new(7, tree),
         Table::new(8, entries),
@@ -127,7 +103,7 @@ pub fn write_export_ext() -> Vec<u8> {
 /// Table 19's one row: the track count and export date. rekordbox always
 /// writes it; without it an XDJ-RX3 browses the stick but shows no title on
 /// the deck and offers no sorting.
-fn export_info(tracks: usize, date: &str) -> Vec<u8> {
+pub(crate) fn export_info(tracks: usize, date: &str) -> Vec<u8> {
     let mut r = vec![0x80, 0x02, 0, 0];
     r.extend((tracks as u32).to_le_bytes());
     r.extend(0u32.to_le_bytes());
@@ -141,7 +117,7 @@ fn export_info(tracks: usize, date: &str) -> Vec<u8> {
 }
 
 /// Today's date (UTC) as YYYY-MM-DD.
-fn today() -> String {
+pub(crate) fn today() -> String {
     let days = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() / 86_400) as i64;
@@ -158,18 +134,18 @@ fn today() -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-struct TrackRefs {
-    artist: u32,
-    album: u32,
-    genre: u32,
-    label: u32,
-    remixer: u32,
-    key: u32,
+pub(crate) struct TrackRefs {
+    pub artist: u32,
+    pub album: u32,
+    pub genre: u32,
+    pub label: u32,
+    pub remixer: u32,
+    pub key: u32,
 }
 
 /// One track row: 0x5e bytes of fixed fields, 21 string offsets, then the
 /// strings. Unexplained constants are copied from rekordbox's own rows.
-fn track_row(t: &PdbTrack, ids: &TrackRefs) -> Vec<u8> {
+pub(crate) fn track_row(t: &PdbTrack, ids: &TrackRefs) -> Vec<u8> {
     let mut r = vec![0u8; 0x5e + 2 * 21];
     let mut put32 = |at: usize, v: u32| r[at..at + 4].copy_from_slice(&v.to_le_bytes());
     put32(0x04, 0x000c_0700);
@@ -249,13 +225,42 @@ fn file_type(path: &str) -> u16 {
     }
 }
 
-fn id_name(id: u32, name: &str) -> Vec<u8> {
+/// Rows for the playlist tree (table 7) and playlist entries (table 8).
+pub(crate) fn playlist_rows(playlists: &[PdbPlaylist]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+    let mut tree = Vec::new();
+    let mut entries = Vec::new();
+    for p in playlists {
+        let mut row = Vec::new();
+        for v in [p.parent_id, 0, p.sort_order, p.id, p.is_folder as u32] {
+            row.extend(v.to_le_bytes());
+        }
+        row.extend(dstring(&p.name));
+        tree.push(row);
+        for (i, track) in p.track_ids.iter().enumerate() {
+            let mut row = Vec::new();
+            for v in [i as u32 + 1, *track, p.id] {
+                row.extend(v.to_le_bytes());
+            }
+            entries.push(row);
+        }
+    }
+    (tree, entries)
+}
+
+pub(crate) fn key_row(id: u32, name: &str) -> Vec<u8> {
+    let mut r = id.to_le_bytes().to_vec();
+    r.extend(id.to_le_bytes());
+    r.extend(dstring(name));
+    r
+}
+
+pub(crate) fn id_name(id: u32, name: &str) -> Vec<u8> {
     let mut r = id.to_le_bytes().to_vec();
     r.extend(dstring(name));
     r
 }
 
-fn artist_row(id: u32, name: &str) -> Vec<u8> {
+pub(crate) fn artist_row(id: u32, name: &str) -> Vec<u8> {
     let mut r = vec![0x60, 0x00, 0, 0];
     r.extend(id.to_le_bytes());
     r.extend([0x03, 0x0a]);
@@ -263,7 +268,7 @@ fn artist_row(id: u32, name: &str) -> Vec<u8> {
     r
 }
 
-fn album_row(id: u32, artist: u32, name: &str) -> Vec<u8> {
+pub(crate) fn album_row(id: u32, artist: u32, name: &str) -> Vec<u8> {
     let mut r = vec![0x80, 0x00, 0, 0, 0, 0, 0, 0];
     r.extend(artist.to_le_bytes());
     r.extend(id.to_le_bytes());
@@ -317,17 +322,17 @@ pub(crate) fn dstring(s: &str) -> Vec<u8> {
     v
 }
 
-struct Table {
-    kind: u32,
-    rows: Vec<Vec<u8>>,
+pub(crate) struct Table {
+    pub(crate) kind: u32,
+    pub(crate) rows: Vec<Vec<u8>>,
     /// Rows carry their slot on the page (×0x20) at byte 2.
-    shifted: bool,
+    pub(crate) shifted: bool,
     /// Written once with the file, like rekordbox's colour and menu tables:
     /// the page counts its rows in a different header field.
-    fixed: bool,
+    pub(crate) fixed: bool,
     /// Listed in its index page (data pages flagged 0x34), as rekordbox does
     /// for the tables players look rows up in.
-    indexed: bool,
+    pub(crate) indexed: bool,
 }
 
 impl Table {
@@ -338,6 +343,14 @@ impl Table {
             shifted: false,
             fixed: false,
             indexed: kind != KEYS,
+        }
+    }
+    /// The layout a table of this kind has in export.pdb.
+    pub(crate) fn for_kind(kind: u32, rows: Vec<Vec<u8>>) -> Self {
+        match kind {
+            0 | 2 | 3 | 19 => Self::shifted(kind, rows),
+            6 | 16 | 17 | 18 => Self::fixed(kind, rows),
+            _ => Self::new(kind, rows),
         }
     }
     fn shifted(kind: u32, rows: Vec<Vec<u8>>) -> Self {
@@ -361,7 +374,7 @@ fn index_size(n: usize) -> usize {
 }
 
 /// Splits rows into pages, each row 4-byte aligned in the heap.
-fn paginate(rows: &[Vec<u8>]) -> Vec<Vec<&Vec<u8>>> {
+pub(crate) fn paginate(rows: &[Vec<u8>]) -> Vec<Vec<&Vec<u8>>> {
     let mut pages: Vec<Vec<&Vec<u8>>> = Vec::new();
     let mut used = 0;
     for row in rows {
@@ -411,9 +424,6 @@ fn build(tables: &[Table]) -> Vec<u8> {
         .collect();
     let mut file = vec![0u8; next * PAGE];
 
-    let put32 = |f: &mut [u8], at: usize, v: u32| f[at..at + 4].copy_from_slice(&v.to_le_bytes());
-    let put16 = |f: &mut [u8], at: usize, v: u16| f[at..at + 2].copy_from_slice(&v.to_le_bytes());
-
     put32(&mut file, 4, PAGE as u32);
     put32(&mut file, 8, n as u32);
     put32(&mut file, 0x0c, next as u32);
@@ -428,89 +438,142 @@ fn build(tables: &[Table]) -> Vec<u8> {
         put32(&mut file, h + 8, index as u32);
         put32(&mut file, h + 12, last as u32);
 
-        // Index page: lists the data pages for tables players look rows up in.
         // ponytail: one index page holds 1004 entries (~10k tracks); later
         // pages stay unindexed. Chain index pages if bigger libraries need it.
         let listed = if t.indexed {
-            data_pages[i].len().min((PAGE - 20 - 0x3c) / 4)
+            data_pages[i].len().min(MAX_INDEXED)
         } else {
             0
         };
-        let first_data = data_pages[i].first().copied();
-        let p = &mut file[index * PAGE..(index + 1) * PAGE];
-        put32(p, 4, index as u32);
-        put32(p, 8, t.kind);
-        put32(p, 0x0c, first_data.unwrap_or(empty[i]) as u32);
-        put32(p, 0x10, 1);
-        p[0x1b] = 0x64;
-        put16(p, 0x20, 0x1fff);
-        put16(p, 0x22, 0x1fff);
-        put16(p, 0x24, 0x03ec);
-        put32(p, 0x28, index as u32);
-        put32(p, 0x2c, first_data.map_or(0x03ff_ffff, |d| d as u32));
-        put32(p, 0x30, 0x03ff_ffff);
-        put16(p, 0x3a, 0x1fff);
-        for at in (0x3c..PAGE - 20).step_by(4) {
-            put32(p, at, EMPTY_INDEX_ENTRY);
-        }
-        put16(p, 0x26, listed as u16);
-        put16(p, 0x38, listed as u16);
-        for (k, &page) in data_pages[i][..listed].iter().enumerate() {
-            put32(p, 0x3c + 4 * k, (page as u32) << 3);
-        }
-
+        write_index_page(
+            &mut file[index * PAGE..(index + 1) * PAGE],
+            index,
+            t.kind,
+            data_pages[i].first().copied(),
+            empty[i],
+            &data_pages[i][..listed],
+            1,
+        );
         for (k, rows) in paged[i].iter().enumerate() {
             let page_no = data_pages[i][k];
             let next_page = data_pages[i].get(k + 1).copied().unwrap_or(empty[i]);
-            let p = &mut file[page_no * PAGE..(page_no + 1) * PAGE];
-            put32(p, 4, page_no as u32);
-            put32(p, 8, t.kind);
-            put32(p, 0x0c, next_page as u32);
-            put32(p, 0x10, 1);
-            let count = rows.len();
-            let packed = (count as u32) | ((count as u32) << 13);
-            p[0x18..0x1b].copy_from_slice(&packed.to_le_bytes()[..3]);
-            p[0x1b] = if k < listed { 0x34 } else { 0x24 };
-            let mut heap = 0;
-            for (slot, row) in rows.iter().enumerate() {
-                let at = HEADER + heap;
-                p[at..at + row.len()].copy_from_slice(row);
-                if t.shifted {
-                    put16(p, at + 2, (slot as u16) * 0x20);
-                }
-                let (group, bit) = (slot / 16, slot % 16);
-                let end = PAGE - group * 0x24;
-                put16(p, end - 6 - 2 * bit, heap as u16);
-                let present = u16::from_le_bytes([p[end - 4], p[end - 3]]) | (1 << bit);
-                put16(p, end - 4, present);
-                heap += row.len().next_multiple_of(4);
-            }
-            // The second word of each group: all rows for tables written in one
-            // go, otherwise the last row written (rekordbox's own pattern).
-            let groups = count.div_ceil(16);
-            for g in 0..groups {
-                let end = PAGE - g * 0x24;
-                let present = u16::from_le_bytes([p[end - 4], p[end - 3]]);
-                let marker = if t.fixed {
-                    present
-                } else if g == groups - 1 {
-                    1 << (15 - present.leading_zeros())
-                } else {
-                    0
-                };
-                put16(p, end - 2, marker);
-            }
-            put16(p, 0x1c, (BODY - heap - index_size(count)) as u16);
-            put16(p, 0x1e, heap as u16);
-            if t.fixed {
-                put16(p, 0x20, count as u16);
-            } else {
-                put16(p, 0x20, 1);
-                put16(p, 0x22, count as u16 - 1);
-            }
+            write_data_page(
+                &mut file[page_no * PAGE..(page_no + 1) * PAGE],
+                page_no,
+                next_page,
+                t,
+                rows,
+                k < listed,
+                1,
+            );
         }
     }
     file
+}
+
+/// Data pages one index page can list.
+pub(crate) const MAX_INDEXED: usize = (PAGE - 20 - 0x3c) / 4;
+
+fn put32(p: &mut [u8], at: usize, v: u32) {
+    p[at..at + 4].copy_from_slice(&v.to_le_bytes());
+}
+
+fn put16(p: &mut [u8], at: usize, v: u16) {
+    p[at..at + 2].copy_from_slice(&v.to_le_bytes());
+}
+
+/// A table's index page, listing `listed` (its data pages that players look
+/// rows up through). `first_data` starts the table's page chain; with no data
+/// pages the chain goes straight to the empty page.
+pub(crate) fn write_index_page(
+    p: &mut [u8],
+    index: usize,
+    kind: u32,
+    first_data: Option<usize>,
+    empty: usize,
+    listed: &[usize],
+    seq: u32,
+) {
+    p.fill(0);
+    put32(p, 4, index as u32);
+    put32(p, 8, kind);
+    put32(p, 0x0c, first_data.unwrap_or(empty) as u32);
+    put32(p, 0x10, seq);
+    p[0x1b] = 0x64;
+    put16(p, 0x20, 0x1fff);
+    put16(p, 0x22, 0x1fff);
+    put16(p, 0x24, 0x03ec);
+    put32(p, 0x28, index as u32);
+    put32(p, 0x2c, first_data.map_or(0x03ff_ffff, |d| d as u32));
+    put32(p, 0x30, 0x03ff_ffff);
+    put16(p, 0x3a, 0x1fff);
+    for at in (0x3c..PAGE - 20).step_by(4) {
+        put32(p, at, EMPTY_INDEX_ENTRY);
+    }
+    put16(p, 0x26, listed.len() as u16);
+    put16(p, 0x38, listed.len() as u16);
+    for (k, &page) in listed.iter().enumerate() {
+        put32(p, 0x3c + 4 * k, (page as u32) << 3);
+    }
+}
+
+/// One data page holding `rows` (at least one), flagged 0x34 when its
+/// table's index page lists it.
+pub(crate) fn write_data_page(
+    p: &mut [u8],
+    page_no: usize,
+    next_page: usize,
+    t: &Table,
+    rows: &[&Vec<u8>],
+    indexed: bool,
+    seq: u32,
+) {
+    p.fill(0);
+    put32(p, 4, page_no as u32);
+    put32(p, 8, t.kind);
+    put32(p, 0x0c, next_page as u32);
+    put32(p, 0x10, seq);
+    let count = rows.len();
+    let packed = (count as u32) | ((count as u32) << 13);
+    p[0x18..0x1b].copy_from_slice(&packed.to_le_bytes()[..3]);
+    p[0x1b] = if indexed { 0x34 } else { 0x24 };
+    let mut heap = 0;
+    for (slot, row) in rows.iter().enumerate() {
+        let at = HEADER + heap;
+        p[at..at + row.len()].copy_from_slice(row);
+        if t.shifted {
+            put16(p, at + 2, (slot as u16) * 0x20);
+        }
+        let (group, bit) = (slot / 16, slot % 16);
+        let end = PAGE - group * 0x24;
+        put16(p, end - 6 - 2 * bit, heap as u16);
+        let present = u16::from_le_bytes([p[end - 4], p[end - 3]]) | (1 << bit);
+        put16(p, end - 4, present);
+        heap += row.len().next_multiple_of(4);
+    }
+    // The second word of each group: all rows for tables written in one
+    // go, otherwise the last row written (rekordbox's own pattern).
+    let groups = count.div_ceil(16);
+    for g in 0..groups {
+        let end = PAGE - g * 0x24;
+        let present = u16::from_le_bytes([p[end - 4], p[end - 3]]);
+        let marker = if t.fixed {
+            present
+        } else if g == groups - 1 {
+            1 << (15 - present.leading_zeros())
+        } else {
+            0
+        };
+        put16(p, end - 2, marker);
+    }
+    put16(p, 0x1c, (BODY - heap - index_size(count)) as u16);
+    put16(p, 0x1e, heap as u16);
+    if t.fixed {
+        put16(p, 0x20, count as u16);
+    } else {
+        put16(p, 0x20, 1);
+        put16(p, 0x22, count as u16 - 1);
+    }
 }
 
 #[cfg(test)]
@@ -559,6 +622,7 @@ mod tests {
             })
             .collect();
         let lib = DeviceLibrary {
+            histories: vec![],
             playlists: vec![
                 PdbPlaylist {
                     id: 1,
@@ -603,7 +667,7 @@ mod tests {
         let tracks: Vec<_> = (1..=60).map(|i| track(i, "T", "A")).collect();
         let file = write_export(&DeviceLibrary {
             tracks,
-            playlists: vec![],
+            ..Default::default()
         });
         let u16_at = |o: usize| u16::from_le_bytes([file[o], file[o + 1]]) as usize;
         let mut pages = 0;
@@ -625,7 +689,7 @@ mod tests {
         let tracks: Vec<_> = (1..=60).map(|i| track(i, "T", "A")).collect();
         let file = write_export(&DeviceLibrary {
             tracks,
-            playlists: vec![],
+            ..Default::default()
         });
         let u32_at = |o: usize| u32::from_le_bytes(file[o..o + 4].try_into().unwrap());
         // Table 0 (tracks): index page 1, chain from page 2 to the header's last page.

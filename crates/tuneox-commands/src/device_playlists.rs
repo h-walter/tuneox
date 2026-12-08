@@ -1,11 +1,12 @@
-//! Editing playlists directly on a stick TuneOx exported to: create, rename,
+//! Editing playlists directly on a USB stick: create, rename,
 //! move, delete, add and remove tracks. Each command reads the stick's
 //! `export.pdb`, changes it, copies any audio and analysis files newly
 //! needed, and writes the database back (atomically, last).
 //!
-//! Only sticks TuneOx wrote (`PIONEER/TuneOx/stick.json`): rewriting a
-//! rekordbox-written `export.pdb` would drop the tables TuneOx doesn't read
-//! (history, artwork). OneLibrary isn't written yet (needs the keys).
+//! Works on sticks TuneOx or rekordbox wrote: only the tables an edit touches
+//! are rewritten, so history, artwork and the rest survive. OneLibrary
+//! (`exportLibrary.db`, read by CDJ-3000 FW 3.30+ / XDJ-AZ) isn't updated
+//! yet (needs the keys), so those players still show the old playlists.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -13,28 +14,30 @@ use std::path::{Path, PathBuf};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tuneox_core::TrackId;
-use tuneox_pioneer::pdb::{self, DeviceLibrary, PdbPlaylist};
-use tuneox_pioneer::pdb_write;
+use tuneox_pioneer::pdb::{DeviceLibrary, PdbPlaylist};
+use tuneox_pioneer::pdb_patch;
 
 use crate::export_usb::{
-    MARKER, REKORDBOX_DIR, copy_analysis, copy_if_changed, on_stick, pdb_track,
-    remove_apple_double, stick_path, write_atomic,
+    REKORDBOX_DIR, copy_analysis, copy_if_changed, on_stick, pdb_track, remove_apple_double,
+    stick_path, write_atomic,
 };
 use crate::{Command, Context, Effect, Error, Result};
 
-/// Reads the stick's library, lets `f` change it, writes it back.
+/// Reads the stick's library, lets `f` change it, patches `export.pdb` in
+/// place (tables the edit didn't touch keep their bytes) and writes it back.
 fn edit<T>(path: &str, f: impl FnOnce(&Path, &mut DeviceLibrary) -> Result<T>) -> Result<T> {
     let root = PathBuf::from(path);
-    if !root.join(MARKER).is_file() {
-        return Err(Error::InvalidInput(format!(
-            "{path} wasn't exported by TuneOx. Export to it first (export_usb) to edit its playlists here."
-        )));
-    }
     let file = root.join(REKORDBOX_DIR).join("export.pdb");
-    let mut lib =
-        pdb::read(&file).map_err(|e| Error::InvalidInput(format!("{}: {e}", file.display())))?;
-    let out = f(&root, &mut lib)?;
-    write_atomic(&file, &pdb_write::write_export(&lib))?;
+    let data = std::fs::read(&file).map_err(|_| {
+        Error::InvalidInput(format!(
+            "{path} has no rekordbox library. Export to it first (export_usb) to edit its playlists here."
+        ))
+    })?;
+    let mut out = None;
+    let patched = pdb_patch::edit(&data, |lib| out = Some(f(&root, lib)))
+        .map_err(|e| Error::InvalidInput(format!("{}: {e}", file.display())))?;
+    let out = out.expect("the edit runs once the file parses")?;
+    write_atomic(&file, &patched)?;
     remove_apple_double(&root, "/PIONEER/rekordbox/export.pdb");
     Ok(out)
 }
@@ -110,8 +113,7 @@ pub struct CreateDevicePlaylist;
 
 impl Command for CreateDevicePlaylist {
     const NAME: &'static str = "create_device_playlist";
-    const DESCRIPTION: &'static str =
-        "Creates a playlist or folder on a USB stick TuneOx exported to, at the end of its parent.";
+    const DESCRIPTION: &'static str = "Creates a playlist or folder on a USB stick (TuneOx or rekordbox export), at the end of its parent.";
     const EFFECT: Effect = Effect::Edit;
     type Input = CreateDevicePlaylistInput;
     type Output = DevicePlaylistCreated;
@@ -146,7 +148,7 @@ pub struct RenameDevicePlaylist;
 impl Command for RenameDevicePlaylist {
     const NAME: &'static str = "rename_device_playlist";
     const DESCRIPTION: &'static str =
-        "Renames a playlist or folder on a USB stick TuneOx exported to.";
+        "Renames a playlist or folder on a USB stick (TuneOx or rekordbox export).";
     const EFFECT: Effect = Effect::Edit;
     type Input = RenameDevicePlaylistInput;
     type Output = ();
@@ -177,7 +179,7 @@ pub struct MoveDevicePlaylist;
 impl Command for MoveDevicePlaylist {
     const NAME: &'static str = "move_device_playlist";
     const DESCRIPTION: &'static str =
-        "Moves or reorders a playlist or folder on a USB stick TuneOx exported to.";
+        "Moves or reorders a playlist or folder on a USB stick (TuneOx or rekordbox export).";
     const EFFECT: Effect = Effect::Edit;
     type Input = MoveDevicePlaylistInput;
     type Output = ();
@@ -201,7 +203,7 @@ pub struct DeleteDevicePlaylist;
 
 impl Command for DeleteDevicePlaylist {
     const NAME: &'static str = "delete_device_playlist";
-    const DESCRIPTION: &'static str = "Deletes a playlist, or a folder and everything in it, from a USB stick TuneOx exported to. Tracks stay on the stick.";
+    const DESCRIPTION: &'static str = "Deletes a playlist, or a folder and everything in it, from a USB stick (TuneOx or rekordbox export). Tracks stay on the stick.";
     const EFFECT: Effect = Effect::Edit;
     type Input = DeleteDevicePlaylistInput;
     type Output = ();
@@ -250,7 +252,7 @@ pub struct AddToDevicePlaylist;
 
 impl Command for AddToDevicePlaylist {
     const NAME: &'static str = "add_to_device_playlist";
-    const DESCRIPTION: &'static str = "Adds library tracks to a playlist on a USB stick TuneOx exported to, copying their audio and analysis files there if needed.";
+    const DESCRIPTION: &'static str = "Adds library tracks to a playlist on a USB stick (TuneOx or rekordbox export), copying their audio and analysis files there if needed.";
     const EFFECT: Effect = Effect::Edit;
     type Input = AddToDevicePlaylistInput;
     type Output = AddToDevicePlaylistOutput;
@@ -331,7 +333,7 @@ pub struct RemoveFromDevicePlaylist;
 
 impl Command for RemoveFromDevicePlaylist {
     const NAME: &'static str = "remove_from_device_playlist";
-    const DESCRIPTION: &'static str = "Removes entries (by position) from a playlist on a USB stick TuneOx exported to. The audio stays on the stick.";
+    const DESCRIPTION: &'static str = "Removes entries (by position) from a playlist on a USB stick (TuneOx or rekordbox export). The audio stays on the stick.";
     const EFFECT: Effect = Effect::Edit;
     type Input = RemoveFromDevicePlaylistInput;
     type Output = ();
@@ -356,6 +358,7 @@ mod tests {
     use super::*;
     use crate::export_usb::tests::setup;
     use crate::{ExportUsb, ExportUsbInput};
+    use tuneox_pioneer::pdb;
 
     #[test]
     fn edits_playlists_on_an_exported_stick() {
@@ -394,6 +397,8 @@ mod tests {
             },
         )
         .unwrap();
+        // A stick rekordbox wrote has no TuneOx marker; edits still work.
+        std::fs::remove_file(stick.join(crate::export_usb::MARKER)).unwrap();
         let read = || pdb::read(stick.join("PIONEER/rekordbox/export.pdb")).unwrap();
 
         let create = |ctx: &mut Context, name: &str, parent_id, folder| {

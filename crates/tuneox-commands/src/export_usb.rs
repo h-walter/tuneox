@@ -227,7 +227,11 @@ impl Command for ExportUsb {
             .flat_map(|t| [Some(t.path.clone()), t.analysis_path.clone()])
             .flatten()
             .collect();
-        let lib = DeviceLibrary { tracks, playlists };
+        let lib = DeviceLibrary {
+            tracks,
+            playlists,
+            histories: Vec::new(),
+        };
         write_atomic(&db_dir.join("export.pdb"), &pdb_write::write_export(&lib))?;
         write_atomic(
             &db_dir.join("exportExt.pdb"),
