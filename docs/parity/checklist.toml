@@ -31,7 +31,7 @@ feature = "Re-import from rekordbox keeps cues, deletions and gain edited in Tun
 rekordbox = "n/a (TuneOx-specific); audit finding High #1"
 priority = "P0"
 tests = ["reimport_keeps_tuneox_cue_edits", "reimport_keeps_deleted_cues_deleted", "reimport_keeps_tuneox_gain"]
-notes = "Today `a_reimport_replaces_cues_edited_in_tuneox` documents the opposite behavior."
+notes = "Per-track flags (track.cues_edited / gain_edited, schema 3). Once a track is edited in TuneOx, its later rekordbox cue changes are ignored."
 
 [[item]]
 id = "I02"
