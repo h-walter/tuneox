@@ -35,3 +35,20 @@ export function friendlyError(raw: string): string {
   const parts = message.split(/(?::|;) (?=[a-z])/);
   return parts.map(sentence).join(" ");
 }
+
+/** A `tuneox://save-failed` event: a deck edit the library couldn't save. */
+export interface SaveFailure {
+  track_id: number;
+  what: string;
+  error: string;
+  reset_decks: number[];
+}
+
+/** What the window says when a deck edit couldn't be saved. */
+export function saveFailedMessage(failure: SaveFailure): string {
+  const decks = failure.reset_decks.map((d) => `Deck ${LETTER[String(d)]}`);
+  const reset = decks.length
+    ? ` ${decks.join(" and ")} ${decks.length > 1 ? "show" : "shows"} what's saved again.`
+    : "";
+  return `Couldn't save ${failure.what}: ${failure.error.replace(/\.$/, "")}.${reset}`;
+}

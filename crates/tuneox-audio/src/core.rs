@@ -40,9 +40,10 @@ const SYNC_CORRECTION_SECONDS: f64 = 0.5;
 /// Most the phase correction may bend the tempo.
 const SYNC_MAX_CORRECTION: f64 = 0.01;
 
-#[expect(
+// `allow`, not `expect`: with SetCues about as big as Load the lint may not fire.
+#[allow(
     clippy::large_enum_variant,
-    reason = "boxing a load would free the box on the audio thread; queue slots are preallocated"
+    reason = "boxing a load or cue set would free the box on the audio thread; queue slots are preallocated"
 )]
 pub(crate) enum Control {
     Load {
@@ -69,6 +70,14 @@ pub(crate) enum Control {
         slot: usize,
     },
     MemoryCueSet(usize),
+    /// Replaces a deck's hot and memory cues, e.g. with the library's after
+    /// a save failed. Ignored if the deck has loaded another track since.
+    SetCues {
+        deck: usize,
+        load_id: u64,
+        hot_cues: [Option<HotCue>; HOT_CUES],
+        memory_cues: [Option<HotCue>; MEMORY_CUES],
+    },
     MemoryCueDelete {
         deck: usize,
         index: usize,
@@ -383,6 +392,18 @@ impl Core {
             Control::MemoryCue { deck, target } => self.decks[deck].memory_cue_call(target),
             Control::HotCueDelete { deck, slot } => self.decks[deck].hot_cue_delete(slot),
             Control::MemoryCueSet(deck) => self.decks[deck].memory_cue_set(),
+            Control::SetCues {
+                deck,
+                load_id,
+                hot_cues,
+                memory_cues,
+            } => {
+                let deck = &mut self.decks[deck];
+                if deck.load_id == load_id {
+                    deck.hot_cues = hot_cues;
+                    deck.memory_cues = memory_cues;
+                }
+            }
             Control::MemoryCueDelete { deck, index } => self.decks[deck].memory_cue_delete(index),
             Control::Scrub {
                 deck,

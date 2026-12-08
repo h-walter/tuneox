@@ -119,6 +119,13 @@ impl Library {
         Ok(Self { conn })
     }
 
+    /// How long a write waits for another connection's lock (e.g. an import
+    /// holding the write lock) before failing.
+    pub fn set_lock_wait(&self, wait: std::time::Duration) -> Result<()> {
+        self.conn.busy_timeout(wait)?;
+        Ok(())
+    }
+
     /// Starts an import from `source` (e.g. `rekordbox`) library
     /// `source_library`. Nothing is written until [`Import::commit`];
     /// dropping the import rolls it back, which is how dry runs work.
