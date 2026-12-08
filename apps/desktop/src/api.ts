@@ -103,6 +103,30 @@ export interface ImportReport {
   elapsed_ms: number;
 }
 
+/** A mounted drive with a rekordbox export (a USB stick). */
+export interface Device {
+  name: string;
+  path: string;
+  /** Has export.pdb, which TuneOx can browse. */
+  device_library: boolean;
+  onelibrary: boolean;
+}
+
+export interface UsbPlaylist {
+  id: number;
+  parent_id: number | null;
+  name: string;
+  is_folder: boolean;
+  track_ids: number[];
+}
+
+/** A stick's tracks (ids are the stick's own, not library ids) and playlists. */
+export interface UsbLibrary {
+  name: string;
+  tracks: Track[];
+  playlists: UsbPlaylist[];
+}
+
 export interface Progress {
   command: string;
   stage: string;
@@ -127,6 +151,11 @@ export const api = {
     run<{ tracks: Track[]; total: number }>("list_tracks", { offset, limit }),
   track: (id: number) => run<TrackDetails>("get_track", { id }),
   importRekordbox: () => run<ImportReport>("import_rekordbox", {}),
+  devices: () => run<{ devices: Device[] }>("list_devices").then((r) => r.devices),
+  usbLibrary: (path: string) => run<UsbLibrary>("read_usb_library", { path }),
+  /** Adds stick tracks to the library (audio stays on the stick); returns library ids. */
+  importUsbTracks: (path: string, trackIds: number[]) =>
+    run<{ track_ids: number[] }>("import_usb_tracks", { path, track_ids: trackIds }).then((r) => r.track_ids),
 };
 
 export function onProgress(
