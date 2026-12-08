@@ -73,10 +73,14 @@ export default function App() {
   useDeckEngine();
   useDeckKeys();
 
+  const [trash, setTrash] = useState<TrackRow[]>([]);
+  const refreshTrash = useCallback(async () => setTrash((await api.listTrash()).map(toRow)), []);
+
   const load = useCallback(async () => {
     setLoading({ loaded: 0, total: 0 });
     try {
       setPlaylists(await api.playlists());
+      refreshTrash();
       const next = new Map<number, TrackRow>();
       await loadAllTracks((page, loaded, total) => {
         for (const track of page) next.set(track.id, toRow(track));
@@ -88,7 +92,7 @@ export default function App() {
       setError(String(e));
       setLoading(null);
     }
-  }, []);
+  }, [refreshTrash]);
 
   useEffect(() => {
     load();
@@ -217,6 +221,8 @@ export default function App() {
     setTrackDropHandler((trackIds, target, from) => {
       if (target.trackDrop === "playlist") {
         addTracks(Number(target.playlistId), trackIds);
+      } else if (target.trackDrop === "trash") {
+        removeTracks(trackIds);
       } else if (target.trackDrop === "new") {
         setAsk({ kind: "new", trackIds });
       } else if (target.trackDrop === "row" && from && from.playlistId === openPlaylist) {
@@ -236,15 +242,23 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Delete" && e.key !== "Backspace") return;
-      if (!editablePlaylist || openPlaylist === null || selectedKeys.size === 0) return;
+      if (selectedKeys.size === 0) return;
       // Only while the track list has focus; the sidebar has its own Delete.
       if (!(e.target as HTMLElement).closest(".table-body")) return;
+      if (view.kind === "collection") {
+        e.preventDefault();
+        removeFromCollection.current();
+        return;
+      }
+      if (!editablePlaylist || openPlaylist === null) return;
       e.preventDefault();
       removeSelected.current();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [openPlaylist, editablePlaylist, selectedKeys]);
+  }, [openPlaylist, editablePlaylist, selectedKeys, view.kind]);
+  // In the collection, Delete moves the selection to the Trash.
+  const removeFromCollection = useRef(() => {});
   const removeSelected = useRef(() => {});
   removeSelected.current = () => {
     if (openPlaylist === null) return;
@@ -329,6 +343,7 @@ export default function App() {
         return row ? [{ row, position: i + 1 }] : [];
       });
     }
+    if (view.kind === "trash") return trash.map((row, i) => ({ row, position: i + 1 }));
     if (view.kind === "playlist") {
       return (playlistIds ?? []).flatMap((id, i) => {
         const row = tracks.get(id);
@@ -338,7 +353,7 @@ export default function App() {
     return [...tracks.values()]
       .sort((a, b) => (b.date_added ?? "").localeCompare(a.date_added ?? "") || b.id - a.id)
       .map((row, i) => ({ row, position: i + 1 }));
-  }, [view, playlistIds, tracks, usb, usbRows]);
+  }, [view, playlistIds, tracks, usb, usbRows, trash]);
 
   const items = useMemo<Item[]>(() => {
     const matches = matcher(deferredQuery);
@@ -362,6 +377,43 @@ export default function App() {
       }
       return null; // third click: back to the view's own order
     });
+
+  // The trash: removing tracks from the collection, restoring, emptying.
+  const [emptyAsk, setEmptyAsk] = useState<number[] | "all" | null>(null);
+  const afterTrashChange = async () => {
+    setPlaylists(await api.playlists());
+    if (openPlaylist !== null) setPlaylistIds(await api.playlistTrackIds(openPlaylist));
+    await refreshTrash();
+    setSelectedKeys(new Set());
+  };
+  const removeTracks = async (ids: number[]) => {
+    const r = await attempt(api.removeTracks(ids));
+    if (!r) return;
+    setTracks((current) => {
+      const next = new Map(current);
+      for (const id of ids) next.delete(id);
+      return next;
+    });
+    await afterTrashChange();
+    toast(`Moved ${r.count} ${r.count === 1 ? "track" : "tracks"} to the Trash`);
+  };
+  const restoreTracks = async (ids: number[]) => {
+    const r = await attempt(api.restoreFromTrash(ids));
+    if (!r) return;
+    const back = new Set(ids);
+    setTracks((current) => {
+      const next = new Map(current);
+      for (const row of trash) if (back.has(row.id)) next.set(row.id, row);
+      return next;
+    });
+    await afterTrashChange();
+    toast(`Restored ${r.count} ${r.count === 1 ? "track" : "tracks"}`);
+  };
+  const emptyTrash = async (ids: number[] | "all") => {
+    setEmptyAsk(null);
+    if ((await attempt(api.emptyTrash(ids === "all" ? undefined : ids))) === null) return;
+    await afterTrashChange();
+  };
 
   // Editing tags of the selected tracks.
   const [editing, setEditing] = useState<TrackRow[] | null>(null);
@@ -389,6 +441,10 @@ export default function App() {
   editSelected.current = () => {
     const rows = selectedRows();
     if (rows.length > 0) setEditing(rows);
+  };
+  removeFromCollection.current = () => {
+    const rows = selectedRows();
+    if (rows.length > 0) removeTracks(rows.map((row) => row.id));
   };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -467,8 +523,10 @@ export default function App() {
         ? view.playlist === null
           ? deviceName
           : `${deviceName} › ${usb?.library.playlists.find((p) => p.id === view.playlist)?.name ?? ""}`
-        : "Collection";
-  const empty = loading === null && tracks.size === 0 && !onDevice;
+        : view.kind === "trash"
+          ? "Trash"
+          : "Collection";
+  const empty = loading === null && tracks.size === 0 && !onDevice && view.kind !== "trash";
 
   // Right-click on tracks: acts on the whole selection, in view order.
   const trackMenuItems = (): MenuItem[] => {
@@ -506,6 +564,12 @@ export default function App() {
       { label: "Load to Deck B", onSelect: () => loadTrack(2, chosen[0]) },
     ];
     if (onDevice) return items;
+    if (view.kind === "trash") {
+      return [
+        { label: `Restore${plural}`, onSelect: () => restoreTracks(chosen) },
+        { label: `Remove from TuneOx${plural}…`, danger: true, onSelect: () => setEmptyAsk(chosen) },
+      ];
+    }
     items.push(
       { label: `Edit info${plural}…`, onSelect: () => editSelected.current() },
       { label: `Add to playlist${plural}`, onSelect: () => {}, submenu: targets },
@@ -514,6 +578,7 @@ export default function App() {
     if (editablePlaylist) {
       items.push({ label: `Remove from playlist${plural}`, danger: true, onSelect: () => removeSelected.current() });
     }
+    items.push({ label: `Remove from collection${plural}`, danger: true, onSelect: () => removeTracks(chosen) });
     return items;
   };
   const playlistLength =
@@ -630,6 +695,7 @@ export default function App() {
         <Sidebar
           playlists={playlists}
           trackCount={tracks.size}
+          trashCount={trash.length}
           devices={devices}
           usb={usb}
           view={view}
@@ -665,6 +731,18 @@ export default function App() {
             <>
               <div className="view-title">
                 <h1>{title}</h1>
+                {view.kind === "trash" && (
+                  <>
+                    <span className="muted">
+                      Removed tracks. Restore puts them back in their playlists; the audio files are never deleted.
+                    </span>
+                    {trash.length > 0 && (
+                      <button className="link-button danger-link" onClick={() => setEmptyAsk("all")}>
+                        Empty Trash
+                      </button>
+                    )}
+                  </>
+                )}
                 {playlistLength && (
                   <span className="muted">
                     {base.length.toLocaleString()} {base.length === 1 ? "track" : "tracks"} · {playlistLength}
@@ -724,6 +802,20 @@ export default function App() {
         )}
       </div>
       {menu && <ContextMenu x={menu.x} y={menu.y} items={trackMenuItems()} onClose={closeMenu} />}
+      {emptyAsk && (
+        <Dialog
+          title={
+            emptyAsk === "all"
+              ? `Empty the Trash (${trash.length} ${trash.length === 1 ? "track" : "tracks"})?`
+              : `Remove ${emptyAsk.length} ${emptyAsk.length === 1 ? "track" : "tracks"} from TuneOx?`
+          }
+          message="They leave TuneOx and their places in playlists are forgotten. The audio files stay on disk: adding a file again brings its track back, with its cues."
+          confirmLabel={emptyAsk === "all" ? "Empty Trash" : "Remove"}
+          danger
+          onCancel={() => setEmptyAsk(null)}
+          onSubmit={() => emptyTrash(emptyAsk)}
+        />
+      )}
       {editing && (
         <EditTracks tracks={editing} onCancel={() => setEditing(null)} onSave={(changes) => saveEdits(editing, changes)} />
       )}

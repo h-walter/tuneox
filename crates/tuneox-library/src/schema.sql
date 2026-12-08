@@ -33,6 +33,9 @@ CREATE TABLE track (
     gain_edited   INTEGER NOT NULL DEFAULT 0,
     -- Set once the track's tags (title, artist, …) are edited in TuneOx.
     meta_edited   INTEGER NOT NULL DEFAULT 0,
+    -- Removed from the collection: when it went to the trash (ms), or -1 once
+    -- the trash was emptied (kept so a re-import doesn't bring it back).
+    trashed_at    INTEGER,
     -- Folder holding this track's analysis files (ANLZ0000.DAT/.EXT/.2EX).
     analysis_dir  TEXT,
     created_at    INTEGER NOT NULL,
@@ -101,6 +104,13 @@ CREATE TABLE playlist_track (
 );
 
 CREATE INDEX playlist_track_track ON playlist_track (track_id);
+
+-- Where trashed tracks were in playlists, so restoring puts them back.
+CREATE TABLE trash_entry (
+    track_id    INTEGER NOT NULL REFERENCES track (id) ON DELETE CASCADE,
+    playlist_id INTEGER NOT NULL REFERENCES playlist (id) ON DELETE CASCADE,
+    position    INTEGER NOT NULL
+);
 
 CREATE VIRTUAL TABLE track_search USING fts5 (
     title, artist, album, genre, label, remixer, comment,

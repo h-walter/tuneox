@@ -15,6 +15,7 @@ mod import_rekordbox;
 mod library;
 mod playlists;
 mod saves;
+mod trash;
 mod waveform;
 
 use std::path::PathBuf;
@@ -63,6 +64,10 @@ pub use playlists::{
     RenamePlaylistInput, ReorderPlaylist, ReorderPlaylistInput,
 };
 pub use saves::{Save, SaveFailure, Saver};
+pub use trash::{
+    CountOutput, EmptyTrash, EmptyTrashInput, ListTrash, ListTrashOutput, RemoveTracks,
+    RestoreFromTrash, TrackIdsInput, TrashedTrack,
+};
 pub use waveform::{GetWaveform, GetWaveformInput, GetWaveformOutput};
 
 /// What running a command can change.
@@ -297,6 +302,10 @@ registry![
     AddFiles,
     AddFolder,
     UpdateTracks,
+    RemoveTracks,
+    ListTrash,
+    RestoreFromTrash,
+    EmptyTrash,
     ListDevices,
     ReadUsbLibrary,
     ImportUsbTracks,
