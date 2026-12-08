@@ -615,6 +615,8 @@ feature = "Set first beat / downbeat at the playhead"
 rekordbox = "BeatGridAdjustment::SetFirstBeat"
 priority = "P1"
 commands = ["grid_set_downbeat"]
+tests = ["setting_a_downbeat_moves_the_nearest_beat_and_renumbers_bars", "grid_edits_reach_loaded_decks"]
+notes = "Deck GRID button → SET 1: the beat nearest the playhead moves onto it and starts a bar."
 
 [[item]]
 id = "R02"
@@ -623,6 +625,8 @@ feature = "Shift grid left/right by small steps"
 rekordbox = "BeatGridAdjustment::MoveBeatPos"
 priority = "P1"
 commands = ["grid_shift"]
+tests = ["shifting_keeps_the_track_covered"]
+notes = "GRID mode ‹ › move the grid 1 ms (⇧-click 10 ms); steady grids are rebuilt so they still cover the track."
 
 [[item]]
 id = "R03"
@@ -630,7 +634,10 @@ area = "Grid edit"
 feature = "Type or tap a new BPM; double / halve"
 rekordbox = "ApplyNewBpm, DoubleBeat"
 priority = "P1"
-commands = ["grid_set_bpm", "grid_double", "grid_halve", "tap_tempo"]
+commands = ["grid_set_bpm", "grid_double", "grid_halve"]
+tests = ["bpm_changes_keep_the_beat_at_the_playhead"]
+bun_tests = ["needs four taps, then averages them"]
+notes = "GRID mode: double-click the grid BPM to type one, TAP (4+ taps, applied when tapping stops), ½ and ×2. Typing a BPM keeps the beat nearest the playhead in place; a track with no grid gets one with a downbeat at the playhead. Tap tempo is in the app, not a command."
 
 [[item]]
 id = "R04"
@@ -646,8 +653,9 @@ area = "Grid edit"
 feature = "Grid edits are undoable and saved; decks update live"
 rekordbox = "Grid edit undo"
 priority = "P1"
-commands = ["undo"]
-tests = ["grid_edits_reach_loaded_decks"]
+commands = ["set_beat_grid"]
+tests = ["grid_edits_reach_loaded_decks", "reimport_keeps_beat_grids_edited_in_tuneox"]
+notes = "Edits change every deck holding the track at once and save in the background (a failed save puts the decks back). Each edit returns the grid it replaced; ⌘Z / Undo restores it with set_beat_grid. Re-imports from rekordbox keep edited grids and their BPM."
 
 [[item]]
 id = "R06"

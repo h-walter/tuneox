@@ -10,7 +10,7 @@ use tuneox_core::{
 };
 
 const SCHEMA: &str = include_str!("schema.sql");
-const SCHEMA_VERSION: i64 = 10;
+const SCHEMA_VERSION: i64 = 11;
 
 /// Upgrades from each older schema version: `MIGRATIONS[n]` takes a library
 /// from version n + 1 to n + 2. New libraries get `schema.sql` directly.
@@ -70,6 +70,8 @@ const MIGRATIONS: &[&str] = &[
     // 9 → 10: TuneOx's waveforms now match rekordbox's (analyze.rs), so
     // earlier analyses are redone; auto gain and beat grids are kept.
     "DELETE FROM analysis;",
+    // 10 → 11: beat grids edited in TuneOx, which re-imports keep.
+    "ALTER TABLE track ADD COLUMN grid_edited INTEGER NOT NULL DEFAULT 0;",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -319,6 +321,33 @@ impl Library {
             )
             .optional()?;
         Ok(bytes.and_then(|b| BeatGrid::from_bytes(&b)))
+    }
+
+    /// A beat grid edited in TuneOx (`None` removes it). Re-imports keep it,
+    /// and the track's BPM follows it.
+    pub fn edit_beat_grid(&self, track: TrackId, grid: Option<&BeatGrid>) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        touch(&tx, track)?;
+        match grid {
+            Some(grid) => {
+                tx.execute(
+                    "INSERT OR REPLACE INTO beat_grid (track_id, beats) VALUES (?1, ?2)",
+                    params![track, grid.to_bytes()],
+                )?;
+                if let Some(bpm) = grid.average_bpm() {
+                    tx.execute(
+                        "UPDATE track SET bpm = ?2 WHERE id = ?1",
+                        params![track, (bpm * 100.0).round() / 100.0],
+                    )?;
+                }
+            }
+            None => {
+                tx.execute("DELETE FROM beat_grid WHERE track_id = ?1", [track])?;
+            }
+        }
+        tx.execute("UPDATE track SET grid_edited = 1 WHERE id = ?1", [track])?;
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn search(&self, query: &SearchQuery) -> Result<Vec<Track>> {
@@ -590,7 +619,7 @@ impl Import<'_> {
                             label = CASE WHEN meta_edited THEN label ELSE ?7 END,
                             remixer = CASE WHEN meta_edited THEN remixer ELSE ?8 END,
                             comment = CASE WHEN meta_edited THEN comment ELSE ?9 END,
-                            musical_key = ?10, bpm = ?11, duration_secs = ?12, rating = ?13,
+                            musical_key = ?10, bpm = CASE WHEN grid_edited THEN bpm ELSE ?11 END, duration_secs = ?12, rating = ?13,
                             color = ?14, file_type = ?15, sample_rate = ?16, bit_depth = ?17,
                             bitrate = ?18, file_size = ?19, play_count = ?20,
                             year = CASE WHEN meta_edited THEN year ELSE ?21 END,
@@ -747,15 +776,20 @@ impl Import<'_> {
             .tx
             .prepare_cached(
                 "UPDATE beat_grid SET stale = 1 WHERE track_id = ?1 AND NOT stale
-                 AND (SELECT analysis_dir FROM track WHERE id = ?1) IS NOT NULL",
+                 AND (SELECT analysis_dir FROM track WHERE id = ?1) IS NOT NULL
+                 AND NOT (SELECT grid_edited FROM track WHERE id = ?1)",
             )?
             .execute([track])?
             > 0)
     }
 
+    /// Sets the track's beat grid, unless it was edited in TuneOx.
     pub fn set_beat_grid(&self, track: TrackId, grid: &BeatGrid) -> Result<()> {
         self.tx
-            .prepare_cached("INSERT OR REPLACE INTO beat_grid (track_id, beats) VALUES (?1, ?2)")?
+            .prepare_cached(
+                "INSERT OR REPLACE INTO beat_grid (track_id, beats)
+                 SELECT ?1, ?2 WHERE NOT (SELECT grid_edited FROM track WHERE id = ?1)",
+            )?
             .execute(params![track, grid.to_bytes()])?;
         Ok(())
     }

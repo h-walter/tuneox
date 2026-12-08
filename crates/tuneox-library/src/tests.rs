@@ -856,3 +856,42 @@ fn histories_come_home_once_and_count_plays() {
     assert_eq!(entries[1].title, "Not here");
     assert_eq!(lib.track(a).unwrap().unwrap().info.play_count, 3);
 }
+
+#[test]
+fn reimport_keeps_beat_grids_edited_in_tuneox() {
+    use tuneox_core::BeatGrid;
+    let mut lib = Library::open_in_memory().unwrap();
+    let rekordbox = BeatGrid::steady(125.0, 16_000, 1, 10_000_000);
+    let reimport = |lib: &mut Library| {
+        let import = lib.import("rekordbox", "db1").unwrap();
+        let id = import
+            .upsert_track(
+                "10",
+                &track("/m/a.aiff", "A", "X", 125.0, "Am"),
+                Some("/anlz/a"),
+            )
+            .unwrap()
+            .id;
+        import.set_beat_grid(id, &rekordbox).unwrap();
+        import.commit().unwrap();
+        id
+    };
+    let id = reimport(&mut lib);
+    let edited = rekordbox.with_bpm(126.0, 16_000, 10_000_000);
+    lib.edit_beat_grid(id, Some(&edited)).unwrap();
+    assert_eq!(
+        lib.track(id).unwrap().unwrap().info.bpm,
+        Some(126.0),
+        "BPM follows the grid"
+    );
+    reimport(&mut lib);
+    assert_eq!(lib.beat_grid(id).unwrap(), Some(edited));
+    assert_eq!(lib.track(id).unwrap().unwrap().info.bpm, Some(126.0));
+    lib.edit_beat_grid(id, None).unwrap();
+    reimport(&mut lib);
+    assert_eq!(
+        lib.beat_grid(id).unwrap(),
+        None,
+        "removing it is an edit too"
+    );
+}

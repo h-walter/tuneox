@@ -1103,6 +1103,78 @@ mod tests {
     }
 
     #[test]
+    fn grid_edits_reach_loaded_decks() {
+        let Fixture {
+            _dir,
+            mut ctx,
+            engine,
+            track,
+            no_grid,
+            ..
+        } = fixture();
+        let ctx = &mut ctx;
+        for deck in [1, 2] {
+            run(ctx, "deck_load", json!({ "deck": deck, "track_id": track }));
+            engine
+                .wait_until_loaded(deck, Duration::from_secs(10))
+                .unwrap();
+        }
+        let original = engine.beat_grid(1).unwrap().unwrap();
+        let bpm =
+            |d: u8| serde_json::to_value(engine.deck(d).unwrap()).unwrap()["original_bpm"].as_f64();
+
+        // The kick is 20 ms after the grid's beat at 4 s.
+        run(
+            ctx,
+            "deck_seek",
+            json!({ "deck": 1, "position_us": 4_020_000 }),
+        );
+        let edit = run(ctx, "grid_set_downbeat", json!({ "deck": 1 }));
+        assert_eq!(edit["previous"].as_array().unwrap().len(), 40);
+        let on_b = engine.beat_grid(2).unwrap().unwrap();
+        let at = on_b.beats.iter().find(|b| b.time_us == 4_020_000).unwrap();
+        assert_eq!(at.bar_position, 1, "the other deck has it too");
+
+        run(ctx, "grid_set_bpm", json!({ "deck": 1, "bpm": 128.0 }));
+        assert_eq!((bpm(1), bpm(2)), (Some(128.0), Some(128.0)));
+        run(ctx, "grid_shift", json!({ "deck": 2, "ms": -5.0 }));
+        let saved = ctx.library.beat_grid(track).unwrap().unwrap();
+        assert_eq!(Some(&saved), engine.beat_grid(1).unwrap().as_ref(), "saved");
+        assert_eq!(saved.constant_bpm(), Some(128.0));
+        assert_eq!(
+            ctx.library.track(track).unwrap().unwrap().info.bpm,
+            Some(128.0)
+        );
+
+        // Undo with the first edit's `previous`.
+        let out = run(
+            ctx,
+            "set_beat_grid",
+            json!({ "track_id": track, "beats": edit["previous"] }),
+        );
+        assert_eq!(out["decks"], json!([1, 2]));
+        assert_eq!(engine.beat_grid(2).unwrap().unwrap(), original);
+        assert_eq!(bpm(2), Some(120.0));
+
+        // A track with no grid or BPM: only typing a BPM makes one, with a
+        // downbeat at the playhead.
+        run(ctx, "deck_load", json!({ "deck": 1, "track_id": no_grid }));
+        engine
+            .wait_until_loaded(1, Duration::from_secs(10))
+            .unwrap();
+        assert!(run_json(ctx, "grid_shift", json!({ "deck": 1, "ms": 1.0 })).is_err());
+        run(
+            ctx,
+            "deck_seek",
+            json!({ "deck": 1, "position_us": 250_000 }),
+        );
+        let made = run(ctx, "grid_set_bpm", json!({ "deck": 1, "bpm": 125.0 }));
+        assert_eq!(made["previous"], json!([]));
+        assert_eq!(bpm(1), Some(125.0));
+        assert!(run_json(ctx, "deck_beat_jump", json!({ "deck": 1, "beats": 4 })).is_ok());
+    }
+
+    #[test]
     fn cue_edits_reach_every_deck_holding_the_track() {
         let Fixture {
             _dir,

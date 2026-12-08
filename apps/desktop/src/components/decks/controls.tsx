@@ -11,7 +11,7 @@ interface ButtonProps {
   disabled?: boolean;
   active?: boolean;
   children: ReactNode;
-  onClick?: () => void;
+  onClick?: (e: React.MouseEvent) => void;
   onDoubleClick?: () => void;
 }
 
