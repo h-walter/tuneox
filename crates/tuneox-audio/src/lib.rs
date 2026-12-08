@@ -40,7 +40,7 @@ mod tests;
 pub use deck::{
     MAX_BPM, MAX_LOOP_BEATS, MAX_SAVED_MEMORY_CUES, MIN_BPM, MIN_LOOP_BEATS, PITCH_BEND,
 };
-pub use decode::{embedded_artwork, mp3_lead_in_frames};
+pub use decode::{embedded_artwork, mp3_lead_in_frames, read_tags};
 pub use engine::{
     Engine, LoadRequest, MemoryCueTarget, MixerSettingsUpdate, OFFLINE_SAMPLE_RATE, PreviewRequest,
     QUANTIZE_BEAT_VALUES, ScrubAction, Source, TEMPO_RANGES,

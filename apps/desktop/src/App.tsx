@@ -16,6 +16,9 @@ import { TrackDetail } from "./components/TrackDetail";
 import { DualPlayer } from "./components/decks/DualPlayer";
 import { Splitter } from "./components/Splitter";
 import { ContextMenu, Dialog, Toasts, type MenuItem } from "./components/decks/Overlays";
+import { toast } from "./decks/toast";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { loadToFreeDeck, loadTrack, setQuantizeValue, setSyncPhase } from "./decks/actions";
 import { beginTrackDrag, setTrackDropHandler } from "./decks/drag";
 import { useDeckEngine, useSettings } from "./decks/hooks";
@@ -359,6 +362,50 @@ export default function App() {
       return null; // third click: back to the view's own order
     });
 
+  // Adding audio files and folders (dropped on the window or picked).
+  const [adding, setAdding] = useState(false);
+  const [dropping, setDropping] = useState(false);
+  const [addMenu, setAddMenu] = useState<{ x: number; y: number } | null>(null);
+  const addMusic = useCallback(
+    async (paths: string[]) => {
+      if (paths.length === 0) return;
+      setAdding(true);
+      try {
+        const r = await api.addFiles(paths);
+        await load();
+        const parts = [`Added ${r.added.length} ${r.added.length === 1 ? "track" : "tracks"}`];
+        if (r.already_in_library) parts.push(`${r.already_in_library} already in the library`);
+        if (r.failed_count) parts.push(`${r.failed_count} couldn't be read`);
+        toast(parts.join(" · "));
+        if (r.failed.length) console.warn("Files TuneOx couldn't read:", r.failed);
+      } catch (e) {
+        setError(String(e));
+      } finally {
+        setAdding(false);
+      }
+    },
+    [load],
+  );
+  const pickMusic = async (folder: boolean) => {
+    const picked = await openDialog({
+      multiple: true,
+      directory: folder,
+      title: folder ? "Add a folder of music" : "Add music files",
+      filters: folder ? undefined : [{ name: "Audio", extensions: ["mp3", "m4a", "mp4", "aac", "flac", "wav", "aif", "aiff"] }],
+    });
+    if (picked) addMusic(Array.isArray(picked) ? picked : [picked]);
+  };
+  useEffect(() => {
+    const unlisten = getCurrentWebview().onDragDropEvent(({ payload }) => {
+      if (payload.type === "over" || payload.type === "enter") setDropping(true);
+      else setDropping(false);
+      if (payload.type === "drop") addMusic(payload.paths);
+    });
+    return () => {
+      unlisten.then((stop) => stop());
+    };
+  }, [addMusic]);
+
   const runImport = async () => {
     setImporting("starting");
     setError(null);
@@ -553,15 +600,27 @@ export default function App() {
           }}
           edits={edits}
           footer={
-            <button className="link-button" onClick={runImport} disabled={importing !== null}>
-              {importing ? progressLabel(importing) : "Import from rekordbox"}
-            </button>
+            <>
+              <button
+                className="link-button"
+                disabled={adding}
+                onClick={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  setAddMenu({ x: rect.left, y: rect.top - 70 });
+                }}
+              >
+                {adding ? "Adding music…" : "Add music…"}
+              </button>
+              <button className="link-button" onClick={runImport} disabled={importing !== null}>
+                {importing ? progressLabel(importing) : "Import from rekordbox"}
+              </button>
+            </>
           }
         />
         <Splitter name="sidebar-w" axis="x" resizes="before" min={160} max={480} />
         <main className="main">
           {empty ? (
-            <Welcome importing={importing} onImport={runImport} />
+            <Welcome importing={importing} onImport={runImport} onAddMusic={() => pickMusic(true)} />
           ) : (
             <>
               <div className="view-title">
@@ -621,6 +680,23 @@ export default function App() {
         )}
       </div>
       {menu && <ContextMenu x={menu.x} y={menu.y} items={trackMenuItems()} onClose={closeMenu} />}
+      {addMenu && (
+        <ContextMenu
+          x={addMenu.x}
+          y={addMenu.y}
+          onClose={() => setAddMenu(null)}
+          items={[
+            { label: "Add files…", onSelect: () => pickMusic(false) },
+            { label: "Add a folder…", onSelect: () => pickMusic(true) },
+          ]}
+        />
+      )}
+      {dropping && (
+        <div className="drop-overlay">
+          <div>Drop to add to your collection</div>
+          <p>Files and folders; their tags fill in the track info.</p>
+        </div>
+      )}
       {ask?.kind === "new" && (
         <Dialog
           title={`New playlist with ${ask.trackIds.length} ${ask.trackIds.length === 1 ? "track" : "tracks"}`}
@@ -679,7 +755,15 @@ function capitalize(text: string) {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-function Welcome({ importing, onImport }: { importing: Progress | "starting" | null; onImport: () => void }) {
+function Welcome({
+  importing,
+  onImport,
+  onAddMusic,
+}: {
+  importing: Progress | "starting" | null;
+  onImport: () => void;
+  onAddMusic: () => void;
+}) {
   const percent = importing && importing !== "starting" && importing.total > 1 ? (100 * importing.done) / importing.total : null;
   return (
     <div className="welcome">
@@ -691,6 +775,13 @@ function Welcome({ importing, onImport }: { importing: Progress | "starting" | n
       <button className="primary" onClick={onImport} disabled={importing !== null}>
         {importing ? progressLabel(importing) : "Import from rekordbox"}
       </button>
+      <p className="muted">
+        No rekordbox?{" "}
+        <button className="link-button" onClick={onAddMusic}>
+          Add a folder of music
+        </button>{" "}
+        or drop files here.
+      </p>
       {importing && (
         <div className="progress">
           <div className="progress-bar" style={{ width: percent != null ? `${percent}%` : "8%" }} />

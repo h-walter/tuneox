@@ -23,3 +23,4 @@ serde_json.workspace = true
 tuneox-audio.workspace = true
 tuneox-commands.workspace = true
 tuneox-library.workspace = true
+tauri-plugin-dialog = "2"

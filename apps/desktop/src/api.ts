@@ -144,7 +144,16 @@ export function run<T>(name: string, input: object = {}): Promise<T> {
   return invoke<T>("run_command", { name, input });
 }
 
+export interface AddFilesReport {
+  added: number[];
+  already_in_library: number;
+  failed: { path: string; error: string }[];
+  failed_count: number;
+  not_audio: number;
+}
+
 export const api = {
+  addFiles: (paths: string[]) => run<AddFilesReport>("add_files", { paths }),
   summary: () => run<Summary>("library_summary"),
   playlists: () =>
     run<{ playlists: Playlist[] }>("list_playlists").then((r) => r.playlists),

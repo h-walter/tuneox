@@ -1,0 +1,246 @@
+//! Adding audio files to the library without rekordbox: files and folders
+//! dropped on the app or picked, with their tags as the track info.
+
+use std::path::{Path, PathBuf};
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use tuneox_core::{FileType, TrackId};
+
+use crate::{Command, Context, Effect, Progress, Result};
+
+/// Files TuneOx doesn't add are listed up to this many; the rest are counted.
+const MAX_LISTED_FAILURES: usize = 50;
+
+#[derive(Debug, Default, Serialize, JsonSchema)]
+pub struct AddFilesOutput {
+    /// New tracks, in the order found.
+    pub added: Vec<TrackId>,
+    /// Files whose path is already in the library; they're left as they are.
+    pub already_in_library: u64,
+    /// Audio files that couldn't be read, with why (first 50).
+    pub failed: Vec<AddFailure>,
+    pub failed_count: u64,
+    /// Files skipped because they aren't a supported audio type.
+    pub not_audio: u64,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct AddFailure {
+    pub path: String,
+    pub error: String,
+}
+
+pub struct AddFiles;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AddFilesInput {
+    /// Audio files and folders (searched with their subfolders), as absolute paths.
+    pub paths: Vec<String>,
+}
+
+impl Command for AddFiles {
+    const NAME: &'static str = "add_files";
+    const DESCRIPTION: &'static str = "Adds audio files to the collection, reading title, artist, album, genre, key, BPM and so on from their tags. Folders are searched with their subfolders. Files already in the library are left as they are.";
+    const EFFECT: Effect = Effect::Edit;
+    type Input = AddFilesInput;
+    type Output = AddFilesOutput;
+
+    fn run(ctx: &mut Context, input: AddFilesInput) -> Result<AddFilesOutput> {
+        add(ctx, input.paths.iter().map(PathBuf::from).collect())
+    }
+}
+
+pub struct AddFolder;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AddFolderInput {
+    /// A folder; its subfolders are searched too.
+    pub path: String,
+}
+
+impl Command for AddFolder {
+    const NAME: &'static str = "add_folder";
+    const DESCRIPTION: &'static str =
+        "Adds every audio file in a folder and its subfolders to the collection (see add_files).";
+    const EFFECT: Effect = Effect::Edit;
+    type Input = AddFolderInput;
+    type Output = AddFilesOutput;
+
+    fn run(ctx: &mut Context, input: AddFolderInput) -> Result<AddFilesOutput> {
+        add(ctx, vec![PathBuf::from(input.path)])
+    }
+}
+
+fn add(ctx: &mut Context, paths: Vec<PathBuf>) -> Result<AddFilesOutput> {
+    let mut out = AddFilesOutput::default();
+    let mut files = Vec::new();
+    for path in paths {
+        collect(&path, &mut files, &mut out.not_audio);
+    }
+    let total = files.len() as u64;
+
+    let Context {
+        library, progress, ..
+    } = ctx;
+    let import = library.import("files", "local")?;
+    let today = import.today()?;
+    for (i, file) in files.iter().enumerate() {
+        if i % 50 == 0 {
+            progress(&Progress {
+                stage: "adding files",
+                done: i as u64,
+                total,
+            });
+        }
+        let text = file.to_string_lossy();
+        if let Some(existing) = import.track_at(&text)? {
+            // Also brings a track that was only on a USB stick into the collection.
+            import.link_source(&text, existing)?;
+            out.already_in_library += 1;
+            continue;
+        }
+        match tuneox_audio::read_tags(file) {
+            Some(mut info) => {
+                info.date_added = Some(today.clone());
+                out.added.push(import.upsert_track(&text, &info, None)?.id);
+            }
+            None => {
+                out.failed_count += 1;
+                if out.failed.len() < MAX_LISTED_FAILURES {
+                    out.failed.push(AddFailure {
+                        path: text.into_owned(),
+                        error: "not readable as audio (damaged, or an unsupported codec)".into(),
+                    });
+                }
+            }
+        }
+    }
+    import.commit()?;
+    Ok(out)
+}
+
+/// Audio files at `path` (a file, or a folder searched recursively), in name
+/// order. Hidden files inside folders (macOS `._` resource forks, `.DS_Store`
+/// and the like) are skipped.
+fn collect(path: &Path, files: &mut Vec<PathBuf>, not_audio: &mut u64) {
+    if path.is_dir() {
+        let Ok(entries) = std::fs::read_dir(path) else {
+            return;
+        };
+        let mut entries: Vec<PathBuf> = entries
+            .flatten()
+            .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
+            .map(|e| e.path())
+            .collect();
+        entries.sort();
+        for entry in entries {
+            collect(&entry, files, not_audio);
+        }
+    } else if FileType::from_extension(&path.to_string_lossy()).is_some() {
+        files.push(path.to_path_buf());
+    } else {
+        *not_audio += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use serde_json::{Value, json};
+    use tuneox_library::Library;
+
+    use crate::{Context, run_json};
+
+    /// One second of 16-bit mono silence. (No tags: symphonia drops WAV INFO tags.)
+    fn write_wav(path: &Path) {
+        let rate = 44_100u32;
+        let data = vec![0u8; rate as usize * 2];
+        let mut body = b"WAVE".to_vec();
+        body.extend(b"fmt ");
+        body.extend(16u32.to_le_bytes());
+        body.extend(1u16.to_le_bytes()); // PCM
+        body.extend(1u16.to_le_bytes()); // mono
+        body.extend(rate.to_le_bytes());
+        body.extend((rate * 2).to_le_bytes());
+        body.extend(2u16.to_le_bytes());
+        body.extend(16u16.to_le_bytes());
+        body.extend(b"data");
+        body.extend((data.len() as u32).to_le_bytes());
+        body.extend(data);
+        let mut file = b"RIFF".to_vec();
+        file.extend((body.len() as u32).to_le_bytes());
+        file.extend(body);
+        std::fs::write(path, file).unwrap();
+    }
+
+    /// An ID3v2.3 title and artist, then a few silent MPEG-1 Layer III frames.
+    fn write_tagged_mp3(path: &Path, title: &str, artist: &str) {
+        let mut frames = Vec::new();
+        for (id, text) in [(b"TIT2", title), (b"TPE1", artist)] {
+            frames.extend_from_slice(id);
+            frames.extend((text.len() as u32 + 1).to_be_bytes());
+            frames.extend([0, 0, 0]); // flags, then ISO-8859-1
+            frames.extend(text.as_bytes());
+        }
+        let size = frames.len() as u32;
+        let mut file = b"ID3\x03\x00\x00".to_vec();
+        file.extend([size >> 21, size >> 14, size >> 7, size].map(|b| (b & 0x7f) as u8));
+        file.extend(frames);
+        for _ in 0..40 {
+            // 128 kbps, 44.1 kHz, joint stereo: 417-byte frames.
+            file.extend([0xff, 0xfb, 0x90, 0x64]);
+            file.extend(vec![0u8; 413]);
+        }
+        std::fs::write(path, file).unwrap();
+    }
+
+    fn run(ctx: &mut Context, name: &str, input: Value) -> Value {
+        run_json(ctx, name, input).unwrap_or_else(|e| panic!("{name}: {e}"))
+    }
+
+    #[test]
+    fn folders_are_added_with_their_tags_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("Techno");
+        std::fs::create_dir(&sub).unwrap();
+        write_tagged_mp3(&dir.path().join("one.mp3"), "First", "Someone");
+        write_wav(&sub.join("two.wav"));
+        std::fs::write(sub.join("cover.jpg"), b"not audio").unwrap();
+        std::fs::write(sub.join("._two.wav"), b"macOS resource fork").unwrap();
+        std::fs::write(sub.join("broken.mp3"), b"not really an mp3").unwrap();
+
+        let mut ctx = Context::new(Library::open_in_memory().unwrap(), None);
+        let folder = dir.path().display().to_string();
+        let out = run(&mut ctx, "add_folder", json!({ "path": folder }));
+        assert_eq!(out["added"].as_array().unwrap().len(), 2, "{out}");
+        assert_eq!(out["not_audio"], 1, "cover.jpg; the hidden file is skipped");
+        assert_eq!(out["failed_count"], 1, "broken.mp3");
+
+        let track = |ctx: &mut Context, i: usize| {
+            let id = out["added"][i].as_i64().unwrap();
+            run(ctx, "get_track", json!({ "id": id }))["track"].clone()
+        };
+        // Name order: "Techno/" sorts before "one.mp3".
+        let wav = track(&mut ctx, 0);
+        assert_eq!(wav["title"], "two", "falls back to the file name: {wav}");
+        assert!((wav["duration_secs"].as_f64().unwrap() - 1.0).abs() < 0.01);
+        assert_eq!(wav["sample_rate"], 44_100);
+        assert!(wav["date_added"].is_string());
+        let mp3 = track(&mut ctx, 1);
+        assert_eq!(mp3["title"], "First", "{mp3}");
+        assert_eq!(mp3["artist"], "Someone");
+
+        let again = run(&mut ctx, "add_files", json!({ "paths": [folder] }));
+        assert_eq!(again["added"].as_array().unwrap().len(), 0);
+        assert_eq!(again["already_in_library"], 2);
+        assert_eq!(
+            run(&mut ctx, "library_summary", json!({}))["tracks"],
+            2,
+            "no duplicates"
+        );
+    }
+}

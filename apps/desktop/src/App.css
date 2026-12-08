@@ -930,3 +930,33 @@ body.dragging-track .tree-drop-new:hover {
   border-radius: 2px;
   background: none;
 }
+
+/* Files dragged in from Finder */
+.drop-overlay {
+  position: fixed;
+  inset: 12px;
+  z-index: 90;
+  display: grid;
+  place-content: center;
+  border: 2px dashed var(--accent);
+  border-radius: 12px;
+  background: rgba(15, 16, 19, 0.85);
+  color: #fff;
+  text-align: center;
+  font-size: 18px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.drop-overlay p {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.sidebar-footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
