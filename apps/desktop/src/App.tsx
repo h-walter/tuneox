@@ -15,6 +15,7 @@ import { Sidebar, type PlaylistEdits, type View } from "./components/Sidebar";
 import { TrackTable } from "./components/TrackTable";
 import { TrackDetail } from "./components/TrackDetail";
 import { DualPlayer } from "./components/decks/DualPlayer";
+import { ExportDialog } from "./components/ExportDialog";
 import { Splitter } from "./components/Splitter";
 import { ContextMenu, Dialog, Toasts, type MenuItem } from "./components/decks/Overlays";
 import { toast } from "./decks/toast";
@@ -71,6 +72,9 @@ export default function App() {
   const closeMenu = useCallback(() => setMenu(null), []);
   const [devices, setDevices] = useState<Device[]>([]);
   const [usb, setUsb] = useState<{ path: string; library: UsbLibrary } | null>(null);
+  const [exporting, setExporting] = useState(false);
+  // Bumped after an export so an open stick is read again.
+  const [stickVersion, setStickVersion] = useState(0);
   const decks = useSettings();
   useDeckEngine();
   useDeckKeys();
@@ -315,7 +319,7 @@ export default function App() {
     return () => {
       current = false;
     };
-  }, [devicePath]);
+  }, [devicePath, stickVersion]);
 
   const usbRows = useMemo(() => new Map((usb?.library.tracks ?? []).map((t) => [t.id, toRow(t)])), [usb]);
 
@@ -773,6 +777,9 @@ export default function App() {
                   </button>
                 </span>
               )}
+              <button className="link-button" onClick={() => setExporting(true)}>
+                Export to USB…
+              </button>
               <button className="link-button" onClick={runImport} disabled={importing !== null}>
                 {importing ? progressLabel(importing) : "Import from rekordbox"}
               </button>
@@ -934,6 +941,15 @@ export default function App() {
               true,
             );
           }}
+        />
+      )}
+      {exporting && (
+        <ExportDialog
+          devices={devices}
+          playlists={playlists}
+          initialPath={view.kind === "device" ? view.path : null}
+          onClose={() => setExporting(false)}
+          onDone={() => setStickVersion((v) => v + 1)}
         />
       )}
       <Toasts />

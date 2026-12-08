@@ -1,0 +1,502 @@
+//! Editing playlists directly on a stick TuneOx exported to: create, rename,
+//! move, delete, add and remove tracks. Each command reads the stick's
+//! `export.pdb`, changes it, copies any audio and analysis files newly
+//! needed, and writes the database back (atomically, last).
+//!
+//! Only sticks TuneOx wrote (`PIONEER/TuneOx/stick.json`): rewriting a
+//! rekordbox-written `export.pdb` would drop the tables TuneOx doesn't read
+//! (history, artwork). OneLibrary isn't written yet (needs the keys).
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use tuneox_core::TrackId;
+use tuneox_pioneer::pdb::{self, DeviceLibrary, PdbPlaylist};
+use tuneox_pioneer::pdb_write;
+
+use crate::export_usb::{
+    MARKER, REKORDBOX_DIR, copy_analysis, copy_if_changed, on_stick, pdb_track,
+    remove_apple_double, stick_path, write_atomic,
+};
+use crate::{Command, Context, Effect, Error, Result};
+
+/// Reads the stick's library, lets `f` change it, writes it back.
+fn edit<T>(path: &str, f: impl FnOnce(&Path, &mut DeviceLibrary) -> Result<T>) -> Result<T> {
+    let root = PathBuf::from(path);
+    if !root.join(MARKER).is_file() {
+        return Err(Error::InvalidInput(format!(
+            "{path} wasn't exported by TuneOx. Export to it first (export_usb) to edit its playlists here."
+        )));
+    }
+    let file = root.join(REKORDBOX_DIR).join("export.pdb");
+    let mut lib =
+        pdb::read(&file).map_err(|e| Error::InvalidInput(format!("{}: {e}", file.display())))?;
+    let out = f(&root, &mut lib)?;
+    write_atomic(&file, &pdb_write::write_export(&lib))?;
+    remove_apple_double(&root, "/PIONEER/rekordbox/export.pdb");
+    Ok(out)
+}
+
+fn find(lib: &mut DeviceLibrary, id: u32) -> Result<&mut PdbPlaylist> {
+    lib.playlists
+        .iter_mut()
+        .find(|p| p.id == id)
+        .ok_or_else(|| Error::NotFound(format!("stick playlist {id}")))
+}
+
+/// Puts `id` under `parent` at `position` (end if `None`), renumbering its
+/// siblings. A folder can't go inside itself.
+fn place(lib: &mut DeviceLibrary, id: u32, parent: u32, position: Option<u32>) -> Result<()> {
+    if parent != 0 {
+        let mut at = parent;
+        while at != 0 {
+            if at == id {
+                return Err(Error::InvalidInput(
+                    "a folder can't go inside itself".into(),
+                ));
+            }
+            let p = lib.playlists.iter().find(|p| p.id == at);
+            let p = p.ok_or_else(|| Error::NotFound(format!("stick playlist {at}")))?;
+            if at == parent && !p.is_folder {
+                return Err(Error::InvalidInput(format!("{} isn't a folder", p.name)));
+            }
+            at = p.parent_id;
+        }
+    }
+    let mut siblings: Vec<u32> = {
+        let mut s: Vec<_> = lib
+            .playlists
+            .iter()
+            .filter(|p| p.parent_id == parent && p.id != id)
+            .collect();
+        s.sort_by_key(|p| p.sort_order);
+        s.into_iter().map(|p| p.id).collect()
+    };
+    let at = position.map_or(siblings.len(), |p| (p as usize).min(siblings.len()));
+    siblings.insert(at, id);
+    for p in &mut lib.playlists {
+        if p.id == id {
+            p.parent_id = parent;
+        }
+        if let Some(n) = siblings.iter().position(|&s| s == p.id) {
+            p.sort_order = n as u32;
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateDevicePlaylistInput {
+    /// The stick's mount path (from `list_devices`).
+    pub path: String,
+    pub name: String,
+    /// Folder to create it in; omit for the top level.
+    #[serde(default)]
+    pub parent_id: Option<u32>,
+    #[serde(default)]
+    pub folder: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct DevicePlaylistCreated {
+    /// The new playlist's id on the stick.
+    pub id: u32,
+}
+
+pub struct CreateDevicePlaylist;
+
+impl Command for CreateDevicePlaylist {
+    const NAME: &'static str = "create_device_playlist";
+    const DESCRIPTION: &'static str =
+        "Creates a playlist or folder on a USB stick TuneOx exported to, at the end of its parent.";
+    const EFFECT: Effect = Effect::Edit;
+    type Input = CreateDevicePlaylistInput;
+    type Output = DevicePlaylistCreated;
+
+    fn run(_: &mut Context, i: Self::Input) -> Result<Self::Output> {
+        edit(&i.path, |_, lib| {
+            let id = lib.playlists.iter().map(|p| p.id).max().unwrap_or(0) + 1;
+            lib.playlists.push(PdbPlaylist {
+                id,
+                parent_id: 0,
+                sort_order: 0,
+                name: i.name,
+                is_folder: i.folder,
+                track_ids: vec![],
+            });
+            place(lib, id, i.parent_id.unwrap_or(0), None)?;
+            Ok(DevicePlaylistCreated { id })
+        })
+    }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RenameDevicePlaylistInput {
+    pub path: String,
+    pub id: u32,
+    pub name: String,
+}
+
+pub struct RenameDevicePlaylist;
+
+impl Command for RenameDevicePlaylist {
+    const NAME: &'static str = "rename_device_playlist";
+    const DESCRIPTION: &'static str =
+        "Renames a playlist or folder on a USB stick TuneOx exported to.";
+    const EFFECT: Effect = Effect::Edit;
+    type Input = RenameDevicePlaylistInput;
+    type Output = ();
+
+    fn run(_: &mut Context, i: Self::Input) -> Result<()> {
+        edit(&i.path, |_, lib| {
+            find(lib, i.id)?.name = i.name;
+            Ok(())
+        })
+    }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MoveDevicePlaylistInput {
+    pub path: String,
+    pub id: u32,
+    /// Folder to move it into; omit for the top level.
+    #[serde(default)]
+    pub parent_id: Option<u32>,
+    /// Position among its new siblings, from 0; omit for the end.
+    #[serde(default)]
+    pub position: Option<u32>,
+}
+
+pub struct MoveDevicePlaylist;
+
+impl Command for MoveDevicePlaylist {
+    const NAME: &'static str = "move_device_playlist";
+    const DESCRIPTION: &'static str =
+        "Moves or reorders a playlist or folder on a USB stick TuneOx exported to.";
+    const EFFECT: Effect = Effect::Edit;
+    type Input = MoveDevicePlaylistInput;
+    type Output = ();
+
+    fn run(_: &mut Context, i: Self::Input) -> Result<()> {
+        edit(&i.path, |_, lib| {
+            find(lib, i.id)?;
+            place(lib, i.id, i.parent_id.unwrap_or(0), i.position)
+        })
+    }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeleteDevicePlaylistInput {
+    pub path: String,
+    pub id: u32,
+}
+
+pub struct DeleteDevicePlaylist;
+
+impl Command for DeleteDevicePlaylist {
+    const NAME: &'static str = "delete_device_playlist";
+    const DESCRIPTION: &'static str = "Deletes a playlist, or a folder and everything in it, from a USB stick TuneOx exported to. Tracks stay on the stick.";
+    const EFFECT: Effect = Effect::Edit;
+    type Input = DeleteDevicePlaylistInput;
+    type Output = ();
+
+    fn run(_: &mut Context, i: Self::Input) -> Result<()> {
+        edit(&i.path, |_, lib| {
+            find(lib, i.id)?;
+            let mut gone = HashSet::from([i.id]);
+            // Children can be listed before parents, so repeat until stable.
+            while let Some(p) = lib
+                .playlists
+                .iter()
+                .find(|p| gone.contains(&p.parent_id) && !gone.contains(&p.id))
+            {
+                gone.insert(p.id);
+            }
+            lib.playlists.retain(|p| !gone.contains(&p.id));
+            Ok(())
+        })
+    }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AddToDevicePlaylistInput {
+    pub path: String,
+    /// The stick playlist.
+    pub id: u32,
+    /// Library track ids, in order. Copied to the stick if not there yet.
+    pub track_ids: Vec<TrackId>,
+    /// Where to insert, from 0; omit to append.
+    #[serde(default)]
+    pub position: Option<usize>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct AddToDevicePlaylistOutput {
+    pub added: usize,
+    /// Audio files copied this time.
+    pub audio_copied: usize,
+    /// Tracks left out because their audio file is missing.
+    pub missing: Vec<String>,
+}
+
+pub struct AddToDevicePlaylist;
+
+impl Command for AddToDevicePlaylist {
+    const NAME: &'static str = "add_to_device_playlist";
+    const DESCRIPTION: &'static str = "Adds library tracks to a playlist on a USB stick TuneOx exported to, copying their audio and analysis files there if needed.";
+    const EFFECT: Effect = Effect::Edit;
+    type Input = AddToDevicePlaylistInput;
+    type Output = AddToDevicePlaylistOutput;
+
+    fn run(ctx: &mut Context, i: Self::Input) -> Result<Self::Output> {
+        edit(&i.path, |root, lib| {
+            if find(lib, i.id)?.is_folder {
+                return Err(Error::InvalidInput("can't add tracks to a folder".into()));
+            }
+            let mut out = AddToDevicePlaylistOutput {
+                added: 0,
+                audio_copied: 0,
+                missing: vec![],
+            };
+            let mut used: HashSet<String> =
+                lib.tracks.iter().map(|t| t.path.to_lowercase()).collect();
+            let mut ids = Vec::new();
+            for (n, id) in i.track_ids.iter().enumerate() {
+                ctx.progress("copying tracks", n as u64, i.track_ids.len() as u64);
+                let track = ctx
+                    .library
+                    .track(*id)?
+                    .ok_or_else(|| Error::NotFound(format!("track {id}")))?;
+                let source = Path::new(&track.info.path);
+                if !source.is_file() {
+                    out.missing.push(track.info.path.clone());
+                    continue;
+                }
+                // Already on the stick: same place it would be copied to, same size.
+                let natural = stick_path(&track, &mut HashSet::new());
+                let size = std::fs::metadata(source)?.len();
+                if let Some(t) = lib.tracks.iter().find(|t| {
+                    t.path == natural
+                        && std::fs::metadata(on_stick(root, &t.path)).is_ok_and(|m| m.len() == size)
+                }) {
+                    ids.push(t.id);
+                    continue;
+                }
+                let dest = stick_path(&track, &mut used);
+                out.audio_copied +=
+                    copy_if_changed(source, &on_stick(root, &dest))?.is_some() as usize;
+                let analysis = ctx
+                    .library
+                    .analysis_dir(*id)?
+                    .and_then(|dir| copy_analysis(Path::new(&dir), root, &dest).transpose())
+                    .transpose()?;
+                let stick_id = lib.tracks.iter().map(|t| t.id).max().unwrap_or(0) + 1;
+                remove_apple_double(root, &dest);
+                if let Some(a) = &analysis {
+                    for ext in ["DAT", "EXT", "2EX"] {
+                        remove_apple_double(root, &a.replace(".DAT", &format!(".{ext}")));
+                    }
+                }
+                lib.tracks.push(pdb_track(stick_id, &track, dest, analysis));
+                ids.push(stick_id);
+            }
+            out.added = ids.len();
+            let p = find(lib, i.id)?;
+            let at = i
+                .position
+                .map_or(p.track_ids.len(), |n| n.min(p.track_ids.len()));
+            p.track_ids.splice(at..at, ids);
+            Ok(out)
+        })
+    }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RemoveFromDevicePlaylistInput {
+    pub path: String,
+    pub id: u32,
+    /// Positions in the playlist, from 0.
+    pub positions: Vec<usize>,
+}
+
+pub struct RemoveFromDevicePlaylist;
+
+impl Command for RemoveFromDevicePlaylist {
+    const NAME: &'static str = "remove_from_device_playlist";
+    const DESCRIPTION: &'static str = "Removes entries (by position) from a playlist on a USB stick TuneOx exported to. The audio stays on the stick.";
+    const EFFECT: Effect = Effect::Edit;
+    type Input = RemoveFromDevicePlaylistInput;
+    type Output = ();
+
+    fn run(_: &mut Context, i: Self::Input) -> Result<()> {
+        edit(&i.path, |_, lib| {
+            let drop: HashSet<usize> = i.positions.into_iter().collect();
+            let p = find(lib, i.id)?;
+            p.track_ids = std::mem::take(&mut p.track_ids)
+                .into_iter()
+                .enumerate()
+                .filter(|(n, _)| !drop.contains(n))
+                .map(|(_, t)| t)
+                .collect();
+            Ok(())
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::export_usb::tests::setup;
+    use crate::{ExportUsb, ExportUsbInput};
+
+    #[test]
+    fn edits_playlists_on_an_exported_stick() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (music, stick) = (tmp.path().join("music"), tmp.path().join("STICK"));
+        std::fs::create_dir_all(&music).unwrap();
+        std::fs::create_dir_all(&stick).unwrap();
+        let path = stick.display().to_string();
+        let mut ctx = setup(&music);
+
+        let not_ours = CreateDevicePlaylist::run(
+            &mut ctx,
+            CreateDevicePlaylistInput {
+                path: path.clone(),
+                name: "X".into(),
+                parent_id: None,
+                folder: false,
+            },
+        );
+        assert!(
+            not_ours
+                .unwrap_err()
+                .to_string()
+                .contains("Export to it first")
+        );
+
+        // Export only Saturday (track B), so A is new to the stick.
+        let all = ctx.library.playlists().unwrap();
+        let saturday = all.iter().find(|p| p.name == "Saturday").unwrap().id;
+        ExportUsb::run(
+            &mut ctx,
+            ExportUsbInput {
+                path: path.clone(),
+                playlist_ids: Some(vec![saturday]),
+                replace_existing: false,
+            },
+        )
+        .unwrap();
+        let read = || pdb::read(stick.join("PIONEER/rekordbox/export.pdb")).unwrap();
+
+        let create = |ctx: &mut Context, name: &str, parent_id, folder| {
+            CreateDevicePlaylist::run(
+                ctx,
+                CreateDevicePlaylistInput {
+                    path: path.clone(),
+                    name: name.into(),
+                    parent_id,
+                    folder,
+                },
+            )
+            .unwrap()
+            .id
+        };
+        let sets = create(&mut ctx, "Sets", None, true);
+        let warmup = create(&mut ctx, "Warmup", Some(sets), false);
+
+        let friday = all.iter().find(|p| p.name == "Friday").unwrap().id;
+        let lib_ids: Vec<TrackId> = ctx.library.playlist_tracks(friday).unwrap(); // A, Gone, B
+        let out = AddToDevicePlaylist::run(
+            &mut ctx,
+            AddToDevicePlaylistInput {
+                path: path.clone(),
+                id: warmup,
+                track_ids: lib_ids,
+                position: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            (out.added, out.audio_copied, out.missing.len()),
+            (2, 1, 1),
+            "B reused, A copied, Gone missing"
+        );
+        let lib = read();
+        assert_eq!(lib.tracks.len(), 2);
+        let w = lib.playlists.iter().find(|p| p.id == warmup).unwrap();
+        assert_eq!((w.parent_id, w.track_ids.len()), (sets, 2));
+        assert!(stick.join("Contents/Art_ist/UnknownAlbum/a.mp3").is_file());
+
+        RemoveFromDevicePlaylist::run(
+            &mut ctx,
+            RemoveFromDevicePlaylistInput {
+                path: path.clone(),
+                id: warmup,
+                positions: vec![0],
+            },
+        )
+        .unwrap();
+        RenameDevicePlaylist::run(
+            &mut ctx,
+            RenameDevicePlaylistInput {
+                path: path.clone(),
+                id: warmup,
+                name: "Opening".into(),
+            },
+        )
+        .unwrap();
+        MoveDevicePlaylist::run(
+            &mut ctx,
+            MoveDevicePlaylistInput {
+                path: path.clone(),
+                id: warmup,
+                parent_id: None,
+                position: Some(0),
+            },
+        )
+        .unwrap();
+        let lib = read();
+        let w = lib.playlists.iter().find(|p| p.id == warmup).unwrap();
+        assert_eq!(
+            (
+                w.name.as_str(),
+                w.parent_id,
+                w.sort_order,
+                w.track_ids.len()
+            ),
+            ("Opening", 0, 0, 1)
+        );
+
+        let bad = MoveDevicePlaylist::run(
+            &mut ctx,
+            MoveDevicePlaylistInput {
+                path: path.clone(),
+                id: sets,
+                parent_id: Some(sets),
+                position: None,
+            },
+        );
+        assert!(bad.is_err(), "a folder can't go inside itself");
+
+        // Deleting the exported folder takes Saturday with it.
+        let gigs = lib.playlists.iter().find(|p| p.name == "Gigs").unwrap().id;
+        DeleteDevicePlaylist::run(
+            &mut ctx,
+            DeleteDevicePlaylistInput {
+                path: path.clone(),
+                id: gigs,
+            },
+        )
+        .unwrap();
+        let names: Vec<_> = read().playlists.into_iter().map(|p| p.name).collect();
+        assert_eq!(names, ["Opening", "Sets"]);
+    }
+}

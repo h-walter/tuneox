@@ -28,6 +28,8 @@ pub struct Device {
     pub device_library: bool,
     /// Has a OneLibrary (`exportLibrary.db`).
     pub onelibrary: bool,
+    /// Last written by TuneOx's export (has `PIONEER/TuneOx/stick.json`).
+    pub tuneox: bool,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -39,7 +41,7 @@ pub struct ListDevices;
 
 impl Command for ListDevices {
     const NAME: &'static str = "list_devices";
-    const DESCRIPTION: &'static str = "Lists mounted drives that hold a rekordbox export (a PIONEER folder), such as USB sticks for CDJs and XDJs.";
+    const DESCRIPTION: &'static str = "Lists mounted drives such as USB sticks for CDJs and XDJs, saying which already hold a library (Device Library, OneLibrary) and which TuneOx last exported to. Drives without a library can be exported to with export_usb.";
     const EFFECT: Effect = Effect::Read;
     type Input = NoInput;
     type Output = ListDevicesOutput;
@@ -47,7 +49,8 @@ impl Command for ListDevices {
     fn run(_: &mut Context, _: NoInput) -> Result<ListDevicesOutput> {
         let mut devices: Vec<Device> = mount_points()
             .into_iter()
-            .filter(|p| p.join("PIONEER").is_dir())
+            // Skip links such as macOS's `/Volumes/Macintosh HD` → `/`.
+            .filter(|p| p.is_dir() && !p.is_symlink())
             .map(|p| Device {
                 name: p
                     .file_name()
@@ -55,6 +58,7 @@ impl Command for ListDevices {
                     .unwrap_or_else(|| p.display().to_string()),
                 device_library: p.join(DEVICE_LIBRARY).is_file(),
                 onelibrary: p.join(ONELIBRARY).is_file(),
+                tuneox: p.join("PIONEER/TuneOx/stick.json").is_file(),
                 path: p.display().to_string(),
             })
             .collect();

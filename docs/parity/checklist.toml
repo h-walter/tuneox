@@ -1104,8 +1104,23 @@ feature = "Device Library export (export.pdb + exportExt.pdb) for CDJ-2000NXS2/3
 rekordbox = "DeviceSQL page format (Deep Symmetry, rekordcrate); research/rekordbox-7.3-usb-unification.md"
 priority = "P1"
 commands = ["export_usb"]
-tests = ["device_library_export_round_trips_through_rekordcrate"]
-manual = ["CDJ-3000 and CDJ-2000NXS2 browse and play a TuneOx-only stick"]
+ui = ["export_usb"]
+tests = ["round_trips_through_the_reader", "page_counters_add_up", "the_track_index_lists_every_track_page", "writes_the_export_info_row_like_rekordbox", "exports_a_stick_the_reader_understands", "a_rekordbox_stick_is_only_replaced_when_asked_and_is_backed_up", "exporting_one_playlist_keeps_its_folder", "edits_playlists_on_an_exported_stick"]
+manual = ["XDJ-RX3 browses, sorts, plays and shows deck title, waveform, cues and beat grid from a TuneOx-only stick", "CDJ-3000 and CDJ-2000NXS2 browse and play a TuneOx-only stick"]
+verified = { "XDJ-RX3 browses, sorts, plays and shows deck title, waveform, cues and beat grid from a TuneOx-only stick" = "2026-12-08 maintainers (firmware 1.19)" }
+notes = "Writer (pdb_write.rs) lays pages out like rekordbox: data pages listed in their table's index page (0x34) except keys/colours/menus and exportExt table 7; table 19 holds the track count and export date. Found on an XDJ-RX3 by swapping rekordbox's tables in one at a time: without table 19 the deck shows no title and sorting is unavailable; without index entries likewise suspect. Track field 0x14 (rekordbox's per-track id) written as 0: tested, players don't need it. exportExt.pdb has no My Tags. Stick playlist edits (create/rename/move/delete/add/remove_device_playlist) only on TuneOx-written sticks so far."
+
+[[item]]
+id = "U14"
+area = "USB"
+feature = "Edit a stick's playlists in place: new playlist/folder, rename, move, delete, add and remove tracks (copies missing audio and analysis)"
+rekordbox = "Devices pane: playlists edited directly on a connected device"
+priority = "P2"
+commands = ["create_device_playlist", "rename_device_playlist", "move_device_playlist", "delete_device_playlist", "add_to_device_playlist", "remove_from_device_playlist"]
+ui = ["create_device_playlist", "add_to_device_playlist"]
+tests = ["edits_playlists_on_an_exported_stick"]
+manual = ["Edit a playlist on a stick in TuneOx; the XDJ-RX3 shows the change"]
+notes = "TuneOx-written sticks only for now: rewriting a rekordbox-written export.pdb would drop tables TuneOx doesn't read (history, artwork). Next: patch only the touched tables in place. A full export_usb still rewrites the stick from the library, dropping playlists made only on the stick."
 
 [[item]]
 id = "U03"
@@ -1113,8 +1128,9 @@ area = "USB"
 feature = "ANLZ files per track (.DAT/.EXT/.2EX): grid, waveforms, cues, phrases"
 rekordbox = "PPTH PVBR PQTZ PWAV PWV2 PCOB / PWV3–7 PCO2 PSSI / PWVC PVDI"
 priority = "P1"
-tests = ["writes_anlz_files_our_reader_reads_back"]
+tests = ["writes_anlz_files_our_reader_reads_back", "rewrites_the_audio_path"]
 manual = ["Cues and waveforms on a CDJ-3000 match rekordbox's export of the same track"]
+notes = "Export copies rekordbox's analysis files with the audio path (PPTH) rewritten; checked byte-identical otherwise on 45 files from WALTER. Cue edits made in TuneOx aren't written into them yet, and tracks rekordbox never analysed get none."
 
 [[item]]
 id = "U04"

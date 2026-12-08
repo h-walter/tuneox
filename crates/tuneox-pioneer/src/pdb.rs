@@ -54,6 +54,9 @@ pub struct PdbTrack {
     /// rekordbox's artwork (80 px), relative to the stick's root
     /// (`/PIONEER/Artwork/…`); a 240 px copy sits beside it with `_m` added.
     pub artwork_path: Option<String>,
+    /// Row field 0x14: a per-track value of unknown meaning that differs
+    /// between exports of the same file. Kept so a stick rewrites faithfully.
+    pub unknown_14: u32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -162,6 +165,7 @@ pub fn parse(data: &[u8]) -> Result<DeviceLibrary> {
                 path: s(20)?,
                 analysis_path: opt(14),
                 artwork_path: lookup(&artwork, le_u32(b, 0x1c)?),
+                unknown_14: le_u32(b, 0x14)?,
             })
         };
         tracks.push(parse().ok_or(Error::Corrupt(r.at))?);
@@ -251,13 +255,9 @@ impl<'a> Db<'a> {
                 .ok_or(Error::Corrupt(start))?;
             let next = le_u32(page, 0x0c).unwrap_or(0) as usize;
             let flags = page[0x1b];
-            let small = page[0x18] as u16;
-            let large = le_u16(page, 0x22).unwrap_or(0);
-            let count = if large > small && large != 0x1fff {
-                large
-            } else {
-                small
-            } as usize;
+            // Row slots ever used on the page (13 bits); deleted rows are
+            // cleared from the presence bits but keep their slot.
+            let count = (le_u16(page, 0x18).unwrap_or(0) & 0x1fff) as usize;
             if flags & 0x40 == 0 && le_u32(page, 8) == Some(table) {
                 for group in 0..count.div_ceil(16) {
                     let end = self.page_size - group * ROW_GROUP;

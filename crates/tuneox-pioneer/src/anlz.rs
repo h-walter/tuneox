@@ -74,6 +74,47 @@ impl AnlzFile {
         })
     }
 
+    /// The file with its `PPTH` section (the audio file's path) set to
+    /// `path`, as a copy for a USB stick needs: players match analysis to
+    /// audio by this path. Other sections are kept byte for byte.
+    pub fn with_path(&self, path: &str) -> Vec<u8> {
+        let header_len = be_u32(&self.data, 4).unwrap_or(0) as usize;
+        let mut out = self.data[..header_len].to_vec();
+        for s in self.sections() {
+            if &s.fourcc == b"PPTH" {
+                let body: Vec<u8> = path
+                    .encode_utf16()
+                    .chain([0])
+                    .flat_map(u16::to_be_bytes)
+                    .collect();
+                out.extend(b"PPTH");
+                out.extend(16u32.to_be_bytes());
+                out.extend((16 + body.len() as u32).to_be_bytes());
+                out.extend((body.len() as u32).to_be_bytes());
+                out.extend(body);
+            } else {
+                out.extend(s.header);
+                out.extend(s.body);
+            }
+        }
+        let total = out.len() as u32;
+        out[8..12].copy_from_slice(&total.to_be_bytes());
+        out
+    }
+
+    /// The audio path stored in the `PPTH` section.
+    pub fn path(&self) -> Option<String> {
+        let body = self.section(b"PPTH")?.body;
+        let units: Vec<u16> = body
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_be_bytes(*c))
+            .take_while(|&u| u != 0)
+            .collect();
+        Some(String::from_utf16_lossy(&units))
+    }
+
     pub fn section(&self, fourcc: &[u8; 4]) -> Option<Section<'_>> {
         self.sections().find(|s| &s.fourcc == fourcc)
     }
@@ -270,6 +311,32 @@ mod tests {
         header.extend((entries.len() as u16).to_be_bytes());
         header.extend([0; 2]);
         section(b"PCO2", &header, &entries.concat())
+    }
+
+    #[test]
+    fn rewrites_the_audio_path() {
+        let ppth = |p: &str| {
+            let body: Vec<u8> = p
+                .encode_utf16()
+                .chain([0])
+                .flat_map(u16::to_be_bytes)
+                .collect();
+            section(b"PPTH", &(body.len() as u32).to_be_bytes(), &body)
+        };
+        let grid = pqtz(&[(1, 12500, 16)]);
+        let old = AnlzFile::parse(file(&[ppth("/Contents/a.mp3"), grid.clone()])).unwrap();
+        let new = old.with_path("/Contents/Ärtist/b — long name.mp3");
+        let parsed = AnlzFile::parse(new.clone()).unwrap();
+        assert_eq!(
+            parsed.path().as_deref(),
+            Some("/Contents/Ärtist/b — long name.mp3")
+        );
+        assert_eq!(
+            be_u32(&new, 8),
+            Some(new.len() as u32),
+            "PMAI length updated"
+        );
+        assert_eq!(parsed.beat_grid().unwrap(), old.beat_grid().unwrap());
     }
 
     #[test]

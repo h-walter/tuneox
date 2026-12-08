@@ -1,0 +1,109 @@
+# USB export: one stick, any player
+
+Status, 2026-12-08: the stick reader (U08) and the Device Library export (`export_usb`, "Export to USB…") are built; the export is checked on an XDJ-RX3 (browse, sort, deck title, waveform, cues, beat grid). Playlist editing on TuneOx-written sticks is built (no UI yet). OneLibrary, the merged reader, bring-home and `stick.json` bookkeeping are not.
+
+## The goal
+
+A DJ thinks of a stick as one thing: "my tracks and playlists, ready to play". rekordbox makes them think about two. In TuneOx a stick is one library. The user ticks which players it should work on, and the export writes whatever files those players need. They never see, browse or manage two libraries.
+
+## Why rekordbox is confusing
+
+Pioneer players read one of two databases on a stick, and newer players read only the new one ([research/usb-export.md](../../research/usb-export.md)):
+
+| OneLibrary (`exportLibrary.db`, encrypted SQLite) | Device Library (`export.pdb`, DeviceSQL pages) |
+| --- | --- |
+| CDJ-3000X, XDJ-AZ, OPUS-QUAD, OMNIS-DUO | CDJ-3000, XDJ-XZ, XDJ-RX3, XDJ-RR, CDJ-2000NXS2 and older |
+
+rekordbox's internal name for OneLibrary is "Device Library Plus". From the rekordbox 7.3.0 interface text (`Resources/locale/*.lang`) and a 7.3 stick (WALTER):
+
+- **The two are separate settings.** In EXPORT mode preferences the user selects Device Library, Device Library Plus, or both. Old help text says Device Library Plus "is not compatible with the existing Device Library".
+- **Both show up as separate libraries.** "If both Device Library and Device Library Plus are selected, two libraries appear under Devices in the Tree View." The same stick appears twice, with two playlist trees.
+- **They drift apart.** Players write back to the database they read: histories, playlists made on the player, hot cue bank lists. Work done on an XDJ-AZ lands in OneLibrary only, and work done on a CDJ-3000 lands in Device Library only. rekordbox has strings for exactly this: "Playlists found only in OneLibrary", "Histories with relatively new DJ equipment (OneLibrary)".
+- **Repair is a manual merge.** 7.3 added "Make Device Library and OneLibrary the same". It shows both versions of each playlist, history and hot cue bank list, and asks the user to pick when "a playlist has the same name in both libraries but contains different tracks". Then it imports the picks back into the collection, clears OneLibrary, and rewrites it ([research/rekordbox-7.3-usb-unification.md](../../research/rekordbox-7.3-usb-unification.md)). Older sticks get a separate "Convert to OneLibrary" step.
+- **Some settings are stored twice.** The stick's backup record (`PIONEER/DeviceLibBackup/rbDevLibBaInfo_*.json`) has both `background_color` and `background_color_libplus`, plus `merged_device: 1` once the merge has run.
+- **A player can prefer one.** "CDJ-3000 with firmware ver. 3.30 or later support both … OneLibrary takes precedence." The same stick can show different playlists on two CDJ-3000s with different firmware.
+
+The root cause is that rekordbox treats each database as its own library, with its own edits, and reconciles them afterwards. The user feels that as importing twice and managing two trees.
+
+## How TuneOx does it
+
+### One source of truth
+
+The TuneOx library is the only library. A stick is an **output** of it, like a rendered file. Every export builds one plan from the library and writes each ticked format from that plan. TuneOx never writes one format from the other, and never edits a stick's database in place. Both formats then always match, because they come from the same data in the same run.
+
+```
+TuneOx library ──► export plan ──┬─► copy audio      (/Contents/…)          shared
+                 (tracks, lists, ├─► write ANLZ files (/PIONEER/USBANLZ/…)   shared
+                  cues, grids,   ├─► artwork          (/PIONEER/Artwork/…)   shared
+                  histories)     ├─► [x] Device Library → export.pdb + exportExt.pdb
+                                 └─► [x] OneLibrary     → exportLibrary.db
+```
+
+Both formats already share audio and analysis on real sticks: OneLibrary's paths point at the same `/Contents` and `/PIONEER/USBANLZ` files as `export.pdb`. So adding the second format costs one more database file, a few MB, not a second copy of the music.
+
+Players find a track's analysis files by folder name, not by the path stored in `export.pdb`: they compute `/PIONEER/USBANLZ/P<3 hex>/<8 hex>` from the audio path themselves (a hash of its UTF-16 code units, mod 200003). TuneOx reproduces rekordbox's naming exactly (`analysis_dir` in `export_usb.rs`, checked against 465 rekordbox exports). An XDJ-RX3 test showed tracks whose folders were named any other way get no waveform, cues or beat grid, even with a correct stored path.
+
+Players also need two parts of `export.pdb` that browsing alone doesn't reveal, both found on an XDJ-RX3 by swapping tables between a rekordbox file and TuneOx's: table 19's single row (track count and export date) and filled index pages. Without them the stick browses and plays, but the deck shows no title and the track list can't be sorted.
+
+### What the user sees
+
+- **One entry per stick under Devices.** Opening it shows one track list and one playlist tree, whichever formats are on it. No "Device Library" vs "OneLibrary" anywhere in normal use.
+- **A "Works on" choice per stick,** shown in the export dialog and the stick's right-click menu. It's worded by player, not format:
+  - [x] **Newer players**: CDJ-3000X, XDJ-AZ, OPUS-QUAD, OMNIS-DUO
+  - [x] **Older players**: CDJ-3000, XDJ-RX3, XDJ-XZ, CDJ-2000NXS2 and earlier
+
+  Both are ticked by default. The choice is remembered per stick (keyed by the stick's own ID, see below), with a default in Preferences. Unticking one removes that database from the stick on the next export.
+- **An export is "sync this stick".** Pick playlists (or "everything"), then press Export. A second export copies only new or changed audio and analysis, and rewrites the databases. The databases are small: 3 MB for 4,000 tracks.
+- **Filesystem warnings in plain words.** For example: "This stick is exFAT. XDJ-RR and CDJ-2000NXS2 can't read it." ([research/usb-export.md](../../research/usb-export.md))
+
+### Bringing player-side changes home
+
+Players add things to a stick: play history, playlists made on the player, cue changes. With one source of truth these have to come back into TuneOx before an export overwrites them. This happens when the stick is plugged in, not as a merge screen:
+
+1. **Read both formats** if both are present (the Device Library reader exists, U08; OneLibrary needs the key). Match tracks by their path on the stick; both formats share `/Contents/...`.
+2. **Histories** import into TuneOx's history automatically, from whichever format has them. They're facts about what was played, so there is nothing to choose.
+3. **Cue changes made on a player** sync into TuneOx automatically, with no prompt. Per track: if only one side changed since the last export (`stick.json` records what was written), that side wins. If both changed, TuneOx keeps its own cues and adds any of the player's cues it doesn't already have as memory cues, so nothing is lost.
+4. **Playlists TuneOx didn't write**, made on a player or by rekordbox, are listed once in a "From this stick" section with an "Add to my library" button. When the same name has different tracks in the two formats, both versions are shown side by side, and the user keeps one or both. This is rekordbox's merge window, but it only appears when something actually differs.
+5. Then export as usual. The stick ends up matching the library, in every format.
+
+A stick last written by rekordbox goes through the same steps the first time. That's how a user moves an existing stick to TuneOx without losing anything.
+
+### Knowing which sticks are ours
+
+TuneOx writes `PIONEER/TuneOx/stick.json` with:
+- a stick ID,
+- the ticked formats,
+- the time of the last export,
+- a list of what it wrote: file path, size and content hash per audio and ANLZ file, and the playlist IDs.
+
+This drives incremental export, tells "made on the player" apart from "written by TuneOx", and lets two Macs share a stick safely. Players ignore unknown folders under `PIONEER/` (rekordbox already keeps `DeviceLibBackup/` there).
+
+### Safety
+
+- **Writes are crash-safe.** Write each database to a temp file next to it, fsync, then rename over the old one. Run a full WAL checkpoint and close the SQLite file before the rename, so no `-wal`/`-shm` is left behind. Audio and ANLZ files are written before the databases, so a pulled stick never has a database pointing at missing files.
+- **Check free space first,** including copies of the databases.
+- **Apply rekordbox's limits, with a warning when trimming:** 10,000 tracks per playlist, 1,000 lists and folders, 999 histories. Check path length and invalid characters.
+- **Never touch** `PIONEER/extracted/` (credentials) or rekordbox's `DeviceLibBackup/`.
+
+## What has to be built
+
+| Piece | Checklist | Notes |
+| --- | --- | --- |
+| Export plan from the library | U01, U02 | Pure function, library → plan. Unit-tested. |
+| Audio copy + ANLZ writer | U03 | Start by copying analysis rekordbox already made, with the path tag rewritten. Generate our own files once TuneOx analyses tracks (A01). |
+| Device Library writer (`export.pdb`, `exportExt.pdb`) | U02 | Our own DeviceSQL page writer, since rekordbox's comes from a linked engine. Round-trip through `pdb::read`, and compare structure with the WALTER and ROCKITTRAX6 exports. [kimtore/rex](https://github.com/kimtore/rex) is a reference; its author says rekordbox opens its output but not to gig on it. |
+| OneLibrary writer (`exportLibrary.db`) | U01 | SQLCipher with the 22-table schema from the reference export. Needs the key at build time (`.keys.env`). Without keys, the "Newer players" box is disabled with a reason. |
+| Stick reader for OneLibrary, merged view | U08 | One tree from both formats, matched by path. |
+| Bring-home step | U04 | Histories automatic, foreign playlists offered. |
+| Incremental export, manifest, safety | U05, U12, U13 | `stick.json`, temp + rename, limits. |
+| UI | V09 | One Devices entry, "Works on" ticks, Export dialog. |
+
+**Order:** plan → audio/ANLZ → Device Library writer (testable here today, no keys) → merged reader and bring-home → incremental → OneLibrary writer (needs keys). Each format is done only after a real player loads the stick, with its firmware version recorded.
+
+**Test hardware.** The XDJ-RX3 (Device Library) is the hardware we have, so the Device Library is the format we can prove on a real player. The DDJ-400 is a controller that plays from the laptop, not from a stick, so it doesn't test export. OneLibrary needs a borrowed newer player (XDJ-AZ, OPUS-QUAD, OMNIS-DUO or CDJ-3000X) before it counts as done.
+
+## Open questions
+
+- **Does an XDJ-AZ accept a stick with only `export.pdb`?** The official table says no.
+- **Cue changes made on a player:** where the XDJ-RX3 stores them on the stick (`export.pdb`, `exportExt.pdb` or the ANLZ files). The policy is settled (sync automatically); the location decides how we read them.
+- **`exportSyncCore.db`:** encrypted like `exportLibrary.db` (no SQLite header); contents unknown until we have the key. We don't need to write it unless a player turns out to require it.
