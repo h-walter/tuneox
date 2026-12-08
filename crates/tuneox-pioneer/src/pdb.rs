@@ -51,6 +51,9 @@ pub struct PdbTrack {
     pub path: String,
     /// `.DAT` analysis file, relative to the stick's root (`/PIONEER/USBANLZ/…`).
     pub analysis_path: Option<String>,
+    /// rekordbox's artwork (80 px), relative to the stick's root
+    /// (`/PIONEER/Artwork/…`); a 240 px copy sits beside it with `_m` added.
+    pub artwork_path: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -80,6 +83,7 @@ const LABELS: u32 = 4;
 const KEYS: u32 = 5;
 const PLAYLIST_TREE: u32 = 7;
 const PLAYLIST_ENTRIES: u32 = 8;
+const ARTWORK: u32 = 13;
 
 const PAGE_HEADER: usize = 0x28;
 const ROW_GROUP: usize = 0x24;
@@ -103,6 +107,7 @@ pub fn parse(data: &[u8]) -> Result<DeviceLibrary> {
     let genres = names(GENRES, |r| Some((le_u32(r, 0)?, string(r, 4)?)))?;
     let labels = names(LABELS, |r| Some((le_u32(r, 0)?, string(r, 4)?)))?;
     let keys = names(KEYS, |r| Some((le_u32(r, 0)?, string(r, 8)?)))?;
+    let artwork = names(ARTWORK, |r| Some((le_u32(r, 0)?, string(r, 4)?)))?;
     let artists = names(ARTISTS, |r| {
         let far = le_u16(r, 0)? == 0x64;
         let ofs = if far {
@@ -156,6 +161,7 @@ pub fn parse(data: &[u8]) -> Result<DeviceLibrary> {
                 date_added: opt(10),
                 path: s(20)?,
                 analysis_path: opt(14),
+                artwork_path: lookup(&artwork, le_u32(b, 0x1c)?),
             })
         };
         tracks.push(parse().ok_or(Error::Corrupt(r.at))?);

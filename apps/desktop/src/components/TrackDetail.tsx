@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Artwork } from "./Artwork";
 import { api, type Cue, type TrackDetails } from "../api";
 import { useDeck, useMixer } from "../decks/hooks";
 import { camelot, formatDuration, formatPosition } from "../model";
@@ -66,6 +67,7 @@ export function TrackDetail({ trackId }: { trackId: number | null }) {
 
   return (
     <aside className="detail">
+      <Artwork trackId={track.id} className="detail-art" />
       <div className="detail-title">{track.title}</div>
       <div className="detail-artist">{track.artist ?? "Unknown artist"}</div>
       {track.album && <div className="detail-album">{track.album}</div>}

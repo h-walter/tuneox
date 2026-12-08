@@ -11,6 +11,7 @@ import {
   type Item,
   type Sort,
 } from "../model";
+import { Artwork } from "./Artwork";
 import { PreviewCell } from "./PreviewCell";
 
 const ROW_HEIGHT = 26;
@@ -212,6 +213,12 @@ function cell(column: Column, { row, position }: Item) {
   switch (column.id) {
     case "position":
       return span("muted mono", position);
+    case "artwork":
+      return (
+        <span key={column.id} className="td">
+          <Artwork trackId={row.id} className="row-art" />
+        </span>
+      );
     case "preview":
       return (
         <span key={column.id} className="td preview">
