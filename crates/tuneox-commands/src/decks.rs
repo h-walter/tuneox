@@ -1103,6 +1103,89 @@ mod tests {
     }
 
     #[test]
+    fn cue_edits_reach_every_deck_holding_the_track() {
+        let Fixture {
+            _dir,
+            mut ctx,
+            engine,
+            track,
+            no_grid,
+            ..
+        } = fixture();
+        let ctx = &mut ctx;
+        for deck in [1, 2] {
+            run(ctx, "deck_load", json!({ "deck": deck, "track_id": track }));
+            engine
+                .wait_until_loaded(deck, Duration::from_secs(10))
+                .unwrap();
+        }
+        let deck = |d: u8| serde_json::to_value(engine.deck(d).unwrap()).unwrap();
+        let memory_starts = |state: &Value| -> Vec<i64> {
+            state["memory_cues"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|c| c["start_us"].as_i64().unwrap())
+                .collect()
+        };
+
+        // A hot cue stored on deck A shows on deck B.
+        run(
+            ctx,
+            "deck_seek",
+            json!({ "deck": 1, "position_us": 2_000_000 }),
+        );
+        run(
+            ctx,
+            "deck_hot_cue",
+            json!({ "deck": 1, "slot": 1, "action": "press" }),
+        );
+        assert_eq!(hot_cue_slots(&deck(2)), [0, 1]);
+        assert_eq!(deck(2)["hot_cues"][1]["start_us"], 2_000_000);
+        // Deleting one on deck B clears it on deck A.
+        run(ctx, "deck_hot_cue_delete", json!({ "deck": 2, "slot": 0 }));
+        assert_eq!(hot_cue_slots(&deck(1)), [1]);
+
+        // Memory cues too, both ways.
+        run(ctx, "deck_pause", json!({ "deck": 2 }));
+        run(
+            ctx,
+            "deck_seek",
+            json!({ "deck": 2, "position_us": 3_000_000 }),
+        );
+        run(ctx, "deck_cue", json!({ "deck": 2, "action": "press" }));
+        run(ctx, "deck_cue", json!({ "deck": 2, "action": "release" }));
+        run(ctx, "deck_memory_cue_set", json!({ "deck": 2 }));
+        assert_eq!(memory_starts(&deck(1)), [1_000_000, 3_000_000, 6_000_000]);
+        run(
+            ctx,
+            "deck_memory_cue_delete",
+            json!({ "deck": 1, "index": 0 }),
+        );
+        assert_eq!(memory_starts(&deck(2)), [3_000_000, 6_000_000]);
+        assert_eq!(memory_starts(&deck(1)), memory_starts(&deck(2)));
+
+        // And the library agrees with both decks.
+        assert_eq!(
+            library_cues(ctx, track),
+            [
+                (None, 3_000_000, None),
+                (None, 6_000_000, None),
+                (Some(1), 2_000_000, None),
+            ]
+        );
+
+        // A deck holding another track is left alone.
+        run(ctx, "deck_load", json!({ "deck": 2, "track_id": no_grid }));
+        engine
+            .wait_until_loaded(2, Duration::from_secs(10))
+            .unwrap();
+        run(ctx, "deck_hot_cue_delete", json!({ "deck": 1, "slot": 1 }));
+        assert!(hot_cue_slots(&deck(2)).is_empty());
+        assert!(memory_starts(&deck(2)).is_empty());
+    }
+
+    #[test]
     fn deck_commands_do_not_wait_for_a_locked_library() {
         let mut f = fixture();
         let failures = with_saver(&mut f);

@@ -457,6 +457,8 @@ interface MixerQueue {
   next: MixerInput | null;
 }
 const mixerQueues = new Map<MixerGroup, MixerQueue>();
+/** The mixer as the engine last reported it, without local changes on top. */
+let engineMixer: MixerState | null = null;
 
 function applyLocally(input: MixerInput): void {
   const m = store.mixer;
@@ -475,6 +477,7 @@ function applyLocally(input: MixerInput): void {
  * yet kept on top, so a slow event never drags a fader back.
  */
 export function applyEngineMixer(mixer: MixerState): void {
+  engineMixer = mixer;
   store.applyMixer(mixer);
   for (const queue of mixerQueues.values()) {
     if (queue.inFlight || queue.next) applyLocally({ ...queue.inFlight, ...queue.next });
@@ -486,6 +489,8 @@ export function applyEngineMixer(mixer: MixerState): void {
  * latest value per channel waits, so dragging a fader stays cheap.
  */
 export function mixerSet(input: MixerInput): void {
+  // Before the first engine reply the store holds the engine's (from status).
+  engineMixer ??= store.mixer;
   applyLocally(input);
   const group: MixerGroup = input.deck ? (String(input.deck) as MixerGroup) : "global";
   const queue = mixerQueues.get(group) ?? { inFlight: null, next: null };
@@ -507,6 +512,8 @@ function pumpMixer(queue: MixerQueue) {
     })
     .catch((e) => {
       queue.inFlight = null;
+      // Show the engine's value again; changes still queued stay on top.
+      if (engineMixer) applyEngineMixer(engineMixer);
       toast(e);
     })
     .finally(() => pumpMixer(queue));

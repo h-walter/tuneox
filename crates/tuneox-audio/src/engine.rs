@@ -751,7 +751,35 @@ impl Engine {
             )));
         }
         let slot = slot as usize;
-        self.on_track(deck, |deck| Control::HotCue { deck, slot, press })
+        let state = self.on_track(deck, |deck| Control::HotCue { deck, slot, press })?;
+        if press {
+            // An empty pad stores a cue.
+            self.share_cues(deck)?;
+        }
+        Ok(state)
+    }
+
+    /// Gives the other deck, if it holds the same track, this deck's hot and
+    /// memory cues, so an edit on one shows on both (as rekordbox's players
+    /// share a track's cues).
+    fn share_cues(&self, deck: u8) -> Result<()> {
+        let from = Self::deck_index(deck)?;
+        let other = 1 - from;
+        let snapshot = self.inner.shared.snapshot().decks[from];
+        let load_id = {
+            let mut decks = lock(&self.inner.shared.decks);
+            if decks[from].track_id.is_none() || decks[other].track_id != decks[from].track_id {
+                return Ok(());
+            }
+            decks[other].cue_meta = decks[from].cue_meta.clone();
+            decks[other].load_id
+        };
+        self.send(Control::SetCues {
+            deck: other,
+            load_id,
+            hot_cues: snapshot.hot_cues,
+            memory_cues: snapshot.memory_cues,
+        })
     }
 
     /// Calls a memory cue or loop: jump there and pause.
@@ -790,6 +818,7 @@ impl Engine {
             .map(|cue| library_cue(&cue, Some(slot)));
         let slot = slot as usize;
         self.send(Control::HotCueDelete { deck: index, slot })?;
+        self.share_cues(deck)?;
         Ok((self.deck(deck)?, removed))
     }
 
@@ -817,6 +846,7 @@ impl Engine {
             )));
         }
         self.send(Control::MemoryCueSet(index))?;
+        self.share_cues(deck)?;
         Ok((self.deck(deck)?, Some(library_cue(&candidate, None))))
     }
 
@@ -873,6 +903,7 @@ impl Engine {
             deck: d,
             index: index as usize,
         })?;
+        self.share_cues(deck)?;
         Ok((self.deck(deck)?, library_cue(&cue, None)))
     }
 
