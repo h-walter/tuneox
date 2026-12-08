@@ -1,7 +1,7 @@
 //! TuneOx's own analysis results, for tracks rekordbox never analysed.
 
 use rusqlite::{OptionalExtension, params};
-use tuneox_core::{TrackId, Waveform, WaveformResolution, WaveformStyle};
+use tuneox_core::{BeatGrid, TrackId, Waveform, WaveformResolution, WaveformStyle};
 
 use crate::{IN_COLLECTION, Library, Result};
 
@@ -31,13 +31,16 @@ impl Library {
     }
 
     /// Saves an analysis (or why it failed), replacing any earlier one. The
-    /// track's auto gain becomes `gain_db` unless it already has one.
+    /// track's auto gain becomes `gain_db` unless it already has one; a
+    /// detected tempo becomes its beat grid unless it has one, and its BPM
+    /// unless its tags were edited in TuneOx.
     pub fn save_analysis(
         &self,
         track: TrackId,
         loudness_lufs: Option<f64>,
         gain_db: Option<f64>,
         waveforms: &[Waveform],
+        tempo: Option<(f64, &BeatGrid)>,
         error: Option<&str>,
     ) -> Result<()> {
         let blob = |c: &str| {
@@ -69,6 +72,18 @@ impl Library {
                  WHERE id = ?1 AND auto_gain_db IS NULL AND NOT gain_edited",
                 params![track, gain_db, now],
             )?;
+        }
+        if let Some((bpm, grid)) = tempo {
+            let added = tx.execute(
+                "INSERT OR IGNORE INTO beat_grid (track_id, beats) VALUES (?1, ?2)",
+                params![track, grid.to_bytes()],
+            )?;
+            if added > 0 {
+                tx.execute(
+                    "UPDATE track SET bpm = ?2, updated_at = ?3 WHERE id = ?1 AND NOT meta_edited",
+                    params![track, bpm, now],
+                )?;
+            }
         }
         tx.commit()?;
         Ok(())

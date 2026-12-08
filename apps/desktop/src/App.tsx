@@ -479,7 +479,16 @@ export default function App() {
           forgetThumbnail(id);
           trackData.forget(id);
         }
-        if (s.finished.length) setDetailVersion((v) => v + 1);
+        if (s.finished.length) {
+          setDetailVersion((v) => v + 1);
+          // Analysis can set BPM and auto gain: refresh those rows.
+          const fresh = await Promise.all(s.finished.map((id) => api.track(id).catch(() => null)));
+          setTracks((current) => {
+            const next = new Map(current);
+            for (const d of fresh) if (d && next.has(d.track.id)) next.set(d.track.id, toRow(d.track));
+            return next;
+          });
+        }
         setAnalyzing(s.queued + s.running);
         if (s.queued + s.running === 0) break;
         await new Promise((r) => setTimeout(r, 1000));

@@ -1,4 +1,4 @@
-//! TuneOx's own analysis (waveforms and auto gain) for tracks rekordbox
+//! TuneOx's own analysis (waveforms, auto gain, BPM and beat grid) for tracks rekordbox
 //! never analysed. The desktop app runs it on background threads
 //! ([`Analyzer`]); without one, `analyze_tracks` analyses before returning.
 
@@ -26,20 +26,19 @@ fn analyze_one(library: &Library, id: TrackId) -> bool {
     let Ok(Some(track)) = library.track(id) else {
         return false;
     };
-    let (lufs, gain, waveforms, error) = match analyze_file(Path::new(&track.info.path)) {
+    let analysis = analyze_file(Path::new(&track.info.path));
+    let result = match &analysis {
         Ok(a) => {
             let gain = a.loudness_lufs.map(|l| {
                 let db = (TARGET_LUFS - l).clamp(AUTO_GAIN_MIN_DB as f64, AUTO_GAIN_MAX_DB as f64);
                 (db * 10.0).round() / 10.0
             });
-            (a.loudness_lufs, gain, a.waveforms, None)
+            let tempo = a.tempo.as_ref().map(|t| (t.bpm, &t.grid));
+            library.save_analysis(id, a.loudness_lufs, gain, &a.waveforms, tempo, None)
         }
-        Err(e) => (None, None, Vec::new(), Some(e)),
+        Err(e) => library.save_analysis(id, None, None, &[], None, Some(e)),
     };
-    library
-        .save_analysis(id, lufs, gain, &waveforms, error.as_deref())
-        .is_ok()
-        && error.is_none()
+    result.is_ok() && analysis.is_ok()
 }
 
 #[derive(Default)]
@@ -126,8 +125,9 @@ pub struct AnalyzeTracksInput {
 
 impl Command for AnalyzeTracks {
     const NAME: &'static str = "analyze_tracks";
-    const DESCRIPTION: &'static str = "Analyses tracks rekordbox never analysed: waveforms (3-band, rgb, blue) and loudness, \
-        which sets the auto gain unless the track has one. Without ids, every collection track without \
+    const DESCRIPTION: &'static str = "Analyses tracks rekordbox never analysed: waveforms (3-band, rgb, blue), loudness \
+        (sets the auto gain unless the track has one) and a constant-tempo BPM and beat grid \
+        (unless the track has a grid; the BPM unless its tags were edited). Without ids, every collection track without \
         analysis. Tracks with rekordbox analysis are skipped. In the desktop app it runs in the \
         background (see analysis_status); elsewhere it finishes before returning. count = tracks queued.";
     const EFFECT: Effect = Effect::Edit;
