@@ -46,6 +46,10 @@ _Last updated: 2026-12-08_
 **Waveform data** (`get_waveform`)
 - All six rekordbox waveforms (blue, RGB, 3-band × overview, detail) decode from ANLZ files on demand into `tuneox_core::Waveform` (~0.2 ms for a 5-minute detail waveform), with the 3-band gains (`PWVC`).
 
+**Own analysis (A05, A07, A10)**
+- `analyze_tracks` analyses tracks rekordbox never analysed: 3-band overview and detail, RGB detail and BLUE detail in rekordbox's record layouts (150 columns/s, 1200-column overview), plus integrated loudness (BS.1770, gated), which sets the auto gain unless the track already has one. Results live in the `analysis` table (schema 7); `get_waveform` falls back to them. About 0.1 s for a 3-minute WAV.
+- The desktop runs it on background threads (half the cores, own library connections) so browsing isn't blocked: added music is analysed automatically, and so is anything left at launch. The sidebar footer shows "Analyzing N tracks…" with Stop (`cancel_analysis`); the track menu has Analyze; waveforms and the detail panel refresh as each track finishes (`analysis_status`). The CLI and MCP server analyse before returning.
+
 **Research** (see `research/`)
 - `master.db` schema and field encodings, cue kinds (1–3, 5–9 = hot cues A–H; 4 = slotless loop exported as a memory loop), key notations, local ANLZ files carry no cues, `.3EX` = MessagePack audio embeddings.
 - MP3 timing (`mp3-timing.md`): rekordbox plays a non-FFmpeg Xing/Info header frame as a frame of silence (26.1 ms) and doesn't trim encoder delay; TuneOx's decoder matches it, so imported cues and grids line up on MP3s (verified on 50 tracks against rekordbox's own waveforms).
@@ -74,7 +78,7 @@ Ordered from the [parity checklist](parity/checklist.toml) (2026-12-08: every ex
 1. **Stop losing edits (P0, I01–I07).** Re-import keeps TuneOx cue and gain edits; a write-behind save queue; a failed save rolls back or shows as unsaved; two decks on one track converge; import reads WAL pages; a rejected command restores the UI value; one ±dB gain policy.
 2. **USB sticks (P1).** Browsing a stick is in (U08: Devices in the sidebar, double-click loads a track). Next: export, U01–U05 and U12–U13. OneLibrary first (`exportLibrary.db` + ANLZ + audio copy), verified against the TUNEOX-TEST reference export and on an XDJ-AZ. Then Device Library (`export.pdb`/`exportExt.pdb`) for CDJ-3000 and older players. This is what makes TuneOx usable at a gig.
 3. **A library without rekordbox (P1, L02, P01–P02, T01).** Composer and disc number (schema change), missing-file relocation (L05) and duplicates (L06). Adding files and folders (L02), tag editing (T01, T03), the trash (L04) and playlist editing are done. Today every track has to come from a rekordbox import.
-4. **Own analysis (P1, A01, A04, A05, A10).** BPM and beat grid, key, waveforms, and a background queue for tracks rekordbox never analyzed. Then grid editing (R01–R05).
+4. **Own analysis (P1, A01, A04).** BPM and beat grid, then key, for tracks rekordbox never analyzed. Waveforms, auto gain and the background queue (A05, A07, A10) are done. Then grid editing (R01–R05).
 5. **One library owner (P1, I10–I12).** Desktop, CLI and MCP share one process; undo/redo.
 6. **Sidebar design (V09).** rekordbox's left column puts every source in one place: Collection, Playlists, Devices, Histories, iTunes/Apple Music, the streaming services (Beatport, Beatsource, SoundCloud, TIDAL, Spotify), Dropbox and Google Drive. Design how TuneOx fits these in (sections, an icon rail, or a source switcher), with mockups to pick from, before adding more sources. Today's sidebar is Collection, Playlists and Devices.
 
@@ -82,13 +86,13 @@ Shipping: [releasing.md](releasing.md) covers updating your installed app from t
 
 ## Known gaps
 
-- Added files have no beat grid, waveform or (unless tagged) BPM and key until TuneOx has its own analysis (A01–A10). WAV files get their title from the file name: symphonia 0.6.1 drops RIFF INFO tags. Duplicates are matched by path only, not by content.
+- Added files have no beat grid or (unless tagged) BPM and key until TuneOx detects them (A01, A04); waveforms and auto gain come from its own analysis.
+- Own analysis is approximate. Its 3-band shape follows rekordbox's (one track compared: low 0.89, mid 0.62, high 0.72 correlation), but the levels read fuller and the band gains are fitted by eye. The auto gain target (−8.5 LUFS) isn't fitted to rekordbox's gains yet: that needs a library import with the master.db key. No BLUE or RGB overview is generated, so those overviews fall back to 3-band. Re-analysing doesn't change an auto gain the track already has. WAV files get their title from the file name: symphonia 0.6.1 drops RIFF INFO tags. Duplicates are matched by path only, not by content.
 - **Hands-on check needed: playlist reorder drop line.** While dragging rows within a playlist, the highlight is always a line at the top of the row under the pointer, but dragging downward drops the tracks below that row. Try it in the app and decide whether the line should follow the drag direction.
 - The desktop app doesn't notice library changes made by another process (CLI/MCP) until it's reopened.
 - Smart playlists are imported with their rules but not evaluated.
 - Beat grids are stored per beat (~12 bytes/beat); a 10k-track library is ~106 MB. Can be packed much smaller without losing precision.
 - The desktop app and MCP server both open the library file directly; the planned "one process owns the library" socket isn't built yet.
-- Waveforms exist only for tracks rekordbox analyzed (we read its ANLZ files); our own waveform generation comes with our own analysis.
 - rekordbox's normal scrolling waveform is computed from the audio at load time; drawing ANLZ data gives the CDJ / MIX POINT LINK look. Matching the smoother desktop look needs our own waveform generation.
 - Remaining waveform/deck unknowns (exact RGB overview layering, played-portion dimming, crossfader curve, some defaults) are listed under "Open questions" in `research/rekordbox-decks.md` and `research/waveforms.md`. `PVDI` (vocal detection) isn't decoded.
 - Gain policy (I07): a trim saved in TuneOx reloads as set (mixer range ±24 dB); a gain imported from rekordbox is capped at ±12 dB. The UI knob is ±12 dB.

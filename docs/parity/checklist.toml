@@ -550,7 +550,7 @@ area = "Analysis"
 feature = "Auto gain / loudness analysis for new tracks"
 rekordbox = "djmdMixerParam auto gain"
 priority = "P1"
-tests = ["measures_auto_gain"]
+tests = ["loudness_matches_the_ebu_reference", "analyses_added_tracks_inline_and_in_the_background"]
 
 [[item]]
 id = "A08"

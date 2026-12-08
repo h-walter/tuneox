@@ -1,0 +1,99 @@
+//! TuneOx's own analysis results, for tracks rekordbox never analysed.
+
+use rusqlite::{OptionalExtension, params};
+use tuneox_core::{TrackId, Waveform, WaveformResolution, WaveformStyle};
+
+use crate::{IN_COLLECTION, Library, Result};
+
+/// The waveforms TuneOx makes, by column.
+const COLUMNS: [&str; 4] = [
+    "three_band_preview",
+    "three_band_detail",
+    "rgb_detail",
+    "blue_detail",
+];
+
+fn column(style: WaveformStyle, resolution: WaveformResolution) -> Option<&'static str> {
+    let name = format!("{}_{}", style.as_str(), resolution.as_str());
+    COLUMNS.into_iter().find(|c| *c == name)
+}
+
+impl Library {
+    /// Collection tracks with no rekordbox analysis that TuneOx hasn't
+    /// analysed (or tried to) yet.
+    pub fn tracks_to_analyze(&self) -> Result<Vec<TrackId>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT id FROM track WHERE {IN_COLLECTION} AND analysis_dir IS NULL
+             AND id NOT IN (SELECT track_id FROM analysis) ORDER BY id"
+        ))?;
+        let ids = stmt.query_map([], |r| r.get(0))?;
+        Ok(ids.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Saves an analysis (or why it failed), replacing any earlier one. The
+    /// track's auto gain becomes `gain_db` unless it already has one.
+    pub fn save_analysis(
+        &self,
+        track: TrackId,
+        loudness_lufs: Option<f64>,
+        gain_db: Option<f64>,
+        waveforms: &[Waveform],
+        error: Option<&str>,
+    ) -> Result<()> {
+        let blob = |c: &str| {
+            waveforms
+                .iter()
+                .find(|w| column(w.style, w.resolution()) == Some(c))
+                .map(|w| w.data.as_slice())
+        };
+        let tx = self.conn.unchecked_transaction()?;
+        let now = crate::now_ms();
+        tx.execute(
+            "INSERT OR REPLACE INTO analysis (track_id, analyzed_at, error, loudness_lufs,
+                 three_band_preview, three_band_detail, rgb_detail, blue_detail)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                track,
+                now,
+                error,
+                loudness_lufs,
+                blob(COLUMNS[0]),
+                blob(COLUMNS[1]),
+                blob(COLUMNS[2]),
+                blob(COLUMNS[3]),
+            ],
+        )?;
+        if gain_db.is_some() {
+            tx.execute(
+                "UPDATE track SET auto_gain_db = ?2, updated_at = ?3
+                 WHERE id = ?1 AND auto_gain_db IS NULL AND NOT gain_edited",
+                params![track, gain_db, now],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// A waveform from TuneOx's own analysis, if it made one.
+    pub fn generated_waveform(
+        &self,
+        track: TrackId,
+        style: WaveformStyle,
+        resolution: WaveformResolution,
+    ) -> Result<Option<Waveform>> {
+        let Some(column) = column(style, resolution) else {
+            return Ok(None);
+        };
+        let data: Option<Vec<u8>> = self
+            .conn
+            .query_row(
+                &format!("SELECT {column} FROM analysis WHERE track_id = ?1"),
+                [track],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten();
+        let rate = (resolution == WaveformResolution::Detail).then_some(150.0);
+        Ok(data.and_then(|d| Waveform::new(style, rate, d)))
+    }
+}

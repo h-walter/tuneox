@@ -41,6 +41,11 @@ class TrackDataCache {
     return trackId == null ? null : (this.entries.get(trackId) ?? null);
   }
 
+  /** Drops a track's cached data (e.g. it was just analysed); the next use loads it again. */
+  forget(trackId: number) {
+    if (this.entries.delete(trackId)) this.emit();
+  }
+
   /** Starts loading a track's details and grid if needed. */
   ensure(trackId: number): TrackData {
     const existing = this.entries.get(trackId);

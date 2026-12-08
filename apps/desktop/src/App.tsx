@@ -18,6 +18,8 @@ import { DualPlayer } from "./components/decks/DualPlayer";
 import { Splitter } from "./components/Splitter";
 import { ContextMenu, Dialog, Toasts, type MenuItem } from "./components/decks/Overlays";
 import { toast } from "./decks/toast";
+import { forgetThumbnail } from "./decks/thumbnails";
+import { trackData } from "./decks/trackData";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { loadToFreeDeck, loadTrack, setQuantizeValue, setSyncPhase } from "./decks/actions";
@@ -457,6 +459,44 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // TuneOx's own analysis (waveforms, auto gain) runs in the background;
+  // poll while it works and refresh each track as it finishes.
+  const [analyzing, setAnalyzing] = useState(0);
+  const analysisSeq = useRef(0);
+  const polling = useRef(false);
+  const pollAnalysis = useCallback(async () => {
+    if (polling.current) return;
+    polling.current = true;
+    try {
+      for (;;) {
+        const s = await api.analysisStatus(analysisSeq.current);
+        analysisSeq.current = s.seq;
+        for (const id of s.finished) {
+          forgetThumbnail(id);
+          trackData.forget(id);
+        }
+        if (s.finished.length) setDetailVersion((v) => v + 1);
+        setAnalyzing(s.queued + s.running);
+        if (s.queued + s.running === 0) break;
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+    } catch (e) {
+      console.warn("analysis status:", e);
+    } finally {
+      polling.current = false;
+    }
+  }, []);
+  const analyze = useCallback(
+    async (ids?: number[]) => {
+      const r = await api.analyzeTracks(ids).catch(() => ({ count: 0 }));
+      if (r.count) pollAnalysis();
+      return r.count;
+    },
+    [pollAnalysis],
+  );
+  useEffect(() => {
+    analyze();
+  }, [analyze]);
   // Adding audio files and folders (dropped on the window or picked).
   const [adding, setAdding] = useState(false);
   const [dropping, setDropping] = useState(false);
@@ -472,6 +512,7 @@ export default function App() {
         if (r.already_in_library) parts.push(`${r.already_in_library} already in the library`);
         if (r.failed_count) parts.push(`${r.failed_count} couldn't be read`);
         toast(parts.join(" · "));
+        if (r.added.length) analyze();
         if (r.failed.length) console.warn("Files TuneOx couldn't read:", r.failed);
       } catch (e) {
         setError(String(e));
@@ -479,7 +520,7 @@ export default function App() {
         setAdding(false);
       }
     },
-    [load],
+    [load, analyze],
   );
   const pickMusic = async (folder: boolean) => {
     const picked = await openDialog({
@@ -572,6 +613,13 @@ export default function App() {
     }
     items.push(
       { label: `Edit info${plural}…`, onSelect: () => editSelected.current() },
+      {
+        label: `Analyze${plural}`,
+        onSelect: async () => {
+          const n = await analyze(chosen);
+          if (!n) toast(chosen.length === 1 ? "Already analysed by rekordbox" : "These were analysed by rekordbox");
+        },
+      },
       { label: `Add to playlist${plural}`, onSelect: () => {}, submenu: targets },
       { label: `New playlist from selection${plural}…`, onSelect: () => setAsk({ kind: "new", trackIds: chosen }) },
     );
@@ -717,6 +765,14 @@ export default function App() {
               >
                 {adding ? "Adding music…" : "Add music…"}
               </button>
+              {analyzing > 0 && (
+                <span className="analyzing">
+                  Analyzing {analyzing} {analyzing === 1 ? "track" : "tracks"}…{" "}
+                  <button className="link-button" onClick={() => api.cancelAnalysis()} data-tip="Stop analysing the tracks still waiting">
+                    Stop
+                  </button>
+                </span>
+              )}
               <button className="link-button" onClick={runImport} disabled={importing !== null}>
                 {importing ? progressLabel(importing) : "Import from rekordbox"}
               </button>

@@ -41,7 +41,11 @@ pub(crate) fn spawn(path: PathBuf, pcm: Arc<TrackPcm>, duration_hint: Option<f64
     }
 }
 
-fn decode(path: &Path, pcm: &TrackPcm, duration_hint: Option<f64>) -> Result<(), String> {
+pub(crate) fn decode(
+    path: &Path,
+    pcm: &TrackPcm,
+    duration_hint: Option<f64>,
+) -> Result<(), String> {
     let file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let stream = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();

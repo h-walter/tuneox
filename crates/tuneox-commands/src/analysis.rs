@@ -1,0 +1,341 @@
+//! TuneOx's own analysis (waveforms and auto gain) for tracks rekordbox
+//! never analysed. The desktop app runs it on background threads
+//! ([`Analyzer`]); without one, `analyze_tracks` analyses before returning.
+
+use std::collections::VecDeque;
+use std::path::Path;
+use std::sync::{Arc, Condvar, Mutex};
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use tuneox_audio::{AUTO_GAIN_MAX_DB, AUTO_GAIN_MIN_DB, analyze_file};
+use tuneox_core::TrackId;
+use tuneox_library::Library;
+
+use crate::{Command, Context, CountOutput, Effect, NoInput, Result};
+
+/// Loudness the auto gain brings tracks to.
+// ponytail: not yet fitted to rekordbox's gains (needs master.db access);
+// −8.5 LUFS matches its −0.94 dB median gain on typical club masters.
+const TARGET_LUFS: f64 = -8.5;
+/// Finished tracks `analysis_status` remembers.
+const RECENT: usize = 1000;
+
+/// Analyses one track and saves the result; returns whether it worked.
+fn analyze_one(library: &Library, id: TrackId) -> bool {
+    let Ok(Some(track)) = library.track(id) else {
+        return false;
+    };
+    let (lufs, gain, waveforms, error) = match analyze_file(Path::new(&track.info.path)) {
+        Ok(a) => {
+            let gain = a.loudness_lufs.map(|l| {
+                let db = (TARGET_LUFS - l).clamp(AUTO_GAIN_MIN_DB as f64, AUTO_GAIN_MAX_DB as f64);
+                (db * 10.0).round() / 10.0
+            });
+            (a.loudness_lufs, gain, a.waveforms, None)
+        }
+        Err(e) => (None, None, Vec::new(), Some(e)),
+    };
+    library
+        .save_analysis(id, lufs, gain, &waveforms, error.as_deref())
+        .is_ok()
+        && error.is_none()
+}
+
+#[derive(Default)]
+struct State {
+    queue: VecDeque<TrackId>,
+    running: u64,
+    done: u64,
+    failed: u64,
+    /// Finished tracks with their sequence numbers, oldest first.
+    finished: VecDeque<(u64, TrackId)>,
+    seq: u64,
+}
+
+type Shared = Arc<(Mutex<State>, Condvar)>;
+
+/// Background analysis on its own library connections, one per worker.
+pub struct Analyzer {
+    shared: Shared,
+}
+
+impl Analyzer {
+    /// Starts workers (half the CPU cores) on the library at `path`.
+    pub fn start(path: &Path) -> Result<Self> {
+        let shared: Shared = Arc::default();
+        let workers = std::thread::available_parallelism()
+            .map_or(2, |n| n.get() / 2)
+            .max(1);
+        for _ in 0..workers {
+            let library = Library::open(path)?;
+            library.set_lock_wait(std::time::Duration::from_secs(10))?;
+            let shared = shared.clone();
+            std::thread::Builder::new()
+                .name("tuneox-analyze".into())
+                .spawn(move || work(&library, &shared))?;
+        }
+        Ok(Self { shared })
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, State> {
+        self.shared.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+fn work(library: &Library, shared: &Shared) {
+    let (state, wake) = &**shared;
+    loop {
+        let id = {
+            let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
+            loop {
+                if let Some(id) = s.queue.pop_front() {
+                    s.running += 1;
+                    break id;
+                }
+                s = wake.wait(s).unwrap_or_else(|e| e.into_inner());
+            }
+        };
+        let ok = analyze_one(library, id);
+        let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
+        s.running -= 1;
+        if ok {
+            s.done += 1
+        } else {
+            s.failed += 1
+        }
+        s.seq += 1;
+        let seq = s.seq;
+        s.finished.push_back((seq, id));
+        if s.finished.len() > RECENT {
+            s.finished.pop_front();
+        }
+    }
+}
+
+pub struct AnalyzeTracks;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AnalyzeTracksInput {
+    /// Tracks to (re)analyse. Leave out for every collection track that has
+    /// no analysis yet.
+    #[serde(default)]
+    pub ids: Option<Vec<TrackId>>,
+}
+
+impl Command for AnalyzeTracks {
+    const NAME: &'static str = "analyze_tracks";
+    const DESCRIPTION: &'static str = "Analyses tracks rekordbox never analysed: waveforms (3-band, rgb, blue) and loudness, \
+        which sets the auto gain unless the track has one. Without ids, every collection track without \
+        analysis. Tracks with rekordbox analysis are skipped. In the desktop app it runs in the \
+        background (see analysis_status); elsewhere it finishes before returning. count = tracks queued.";
+    const EFFECT: Effect = Effect::Edit;
+    type Input = AnalyzeTracksInput;
+    type Output = CountOutput;
+
+    fn run(ctx: &mut Context, input: AnalyzeTracksInput) -> Result<CountOutput> {
+        let ids = match input.ids {
+            None => ctx.library.tracks_to_analyze()?,
+            Some(ids) => {
+                let mut keep = Vec::new();
+                for id in ids {
+                    if ctx.library.analysis_dir(id)?.is_none() && ctx.library.track(id)?.is_some() {
+                        keep.push(id);
+                    }
+                }
+                keep
+            }
+        };
+        let count = ids.len() as u64;
+        match &ctx.analyzer {
+            Some(analyzer) => {
+                let mut s = analyzer.state();
+                for id in ids {
+                    if !s.queue.contains(&id) {
+                        s.queue.push_back(id);
+                    }
+                }
+                drop(s);
+                analyzer.shared.1.notify_all();
+            }
+            None => {
+                for (i, id) in ids.into_iter().enumerate() {
+                    ctx.progress("analyzing", i as u64, count);
+                    analyze_one(&ctx.library, id);
+                }
+            }
+        }
+        Ok(CountOutput { count })
+    }
+}
+
+pub struct AnalysisStatus;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AnalysisStatusInput {
+    /// `seq` from the last call: `finished` then lists tracks finished since.
+    #[serde(default)]
+    pub since: u64,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct AnalysisStatusOutput {
+    pub queued: u64,
+    pub running: u64,
+    /// Finished since the app started.
+    pub done: u64,
+    pub failed: u64,
+    pub seq: u64,
+    /// Tracks finished after `since` (the most recent 1000).
+    pub finished: Vec<TrackId>,
+}
+
+impl Command for AnalysisStatus {
+    const NAME: &'static str = "analysis_status";
+    const DESCRIPTION: &'static str = "Progress of background analysis: tracks queued, running, done and failed, \
+        and which finished since the `seq` of an earlier call.";
+    const EFFECT: Effect = Effect::Read;
+    type Input = AnalysisStatusInput;
+    type Output = AnalysisStatusOutput;
+
+    fn run(ctx: &mut Context, input: AnalysisStatusInput) -> Result<AnalysisStatusOutput> {
+        let Some(analyzer) = &ctx.analyzer else {
+            return Ok(AnalysisStatusOutput {
+                queued: 0,
+                running: 0,
+                done: 0,
+                failed: 0,
+                seq: 0,
+                finished: vec![],
+            });
+        };
+        let s = analyzer.state();
+        Ok(AnalysisStatusOutput {
+            queued: s.queue.len() as u64,
+            running: s.running,
+            done: s.done,
+            failed: s.failed,
+            seq: s.seq,
+            finished: s
+                .finished
+                .iter()
+                .filter(|(n, _)| *n > input.since)
+                .map(|(_, id)| *id)
+                .collect(),
+        })
+    }
+}
+
+pub struct CancelAnalysis;
+
+impl Command for CancelAnalysis {
+    const NAME: &'static str = "cancel_analysis";
+    const DESCRIPTION: &'static str = "Drops the tracks waiting for analysis; tracks already being analysed finish. count = tracks dropped.";
+    const EFFECT: Effect = Effect::Edit;
+    type Input = NoInput;
+    type Output = CountOutput;
+
+    fn run(ctx: &mut Context, _: NoInput) -> Result<CountOutput> {
+        let count = ctx.analyzer.as_ref().map_or(0, |a| {
+            let mut s = a.state();
+            let n = s.queue.len() as u64;
+            s.queue.clear();
+            n
+        });
+        Ok(CountOutput { count })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use serde_json::{Value, json};
+    use tuneox_library::Library;
+
+    use super::Analyzer;
+    use crate::{Context, run_json};
+
+    /// Two seconds of a 100 Hz mono sine at half scale.
+    fn write_wav(path: &Path) {
+        let rate = 44_100u32;
+        let data: Vec<u8> = (0..rate * 2)
+            .flat_map(|i| {
+                let v = (16384.0
+                    * (2.0 * std::f64::consts::PI * 100.0 * i as f64 / rate as f64).sin())
+                    as i16;
+                v.to_le_bytes()
+            })
+            .collect();
+        let mut body = b"WAVEfmt ".to_vec();
+        body.extend(16u32.to_le_bytes());
+        body.extend([1u16, 1].map(u16::to_le_bytes).concat()); // PCM, mono
+        body.extend(rate.to_le_bytes());
+        body.extend((rate * 2).to_le_bytes());
+        body.extend([2u16, 16].map(u16::to_le_bytes).concat());
+        body.extend(b"data");
+        body.extend((data.len() as u32).to_le_bytes());
+        body.extend(data);
+        let mut file = b"RIFF".to_vec();
+        file.extend((body.len() as u32).to_le_bytes());
+        file.extend(body);
+        std::fs::write(path, file).unwrap();
+    }
+
+    fn run(ctx: &mut Context, name: &str, input: Value) -> Value {
+        run_json(ctx, name, input).unwrap()
+    }
+
+    #[test]
+    fn analyses_added_tracks_inline_and_in_the_background() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a.wav"), dir.path().join("b.wav"));
+        write_wav(&a);
+        write_wav(&b);
+        let db = dir.path().join("library.db");
+        let mut ctx = Context::new(Library::open(&db).unwrap(), Some(db.clone()));
+        run(&mut ctx, "add_files", json!({ "paths": [a] }));
+        let waveform = json!({ "track_id": 1, "style": "three_band", "resolution": "detail" });
+        assert!(run_json(&mut ctx, "get_waveform", waveform.clone()).is_err());
+
+        // No analyzer: done before returning, and only once.
+        assert_eq!(run(&mut ctx, "analyze_tracks", json!({}))["count"], 1);
+        assert_eq!(run(&mut ctx, "analyze_tracks", json!({}))["count"], 0);
+        let out = run(&mut ctx, "get_waveform", waveform);
+        assert_eq!(out["columns"], 300, "2 s at 150 per second");
+        let track = ctx.library.track(1).unwrap().unwrap();
+        let gain = track.info.auto_gain_db.unwrap();
+        assert!(
+            gain < 0.0 && gain > -3.0,
+            "a loud sine gets turned down a little: {gain}"
+        );
+
+        // With an analyzer: queued, then finished in the background.
+        let mut ctx = Context::new(Library::open(&db).unwrap(), Some(db.clone()))
+            .with_analyzer(Analyzer::start(&db).unwrap());
+        run(&mut ctx, "add_files", json!({ "paths": [b] }));
+        assert_eq!(run(&mut ctx, "analyze_tracks", json!({}))["count"], 1);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let status = loop {
+            let status = run(&mut ctx, "analysis_status", json!({}));
+            if status["done"] == 1 || std::time::Instant::now() > deadline {
+                break status;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        assert_eq!(status["finished"], json!([2]), "{status}");
+        assert_eq!(
+            run(
+                &mut ctx,
+                "analysis_status",
+                json!({ "since": status["seq"] })
+            )["finished"],
+            json!([])
+        );
+        let preview = json!({ "track_id": 2, "style": "three_band", "resolution": "preview" });
+        assert_eq!(run(&mut ctx, "get_waveform", preview)["columns"], 1200);
+        assert_eq!(run(&mut ctx, "cancel_analysis", json!({}))["count"], 0);
+    }
+}

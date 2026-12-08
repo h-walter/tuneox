@@ -264,6 +264,9 @@ fn migrates_a_version_1_library() {
         let trash = schema.find("-- Where trashed tracks").unwrap();
         let trash_end = trash + schema[trash..].find(");").unwrap() + 2;
         let schema = format!("{}{}", &schema[..trash], &schema[trash_end..]);
+        let analysis = schema.find("-- TuneOx's own analysis").unwrap();
+        let analysis_end = analysis + schema[analysis..].find(");").unwrap() + 2;
+        let schema = format!("{}{}", &schema[..analysis], &schema[analysis_end..]);
         let v1 = schema
             .lines()
             // Columns and tables added after version 1.
