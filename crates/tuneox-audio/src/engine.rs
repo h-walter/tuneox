@@ -820,6 +820,43 @@ impl Engine {
         Ok((self.deck(deck)?, Some(library_cue(&candidate, None))))
     }
 
+    /// Puts `cues` on every deck holding `track`, replacing the hot and
+    /// memory cues there. Used to undo deck edits the library couldn't save.
+    pub fn reset_cues(&self, track: TrackId, cues: &[Cue]) -> Result<()> {
+        let (hot_cues, memory_cues, cue_meta) = cue_tables(cues);
+        let targets: Vec<(usize, u64)> = {
+            let mut decks = lock(&self.inner.shared.decks);
+            decks
+                .iter_mut()
+                .enumerate()
+                .filter(|(_, d)| d.track_id == Some(track))
+                .map(|(i, d)| {
+                    d.cue_meta = cue_meta.clone();
+                    (i, d.load_id)
+                })
+                .collect()
+        };
+        for (deck, load_id) in targets {
+            self.send(Control::SetCues {
+                deck,
+                load_id,
+                hot_cues,
+                memory_cues,
+            })?;
+        }
+        Ok(())
+    }
+
+    /// The decks (1 or 2) holding `track`.
+    pub fn decks_with(&self, track: TrackId) -> Vec<u8> {
+        lock(&self.inner.shared.decks)
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| d.track_id == Some(track))
+            .map(|(i, _)| i as u8 + 1)
+            .collect()
+    }
+
     /// Deletes memory cue `index` (position order, as in `memory_cues`).
     /// Returns the state and the cue removed (as a library cue).
     pub fn memory_cue_delete(&self, deck: u8, index: u8) -> Result<(DeckState, Cue)> {

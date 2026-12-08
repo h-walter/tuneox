@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { friendlyError } from "./errors";
+import { friendlyError, saveFailedMessage } from "./errors";
 
 describe("friendlyError", () => {
   test("a tempo change on a synced deck reads naturally with deck letters", () => {
@@ -35,6 +35,17 @@ describe("friendlyError", () => {
     );
     expect(friendlyError("there are two decks, 1 and 2; there's no deck 3")).toBe(
       "There are two decks, A and B; there's no deck 3.",
+    );
+  });
+});
+
+describe("saveFailedMessage", () => {
+  test("names the edit, the error and the decks put back", () => {
+    expect(
+      saveFailedMessage({ track_id: 7, what: "hot cue B", error: "disk I/O error", reset_decks: [1, 2] }),
+    ).toBe("Couldn't save hot cue B: disk I/O error. Deck A and Deck B show what's saved again.");
+    expect(saveFailedMessage({ track_id: 7, what: "the gain trim", error: "locked.", reset_decks: [] })).toBe(
+      "Couldn't save the gain trim: locked.",
     );
   });
 });

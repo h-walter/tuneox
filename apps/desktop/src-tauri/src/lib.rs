@@ -1,13 +1,16 @@
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::{Value, json};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 use tuneox_audio::{Engine, EngineEvent, MixerSettingsUpdate};
-use tuneox_commands::Context;
+use tuneox_commands::{Context, Saver};
 use tuneox_library::Library;
 
 type Shared = Arc<Mutex<Context>>;
+
+/// The window's app handle, for events from background threads.
+static APP: OnceLock<AppHandle> = OnceLock::new();
 
 /// The command contexts, or why the library couldn't be opened.
 struct Core(Result<Contexts, String>);
@@ -68,10 +71,25 @@ fn open_contexts() -> Result<Contexts, String> {
     let mut library = Context::new(open()?, Some(path.clone()));
     // Started at launch so the window gets deck events from the start. It
     // returns at once; the device opens in the background.
-    match player.engine() {
-        Ok(engine) => library = library.with_engine(engine.clone()),
-        Err(e) => eprintln!("audio engine unavailable: {e}"),
+    let engine = match player.engine() {
+        Ok(engine) => Some(engine.clone()),
+        Err(e) => {
+            eprintln!("audio engine unavailable: {e}");
+            None
+        }
+    };
+    if let Some(engine) = &engine {
+        library = library.with_engine(engine.clone());
     }
+    // Deck edits save in the background so a deck never waits on SQLite;
+    // a failed save resets the decks and tells the window.
+    let saver = Saver::start(&path, engine, |failure| {
+        if let Some(app) = APP.get() {
+            let _ = app.emit("tuneox://save-failed", failure);
+        }
+    })
+    .map_err(|e| e.to_string())?;
+    player = player.with_saver(saver);
     let player_commands = tuneox_commands::catalog()
         .into_iter()
         .filter(|c| c.player)
@@ -109,6 +127,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(Core(contexts))
         .setup(move |app| {
+            let _ = APP.set(app.handle().clone());
             if let Some(engine) = &engine {
                 forward_events(app.handle(), engine);
                 // For testing without sound: TUNEOX_MUTED=1 starts with the
@@ -123,6 +142,15 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![run_command])
-        .run(tauri::generate_context!())
-        .expect("error while running TuneOx");
+        .build(tauri::generate_context!())
+        .expect("error while building TuneOx")
+        .run(|app, event| {
+            // Deck edits still queued for the library are written before quitting.
+            if let RunEvent::Exit = event
+                && let Ok(contexts) = &app.state::<Core>().0
+                && let Ok(player) = contexts.player.lock()
+            {
+                player.flush_saves();
+            }
+        });
 }

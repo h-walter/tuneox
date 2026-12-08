@@ -3,6 +3,7 @@
 
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { run } from "../api";
+import type { SaveFailure } from "./errors";
 import type {
   Beat,
   BendDirection,
@@ -86,6 +87,10 @@ export function onDeckEvent(handler: (event: DeckEvent) => void): Promise<Unlist
 
 export function onMixerEvent(handler: (mixer: MixerState) => void): Promise<UnlistenFn> {
   return listen<MixerState>("tuneox://mixer", (event) => handler(event.payload));
+}
+
+export function onSaveFailed(handler: (failure: SaveFailure) => void): Promise<UnlistenFn> {
+  return listen<SaveFailure>("tuneox://save-failed", (event) => handler(event.payload));
 }
 
 export function onPreviewEvent(handler: (event: PreviewEvent) => void): Promise<UnlistenFn> {

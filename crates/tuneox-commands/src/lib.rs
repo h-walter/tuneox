@@ -9,6 +9,7 @@
 mod decks;
 mod import_rekordbox;
 mod library;
+mod saves;
 mod waveform;
 
 use std::path::PathBuf;
@@ -41,6 +42,7 @@ pub use library::{
     LibrarySummaryOutput, ListPlaylists, ListPlaylistsOutput, ListTracks, ListTracksInput,
     ListTracksOutput, NoInput, SearchTracks, SearchTracksInput, SearchTracksOutput,
 };
+pub use saves::{Save, SaveFailure, Saver};
 pub use waveform::{GetWaveform, GetWaveformInput, GetWaveformOutput};
 
 /// What running a command can change.
@@ -92,6 +94,8 @@ pub struct Context {
     progress: Box<dyn FnMut(&Progress) + Send>,
     /// The audio engine, once a deck command has started it.
     engine: Option<Engine>,
+    /// Background writer for deck edits; without one they save at once.
+    saver: Option<Saver>,
 }
 
 impl Context {
@@ -101,6 +105,30 @@ impl Context {
             library_path,
             progress: Box::new(|_| {}),
             engine: None,
+            saver: None,
+        }
+    }
+
+    /// Saves deck edits on `saver`'s thread instead of in the command (the
+    /// desktop does this; the CLI and MCP server save before returning).
+    pub fn with_saver(mut self, saver: Saver) -> Self {
+        self.saver = Some(saver);
+        self
+    }
+
+    /// Writes a deck edit to the library: queued with a saver, else now.
+    pub(crate) fn save(&mut self, save: Save) -> Result<()> {
+        match &self.saver {
+            Some(saver) => saver.queue(save),
+            None => save.apply(&self.library)?,
+        }
+        Ok(())
+    }
+
+    /// Waits for queued deck edits to reach the library.
+    pub fn flush_saves(&self) {
+        if let Some(saver) = &self.saver {
+            saver.flush();
         }
     }
 

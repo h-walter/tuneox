@@ -3,7 +3,8 @@
 
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { applyEngineMixer, applyPlayerSettings } from "./actions";
-import { commands, onDeckEvent, onMixerEvent, onPreviewEvent } from "./commands";
+import { commands, onDeckEvent, onMixerEvent, onPreviewEvent, onSaveFailed } from "./commands";
+import { saveFailedMessage } from "./errors";
 import { preview } from "./preview";
 import { settings, type Settings } from "./settings";
 import { store, type DeckView } from "./store";
@@ -48,6 +49,7 @@ export function useDeckEngine(): void {
         store.applyDeck(state, sent_at_ms);
       }),
       onMixerEvent(applyEngineMixer),
+      onSaveFailed((failure) => toast(saveFailedMessage(failure))),
       onPreviewEvent((event) => {
         const { sent_at_ms, ...state } = event;
         preview.apply(state, sent_at_ms);

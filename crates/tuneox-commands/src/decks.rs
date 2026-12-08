@@ -24,6 +24,7 @@ use tuneox_audio::{
 use tuneox_core::{Cue, TrackId, TrackInfo};
 
 use crate::library::NoInput;
+use crate::saves::Save;
 use crate::{Command, Context, Effect, Error, Result};
 
 /// A deck, 1 or 2.
@@ -107,7 +108,7 @@ const MAX_TRACK_GAIN_DB: f64 = 12.0;
 
 /// The auto gain a library track plays at: its stored gain (rekordbox's
 /// analysis or a saved A-GAIN trim), capped.
-fn track_gain_db(info: &TrackInfo) -> Option<f32> {
+pub(crate) fn track_gain_db(info: &TrackInfo) -> Option<f32> {
     info.auto_gain_db
         .map(|db| db.clamp(-MAX_TRACK_GAIN_DB, MAX_TRACK_GAIN_DB) as f32)
 }
@@ -139,6 +140,8 @@ impl Command for DeckLoad {
     fn run(ctx: &mut Context, input: DeckLoadInput) -> Result<DeckState> {
         let deck = check_deck(input.deck)?;
         let id = input.track_id;
+        // Cues set a moment ago may still be on their way to the library.
+        ctx.flush_saves();
         let (info, path) = track_file(ctx, id)?;
         let request = LoadRequest {
             track_id: Some(id),
@@ -226,7 +229,7 @@ impl Command for DeckHotCue {
                 color: stored.color,
                 comment: stored.comment.clone(),
             };
-            ctx.library.add_cue(track, &cue)?;
+            ctx.save(Save::AddCue { track, cue })?;
         }
         Ok(state)
     }
@@ -255,7 +258,10 @@ impl Command for DeckHotCueDelete {
         let deck = check_deck(input.deck)?;
         let (state, removed) = ctx.engine()?.hot_cue_delete(deck, input.slot)?;
         if let (Some(track), Some(_)) = (state.track_id, removed) {
-            ctx.library.delete_hot_cue(track, input.slot)?;
+            ctx.save(Save::DeleteHotCue {
+                track,
+                slot: input.slot,
+            })?;
         }
         Ok(state)
     }
@@ -329,7 +335,7 @@ impl Command for DeckMemoryCueSet {
         let deck = check_deck(input.deck)?;
         let (state, added) = ctx.engine()?.memory_cue_set(deck)?;
         if let (Some(track), Some(cue)) = (state.track_id, added) {
-            ctx.library.add_cue(track, &cue)?;
+            ctx.save(Save::AddCue { track, cue })?;
         }
         Ok(state)
     }
@@ -359,8 +365,11 @@ impl Command for DeckMemoryCueDelete {
         let deck = check_deck(input.deck)?;
         let (state, removed) = ctx.engine()?.memory_cue_delete(deck, input.index)?;
         if let Some(track) = state.track_id {
-            ctx.library
-                .delete_memory_cue(track, removed.start_us, removed.end_us)?;
+            ctx.save(Save::DeleteMemoryCue {
+                track,
+                start_us: removed.start_us,
+                end_us: removed.end_us,
+            })?;
         }
         Ok(state)
     }
@@ -849,8 +858,10 @@ impl Command for MixerSet {
             && let Some(track) = engine.deck(deck)?.track_id
         {
             let db = mixer.channels[deck as usize - 1].auto_gain_db as f64;
-            ctx.library
-                .set_auto_gain(track, Some((db * 100.0).round() / 100.0))?;
+            ctx.save(Save::SetGain {
+                track,
+                db: Some((db * 100.0).round() / 100.0),
+            })?;
         }
         Ok(mixer)
     }
@@ -936,7 +947,9 @@ mod tests {
     use tuneox_core::{Beat, BeatGrid, Cue, TrackInfo};
     use tuneox_library::Library;
 
-    use crate::{Context, Effect, Error, catalog, run_json};
+    use std::sync::{Arc, Mutex};
+
+    use crate::{Context, Effect, Error, SaveFailure, Saver, catalog, run_json};
 
     const RATE: u32 = 48_000;
 
@@ -978,6 +991,7 @@ mod tests {
         no_grid: i64,
         /// A track whose file is gone.
         missing: i64,
+        library_path: std::path::PathBuf,
     }
 
     fn fixture() -> Fixture {
@@ -987,7 +1001,8 @@ mod tests {
         let copy = dir.path().join("clicks copy.wav");
         std::fs::copy(&wav, &copy).unwrap();
 
-        let mut library = Library::open_in_memory().unwrap();
+        let library_path = dir.path().join("library.db");
+        let mut library = Library::open(&library_path).unwrap();
         let import = library.import("test", "lib").unwrap();
         let info = |path: &Path, bpm: Option<f64>| TrackInfo {
             path: path.display().to_string(),
@@ -1036,7 +1051,7 @@ mod tests {
         import.commit().unwrap();
 
         let engine = Engine::offline(RATE);
-        let ctx = Context::new(library, None).with_engine(engine.clone());
+        let ctx = Context::new(library, Some(library_path.clone())).with_engine(engine.clone());
         Fixture {
             _dir: dir,
             ctx,
@@ -1044,6 +1059,123 @@ mod tests {
             track,
             no_grid,
             missing,
+            library_path,
+        }
+    }
+
+    /// Gives the fixture's context a background saver, as the desktop has.
+    /// Returns the failures it reports.
+    fn with_saver(f: &mut Fixture) -> Arc<Mutex<Vec<SaveFailure>>> {
+        let failures = Arc::new(Mutex::new(Vec::new()));
+        let report = failures.clone();
+        let saver = Saver::start(&f.library_path, Some(f.engine.clone()), move |failure| {
+            report.lock().unwrap().push(failure)
+        })
+        .unwrap();
+        let placeholder = Context::new(Library::open_in_memory().unwrap(), None);
+        f.ctx = std::mem::replace(&mut f.ctx, placeholder).with_saver(saver);
+        failures
+    }
+
+    fn hot_cue_slots(state: &Value) -> Vec<u64> {
+        state["hot_cues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["slot"].as_u64().unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn deck_commands_do_not_wait_for_a_locked_library() {
+        let mut f = fixture();
+        let failures = with_saver(&mut f);
+        let (ctx, track) = (&mut f.ctx, f.track);
+        run(ctx, "deck_load", json!({ "deck": 1, "track_id": track }));
+        f.engine
+            .wait_until_loaded(1, Duration::from_secs(10))
+            .unwrap();
+
+        // Another connection holds the write lock, as an import does.
+        let import = rusqlite::Connection::open(&f.library_path).unwrap();
+        import.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let started = std::time::Instant::now();
+        run(
+            ctx,
+            "deck_seek",
+            json!({ "deck": 1, "position_us": 2_000_000 }),
+        );
+        let state = run(
+            ctx,
+            "deck_hot_cue",
+            json!({ "deck": 1, "slot": 1, "action": "press" }),
+        );
+        assert_eq!(hot_cue_slots(&state), [0, 1]);
+        let state = run(ctx, "deck_hot_cue_delete", json!({ "deck": 1, "slot": 0 }));
+        assert_eq!(hot_cue_slots(&state), [1]);
+        run(ctx, "deck_play", json!({ "deck": 1 }));
+        run(ctx, "deck_pause", json!({ "deck": 1 }));
+        let took = started.elapsed();
+        assert!(
+            took < Duration::from_millis(500),
+            "deck commands took {took:?}"
+        );
+
+        // Once the lock is released the edits land, in order.
+        import.execute_batch("COMMIT").unwrap();
+        ctx.flush_saves();
+        assert_eq!(
+            library_cues(ctx, track),
+            [
+                (None, 1_000_000, None),
+                (None, 6_000_000, None),
+                (Some(1), 2_000_000, None),
+            ]
+        );
+        assert!(failures.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn failed_cue_save_is_reported_and_reconciled() {
+        let mut f = fixture();
+        let failures = with_saver(&mut f);
+        let (ctx, track) = (&mut f.ctx, f.track);
+        run(ctx, "deck_load", json!({ "deck": 1, "track_id": track }));
+        run(ctx, "deck_load", json!({ "deck": 2, "track_id": track }));
+        f.engine
+            .wait_until_loaded(1, Duration::from_secs(10))
+            .unwrap();
+        f.engine
+            .wait_until_loaded(2, Duration::from_secs(10))
+            .unwrap();
+
+        // The track is removed from the library behind the decks' back, so
+        // saving a cue to it fails.
+        rusqlite::Connection::open(&f.library_path)
+            .unwrap()
+            .execute("DELETE FROM track WHERE id = ?1", [track])
+            .unwrap();
+        run(
+            ctx,
+            "deck_seek",
+            json!({ "deck": 1, "position_us": 2_000_000 }),
+        );
+        let state = run(
+            ctx,
+            "deck_hot_cue",
+            json!({ "deck": 1, "slot": 1, "action": "press" }),
+        );
+        assert_eq!(hot_cue_slots(&state), [0, 1], "the deck shows it at once");
+        ctx.flush_saves();
+
+        let failures = failures.lock().unwrap();
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0].track_id, track);
+        assert_eq!(failures[0].what, "hot cue B");
+        assert_eq!(failures[0].reset_decks, [1, 2]);
+        // Both decks show what the library has: nothing, as the track is gone.
+        for deck in [1, 2] {
+            assert!(f.engine.deck(deck).unwrap().hot_cues.is_empty());
         }
     }
 
@@ -1621,6 +1753,7 @@ mod tests {
             track,
             no_grid,
             missing,
+            ..
         } = fixture();
         let ctx = &mut ctx;
         // Stopping before anything started doesn't start the engine.
