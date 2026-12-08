@@ -213,7 +213,7 @@ pub(crate) fn track_row(t: &PdbTrack, ids: &TrackRefs) -> Vec<u8> {
     r
 }
 
-fn file_type(path: &str) -> u16 {
+pub(crate) fn file_type(path: &str) -> u16 {
     let ext = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     match ext.as_str() {
         "mp3" => 0x01,

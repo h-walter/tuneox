@@ -574,9 +574,8 @@ function deviceMenuItems(d: Device, p: UsbPlaylist | null, ask: (a: DeviceAsk) =
       { label: "Delete…", danger: true, onSelect: () => ask({ kind: "delete", path: d.path, playlist: p }) },
     );
   }
-  if (d.onelibrary) {
-    // ponytail: OneLibrary isn't written yet (needs the keys).
-    items.push({ label: "Newer players (OneLibrary) won't see edits yet", disabled: true, onSelect: () => {} });
+  if (d.onelibrary && !d.onelibrary_writable) {
+    items.push({ label: "Newer players won't see edits (this build can't write OneLibrary)", disabled: true, onSelect: () => {} });
   }
   return items;
 }

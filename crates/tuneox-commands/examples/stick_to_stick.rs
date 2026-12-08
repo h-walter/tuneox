@@ -55,6 +55,7 @@ fn main() {
             path: target.clone(),
             playlist_ids: Some(wanted),
             replace_existing: false,
+            newer_players: None,
         },
     )
     .unwrap();
