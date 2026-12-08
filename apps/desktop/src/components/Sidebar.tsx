@@ -52,6 +52,19 @@ export function Sidebar({ playlists, trackCount, devices, usb, view, onSelect, e
   }, [playlists]);
   const byId = useMemo(() => new Map(playlists.map((p) => [p.id, p])), [playlists]);
   const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
+  const [closedSections, setClosedSections] = useState<Set<string>>(
+    () => new Set(JSON.parse(localStorage.getItem("sidebar-closed") ?? "[]") as string[]),
+  );
+  const toggleSection = (name: string) =>
+    setClosedSections((current) => {
+      const next = new Set(current);
+      if (!next.delete(name)) next.add(name);
+      localStorage.setItem("sidebar-closed", JSON.stringify([...next]));
+      return next;
+    });
+  /** The "+ New" menu or a device's right-click menu. */
+  const [newMenu, setNewMenu] = useState<{ x: number; y: number; parent: number | null } | null>(null);
+  const [deviceMenu, setDeviceMenu] = useState<{ x: number; y: number; onPlaylist: boolean } | null>(null);
   const [editing, setEditing] = useState<number | null>(null);
   /** Selected playlists and folders, by ID as text. */
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -301,75 +314,123 @@ export function Sidebar({ playlists, trackCount, devices, usb, view, onSelect, e
       className={`sidebar${dragging !== null ? " tree-dragging" : ""}`}
     >
       <div className="sidebar-scroll">
-        <button
-          className={`tree-item collection${view.kind === "collection" ? " selected" : ""}`}
-          onClick={() => onSelect({ kind: "collection" })}
-        >
-          <span className="tree-icon" aria-hidden>
-            ◉
-          </span>
-          <span className="tree-name">Collection</span>
-          <span className="tree-count">{trackCount.toLocaleString()}</span>
-        </button>
-        <div
-          className="sidebar-heading with-actions"
-          data-tree-drop="root"
-          onContextMenu={(e) => {
-            e.preventDefault();
-            setMenu({ x: e.clientX, y: e.clientY, playlist: null });
-          }}
-        >
-          <span>Playlists</span>
-          <button className="heading-action" title="New playlist (⌘N)" onClick={() => create(null, false)}>
-            +
-          </button>
-          <button className="heading-action" title="New folder (⇧⌘N)" onClick={() => create(null, true)}>
-            ⊞
-          </button>
-        </div>
-        {playlists.length === 0 ? (
-          <p className="sidebar-empty">No playlists yet. Press + to make one.</p>
-        ) : (
-          <ul className="tree">{renderLevel(null, 0)}</ul>
+        <SectionHeading name="On this Mac" closed={closedSections.has("local")} onToggle={() => toggleSection("local")} />
+        {!closedSections.has("local") && (
+          <>
+            <button
+              className={`tree-item collection${view.kind === "collection" ? " selected" : ""}`}
+              onClick={() => onSelect({ kind: "collection" })}
+            >
+              <span className="tree-icon" aria-hidden>
+                ◉
+              </span>
+              <span className="tree-name">Collection</span>
+              <span className="tree-count">{trackCount.toLocaleString()}</span>
+            </button>
+            <div
+              className="sidebar-subheading"
+              data-tree-drop="root"
+              onContextMenu={(e) => {
+                e.preventDefault();
+                setMenu({ x: e.clientX, y: e.clientY, playlist: null });
+              }}
+            >
+              <span>Playlists</span>
+              <NewButton
+                tip="Create a playlist or folder on this Mac (⌘N / ⇧⌘N)"
+                onOpen={(x, y) => setNewMenu({ x, y, parent: null })}
+              />
+            </div>
+            {playlists.length === 0 ? (
+              <p className="sidebar-empty">No playlists yet. Press + New to make one.</p>
+            ) : (
+              <ul className="tree">{renderLevel(null, 0)}</ul>
+            )}
+            <div className="tree-drop-new" data-track-drop="new">
+              Drop tracks here for a new playlist
+            </div>
+          </>
         )}
-        <div className="tree-drop-new" data-track-drop="new">
-          Drop tracks here for a new playlist
-        </div>
-        <div className="sidebar-heading">Devices</div>
-        {devices.length === 0 ? (
-          <p className="sidebar-empty">Plug in a rekordbox USB stick.</p>
-        ) : (
-          <ul className="tree">
-            {devices.map((d) => {
-              const open = view.kind === "device" && view.path === d.path;
-              return (
-                <li key={d.path}>
-                  <button
-                    className={`tree-item device${open && view.playlist === null ? " selected" : ""}`}
-                    onClick={() => onSelect({ kind: "device", path: d.path, playlist: null })}
-                    title={d.device_library ? `${d.name}: all tracks` : `${d.name}: no Device Library (export.pdb) to read`}
-                    disabled={!d.device_library}
-                  >
-                    <span className="tree-icon" aria-hidden>
-                      {open ? "▾" : "▸"}
-                    </span>
-                    <span className="tree-name">{d.name}</span>
+        <SectionHeading name="Devices" closed={closedSections.has("devices")} onToggle={() => toggleSection("devices")} />
+        {!closedSections.has("devices") &&
+          (devices.length === 0 ? (
+            <p className="sidebar-empty">Plug in a rekordbox USB stick.</p>
+          ) : (
+            <ul className="tree">
+              {devices.map((d) => {
+                const open = view.kind === "device" && view.path === d.path;
+                const deviceContextMenu = (e: React.MouseEvent, onPlaylist: boolean) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setDeviceMenu({ x: e.clientX, y: e.clientY, onPlaylist });
+                };
+                return (
+                  <li key={d.path}>
+                    <div className="device-row" onContextMenu={(e) => deviceContextMenu(e, false)}>
+                      <button
+                        className={`tree-item device${open && view.playlist === null ? " selected" : ""}`}
+                        onClick={() => onSelect({ kind: "device", path: d.path, playlist: null })}
+                        title={
+                          d.device_library ? `${d.name}: all tracks` : `${d.name}: no Device Library (export.pdb) to read`
+                        }
+                        disabled={!d.device_library}
+                      >
+                        <span className="tree-icon" aria-hidden>
+                          {open ? "▾" : "▸"}
+                        </span>
+                        <span className="tree-name">{d.name}</span>
+                        {open && usb?.path === d.path && (
+                          <span className="tree-count">{usb.library.tracks.length.toLocaleString()}</span>
+                        )}
+                      </button>
+                      <NewButton
+                        tip={`Create a playlist or folder on ${d.name}`}
+                        onOpen={(x, y) => setDeviceMenu({ x, y, onPlaylist: false })}
+                      />
+                    </div>
                     {open && usb?.path === d.path && (
-                      <span className="tree-count">{usb.library.tracks.length.toLocaleString()}</span>
+                      <div onContextMenu={(e) => deviceContextMenu(e, true)}>
+                        <UsbTree library={usb.library} path={d.path} view={view} onSelect={onSelect} />
+                      </div>
                     )}
-                  </button>
-                  {open && usb?.path === d.path && (
-                    <UsbTree library={usb.library} path={d.path} view={view} onSelect={onSelect} />
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        )}
+                  </li>
+                );
+              })}
+            </ul>
+          ))}
       </div>
       <div className="sidebar-footer">{footer}</div>
       {menu && (
         <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.playlist)} onClose={() => setMenu(null)} />
+      )}
+      {newMenu && (
+        <ContextMenu
+          x={newMenu.x}
+          y={newMenu.y}
+          onClose={() => setNewMenu(null)}
+          items={[
+            { label: "New playlist", onSelect: () => create(newMenu.parent, false) },
+            { label: "New folder", onSelect: () => create(newMenu.parent, true) },
+          ]}
+        />
+      )}
+      {deviceMenu && (
+        <ContextMenu
+          x={deviceMenu.x}
+          y={deviceMenu.y}
+          onClose={() => setDeviceMenu(null)}
+          items={[
+            { label: "New playlist", disabled: true, onSelect: () => {} },
+            { label: "New folder", disabled: true, onSelect: () => {} },
+            ...(deviceMenu.onPlaylist
+              ? [
+                  { label: "Rename", disabled: true, onSelect: () => {} },
+                  { label: "Delete…", disabled: true, onSelect: () => {} },
+                ]
+              : []),
+            { label: "Editing a stick needs USB export (coming)", disabled: true, onSelect: () => {} },
+          ]}
+        />
       )}
       {ask?.kind === "merge" && (
         <Dialog
@@ -458,4 +519,34 @@ function UsbTree({
     </ul>
   );
   return level(null, 1);
+}
+
+function SectionHeading({ name, closed, onToggle }: { name: string; closed: boolean; onToggle: () => void }) {
+  return (
+    <button className="sidebar-section" onClick={onToggle} aria-expanded={!closed}>
+      <span className="tree-icon" aria-hidden>
+        {closed ? "▸" : "▾"}
+      </span>
+      {name}
+    </button>
+  );
+}
+
+/** "+ New": opens a menu of what can be created here; the tip shows on hover. */
+function NewButton({ tip, onOpen }: { tip: string; onOpen: (x: number, y: number) => void }) {
+  return (
+    <button
+      className="heading-action new-button"
+      data-tip={tip}
+      aria-label={tip}
+      onMouseDown={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        e.stopPropagation();
+        const rect = e.currentTarget.getBoundingClientRect();
+        onOpen(rect.left, rect.bottom + 4);
+      }}
+    >
+      + New
+    </button>
+  );
 }

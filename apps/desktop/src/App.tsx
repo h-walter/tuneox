@@ -400,7 +400,21 @@ export default function App() {
         }
       }
     };
-    walk(null, 0);
+    walk(null, 1);
+    targets.unshift({ label: "On this Mac", disabled: true, onSelect: () => {} });
+    // The open stick's playlists, shown so it's clear where things go; adding
+    // to a stick waits for USB export.
+    if (usb) {
+      const stick = devices.find((d) => d.path === usb.path)?.name ?? "USB";
+      targets.push({ label: `${stick} (needs USB export)`, disabled: true, onSelect: () => {} });
+      const usbWalk = (parent: number | null, depth: number) => {
+        for (const p of usb.library.playlists.filter((x) => x.parent_id === parent)) {
+          targets.push({ label: p.name, disabled: true, indent: depth, onSelect: () => {} });
+          if (p.is_folder) usbWalk(p.id, depth + 1);
+        }
+      };
+      usbWalk(null, 1);
+    }
     const items: MenuItem[] = [
       { label: "Load to Deck A", onSelect: () => loadTrack(1, chosen[0]) },
       { label: "Load to Deck B", onSelect: () => loadTrack(2, chosen[0]) },
