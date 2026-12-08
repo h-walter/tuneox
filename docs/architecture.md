@@ -74,7 +74,7 @@ Pioneer/AlphaTheta hardware reads one of two on-device library formats. TuneOx w
 
 Both formats point at the same per-track analysis files (`PIONEER/USBANLZ/**/ANLZ0000.DAT/.EXT/.2EX`) and the same audio under `Contents/`. An export writes those once, then writes the two databases. Details, including what a real rekordbox stick contains, are in [research/usb-export.md](../research/usb-export.md).
 
-OneLibrary comes first in milestone 1: it's plain SQLite, so it's the quicker writer to get right, and it's what our main test player (an XDJ-AZ) reads. Device Library follows for the CDJ-3000 and older gear.
+OneLibrary comes first in milestone 1: its SQLCipher-encrypted SQLite structure makes it the simpler database writer to implement, and it is what the maintainers' previously documented test player (an XDJ-AZ) reads. Device Library follows for the CDJ-3000 and older gear. Neither export writer is implemented yet; hardware availability and compatibility must be verified for each release.
 
 Export is incremental. Each track has a content hash covering its metadata, cues, grid and analysis; only tracks whose hash changed get their ANLZ files rewritten or audio re-copied. The PDB is small and is regenerated on every sync.
 

@@ -2,7 +2,7 @@
 
 Where TuneOx stands. Update this in the same commit as the change it describes.
 
-_Last updated: 2026-10-12_
+_Last updated: 2026-12-08_
 
 ## Done
 
@@ -55,6 +55,14 @@ _Last updated: 2026-10-12_
 
 ## In progress
 
+**Rekordbox parity audit**
+- [Source audit and feature backlog](audits/2026-12-08-rekordbox-parity.md) completed against commit `3385561`; fresh full runtime/hardware validation remains open. Installed/running reference verified as rekordbox **7.3.0.0379**. Frontend: 57 tests and production build passed; formatting passed. Exact-commit upstream CI succeeded historically; fresh local Rust tests/clippy are blocked by dependency download/DNS.
+- Ghidra 12.2 and JDK 25 are installed and named in saved REA configuration; the live MCP connection has not loaded that configuration. A scoped CLI fallback also reports `baseline_unavailable` despite direct Java/Javac version checks succeeding. Native decompilation remains unverified.
+- [Runtime continuation](audits/2026-12-08-runtime-validation.md): 114 Rust tests passed across core/library/audio/Pioneer/commands/MCP; one real-device test intentionally ignored. Desktop check, test-target compilation (zero tests), clippy and debug app bundle passed. CLI/full-workspace checks remain blocked; fixture-backed interactive QA hit a launch timeout.
+- Public importer probes now reproduce lost local edits, committed WAL tracks omitted, cyclic playlists dropped without warnings and stale beat grids. Public commands with desktop-like mutex routing reproduced queued pause delays of 657–676 ms under database contention. Backend 100k pagination/serialization took a median 2.694 s in debug; narrow searches stayed below 1 ms. Desktop/backend punctuation-search results differ. Earlier engine findings remain confirmed. Local cue-format research and actual 7.3 fixture limitations are linked from the audit; REA MCP calls remain stopped.
+- REA feature-surface pass (REA now reports Ghidra and Hopper available): bundle inventory, cloud agent ASAR and 5,818 app class names mapped to subsystems in [research/rekordbox-7.3-feature-surface.md](../research/rekordbox-7.3-feature-surface.md). Adds backlog items to the audit: beat-grid edit operations, neural beat/auto-cue/embedding models, per-attribute Related Tracks, relocate/duplicates/backup/trash, and 7.3 `master.db` tables the importer skips (stem cues, hot cue bank lists, related-track rules, sampler, censor, tag list, trash). Ghidra (through REA) then located the OneLibrary writer (`db::DevSqliteDBController`) and the 7.3 two-format merge: it pulls the user's chosen device playlists/history into the collection, then clears and rewrites OneLibrary and checkpoints the WAL ([research](../research/rekordbox-7.3-usb-unification.md)). TuneOx's export plan: write both formats from its own library each time. `export.pdb` is written by the DeviceSQL engine linked into rekordbox, not by rekordbox's own code, so the Device Library writer must be TuneOx's own; 7.3 also adds `rekordbox/exportSyncCore.db` to sticks (not yet examined).
+- Parity checklist: [docs/parity/checklist.toml](parity/checklist.toml) lists 153 rekordbox features with the commands, UI and tests that prove each one. Run it with `python3 scripts/parity_check.py`, or add `--run` to execute the test suites. CI runs it as an informational, non-blocking job (`.github/workflows/parity.yml`). Current static count: 17 done, 5 need QA, 6 partial, 106 missing, 19 manual-only. A strings pass placed `exportSyncCore.db` in 7.3's merge/update flow and found the stick limits (10,000 tracks per playlist, 1,000 lists, 999 histories), now checklist items U12–U13.
+
 **Decks: waveforms, preview player and dual player** (spec: [specs/decks.md](specs/decks.md))
 - Parts A (research), B (waveform data), C (audio engine + deck commands) and D (deck UI) are done, with the follow-ups (cue editing, scrubbing, preview player, quantize resolution, bar sync); see above.
 - Next: key lock / master tempo.
@@ -75,7 +83,7 @@ _Last updated: 2026-10-12_
 - Waveforms exist only for tracks rekordbox analyzed (we read its ANLZ files); our own waveform generation comes with our own analysis.
 - rekordbox's normal scrolling waveform is computed from the audio at load time; drawing ANLZ data gives the CDJ / MIX POINT LINK look. Matching the smoother desktop look needs our own waveform generation.
 - Remaining waveform/deck unknowns (exact RGB overview layering, played-portion dimming, crossfader curve, some defaults) are listed under "Open questions" in `research/rekordbox-decks.md` and `research/waveforms.md`. `PVDI` (vocal detection) isn't decoded.
-- Auto Gain values above about +15 dB occur only on short sound effects; playback should cap the gain it applies.
+- Stored track gains are already capped to ±12 dB on ordinary deck/preview loads. Manual mixer gain accepts and saves ±24 dB, so a trim outside ±12 dB changes when reloaded; the gain policy needs reconciling.
 - Decks: no key lock / master tempo yet (pitch follows tempo; rekordbox defaults it off; time-stretching is next, see the spec's "Later"), no headphone cue output, slip, reverse or jog (rekordbox's EXPORT players have none either).
 - Cues and A-GAIN trims edited in TuneOx are overwritten by a later re-import from rekordbox (the import replaces a track's cues and gain). Keeping TuneOx's edits needs edit tracking in the library.
 - Deck edits that save to the library write synchronously on the desktop's player context; during an import (which holds SQLite's write lock for ~3 s) such a save waits, and deck commands queue behind it. A write-behind queue (architecture "Latency rules" 1) isn't built yet.
@@ -85,10 +93,15 @@ _Last updated: 2026-10-12_
 - Deck UI gaps (spec part D, "Not built"): key shift / KEY SYNC / MT, INFO tab, phrase bars, artwork, the Matching button, preview keys (⌘P, ⌘[) and cue markers on preview thumbnails. How the scrub sounds hasn't been judged by ear yet.
 - Hands-on QA in the real window (2026-10-12, muted): loading by double-click and drag, facing 3-band/RGB/BLUE waveforms, beat sync alignment across the shared playhead, 60 fps at ~0.3 ms drawing per frame on Retina, overview seek, CUE set, hot cue jump-and-play, palette colors, kills, mixer extras and master handover all work. Bar sync was added since as an option.
 - Hands-on QA of the follow-ups (2026-10-12): the preview column and preview playback, bar sync, the quantize resolution, MEMORY (a quantized memory cue, saved to the library), ⌘3 deleting a hot cue (saved), A-GAIN trims (saved as the track's gain; double-click restores it), scrubbing a paused deck (rests where let go) and a playing one (plays on) all work. A scrub that looked stuck during QA (most likely a stale screenshot) showed that a lost pointer-up would have left the deck held; scrubs now also end on a pointer-up anywhere in the window, lost pointer capture or window blur, and the engine lets go after 1.5 s without a command. The ✕ on cue rows was `display: none` until hover, so automation couldn't reach it; it now fades in instead.
-- The track detail panel shows the gain from when the library loaded, so it lags after an A-GAIN trim until the next reload.
+- The detail panel refetches after deck cue/gain changes using a 300 ms timer. A delayed save can outlast that timer; it needs a commit/revision event.
+- Audit findings: save errors can leave engine edits unsaved, and two loaded copies of one track do not synchronize cue edits. Import copies only the main source DB, so committed WAL changes can be missed. Cyclic playlist parents and stale analysis need explicit handling. See the audit for evidence and reproduction criteria.
+- The WAL risk is reproduced on disposable encrypted SQLCipher storage: live reader sees one committed row; main-file-only copy has zero. Actual Rekordbox occurrence and public-import integration remain unverified.
+- Reproduced frontend failure case: a rejected mixer command leaves its optimistic value displayed until another authoritative update corrects it.
+- rekordbox 7.3's Performance UI exposes hot cues A–P; TuneOx engine/UI are limited to A–H. Static index conversion supports candidate I–P kinds 10–17, which the importer currently exposes as memory cues with raw kind retained. Disposable DB/export verification and public-import runtime tests remain open.
 
 ## Decision log
 
+- **2026-12-08** Established a versioned 7.3.0.0379 audit baseline, feature inventory and prioritized backlog. Preserve edits and command correctness before expanding preparation/export/performance scope; retain explicit runtime and hardware verification gates.
 - **2026-10-12** Stack: Rust core + Tauri 2 (React/TS) UI. The core is headless; every feature is a command.
 - **2026-10-12** License GPL-3.0.
 - **2026-10-12** rekordbox DB keys are injected at build time (GitHub secrets / `.keys.env`), never committed.

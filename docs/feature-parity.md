@@ -1,5 +1,7 @@
 # Feature parity: rekordbox paid features, free in TuneOx
 
+This document describes intended scope and a historical entitlement snapshot, not completed functionality. Use the [8 December 2026 source audit](audits/2026-12-08-rekordbox-parity.md) for implementation status against the installed 7.3.0.0379 reference. Recheck prices, hardware unlocks and service terms before relying on them.
+
 rekordbox 7 has four plans (Free, Core $12/mo, Creative $18/mo, Professional $36/mo) plus a Cloud Option add-on. Some features also unlock while specific Pioneer DJ / AlphaTheta hardware is connected ("Hardware Unlock") or after registering a device ("owner registration"). Checked against rekordbox.com and rekordbox 7.2.19 on 2026-10-12.
 
 **TuneOx has no plans and no license checks. Every feature below is free.** The only limits are things TuneOx can't give away: other companies' subscriptions (streaming services, cloud storage, SoundSwitch) and features that only work through AlphaTheta's own servers.
