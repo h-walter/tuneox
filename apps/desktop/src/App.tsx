@@ -1,5 +1,14 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { api, loadAllTracks, onProgress, type ImportReport, type Playlist, type Progress } from "./api";
+import {
+  api,
+  loadAllTracks,
+  onProgress,
+  type Device,
+  type ImportReport,
+  type Playlist,
+  type Progress,
+  type UsbLibrary,
+} from "./api";
 import { matcher, sortItems, toRow, type ColumnId, type Item, type Sort, type TrackRow } from "./model";
 import { Sidebar, type View } from "./components/Sidebar";
 import { TrackTable } from "./components/TrackTable";
@@ -47,6 +56,8 @@ export default function App() {
   const searchRef = useRef<HTMLInputElement>(null);
   const [menu, setMenu] = useState<MenuRequest | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
+  const [devices, setDevices] = useState<Device[]>([]);
+  const [usb, setUsb] = useState<{ path: string; library: UsbLibrary } | null>(null);
   const decks = useSettings();
   useDeckEngine();
   useDeckKeys();
@@ -96,6 +107,55 @@ export default function App() {
     };
   }, [view]);
 
+  // Sticks come and go; listing /Volumes is cheap, so poll.
+  // ponytail: 3 s polling; a mount-event watcher if this ever shows up in a profile.
+  useEffect(() => {
+    let current = true;
+    const poll = () =>
+      api
+        .devices()
+        .then((list) => {
+          if (!current) return;
+          setDevices((old) => (JSON.stringify(old) === JSON.stringify(list) ? old : list));
+          setView((v) => (v.kind === "device" && !list.some((d) => d.path === v.path) ? { kind: "collection" } : v));
+        })
+        .catch(() => {});
+    poll();
+    const timer = setInterval(poll, 3000);
+    return () => {
+      current = false;
+      clearInterval(timer);
+    };
+  }, []);
+
+  // Read a stick when it's opened.
+  const devicePath = view.kind === "device" ? view.path : null;
+  useEffect(() => {
+    if (devicePath === null) return;
+    let current = true;
+    setUsb(null);
+    api
+      .usbLibrary(devicePath)
+      .then((library) => current && setUsb({ path: devicePath, library }))
+      .catch((e) => current && setError(`Couldn't read the USB stick: ${e}`));
+    return () => {
+      current = false;
+    };
+  }, [devicePath]);
+
+  const usbRows = useMemo(() => new Map((usb?.library.tracks ?? []).map((t) => [t.id, toRow(t)])), [usb]);
+
+  const loadFromStick = async (stickTrackId: number) => {
+    if (!usb) return;
+    try {
+      const [id] = await api.importUsbTracks(usb.path, [stickTrackId]);
+      loadToFreeDeck(id);
+      load();
+    } catch (e) {
+      setError(`Couldn't load the track from the USB stick: ${e}`);
+    }
+  };
+
   // Cmd/Ctrl+F focuses search.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -111,6 +171,17 @@ export default function App() {
 
   // The view's own order: playlist order, or newest first for the collection.
   const base = useMemo<Item[]>(() => {
+    if (view.kind === "device") {
+      if (usb?.path !== view.path) return [];
+      const ids =
+        view.playlist === null
+          ? usb.library.tracks.map((t) => t.id)
+          : (usb.library.playlists.find((p) => p.id === view.playlist)?.track_ids ?? []);
+      return ids.flatMap((id, i) => {
+        const row = usbRows.get(id);
+        return row ? [{ row, position: i + 1 }] : [];
+      });
+    }
     if (view.kind === "playlist") {
       return (playlistIds ?? []).flatMap((id, i) => {
         const row = tracks.get(id);
@@ -120,7 +191,7 @@ export default function App() {
     return [...tracks.values()]
       .sort((a, b) => (b.date_added ?? "").localeCompare(a.date_added ?? "") || b.id - a.id)
       .map((row, i) => ({ row, position: i + 1 }));
-  }, [view, playlistIds, tracks]);
+  }, [view, playlistIds, tracks, usb, usbRows]);
 
   const items = useMemo<Item[]>(() => {
     const matches = matcher(deferredQuery);
@@ -128,7 +199,12 @@ export default function App() {
     return sort ? sortItems(filtered, sort) : filtered;
   }, [base, deferredQuery, sort]);
 
-  const viewKey = view.kind === "playlist" ? `playlist:${view.id}` : view.kind;
+  const viewKey =
+    view.kind === "playlist"
+      ? `playlist:${view.id}`
+      : view.kind === "device"
+        ? `device:${view.path}:${view.playlist}`
+        : view.kind;
   const filter = useMemo(() => ({ view: viewKey, query: deferredQuery }), [viewKey, deferredQuery]);
 
   const onSort = (column: ColumnId) =>
@@ -153,8 +229,17 @@ export default function App() {
     }
   };
 
-  const title = view.kind === "playlist" ? (playlists.find((p) => p.id === view.id)?.name ?? "Playlist") : "Collection";
-  const empty = loading === null && tracks.size === 0;
+  const onDevice = view.kind === "device";
+  const deviceName = devices.find((d) => view.kind === "device" && d.path === view.path)?.name ?? "USB";
+  const title =
+    view.kind === "playlist"
+      ? (playlists.find((p) => p.id === view.id)?.name ?? "Playlist")
+      : view.kind === "device"
+        ? view.playlist === null
+          ? deviceName
+          : `${deviceName} › ${usb?.library.playlists.find((p) => p.id === view.playlist)?.name ?? ""}`
+        : "Collection";
+  const empty = loading === null && tracks.size === 0 && !onDevice;
 
   return (
     <div className="app">
@@ -262,6 +347,8 @@ export default function App() {
         <Sidebar
           playlists={playlists}
           trackCount={tracks.size}
+          devices={devices}
+          usb={usb}
           view={view}
           onSelect={(v) => {
             setView(v);
@@ -280,7 +367,12 @@ export default function App() {
             <>
               <div className="view-title">
                 <h1>{title}</h1>
-                {lastImport && (
+                {onDevice && (
+                  <span className="muted">
+                    {usb ? "Double-click a track to load it onto a deck. The stick is only read." : "Reading the stick…"}
+                  </span>
+                )}
+                {!onDevice && lastImport && (
                   <span className="muted">
                     Imported {lastImport.tracks.found.toLocaleString()} tracks, {lastImport.playlists.found} playlists and{" "}
                     {lastImport.cues.toLocaleString()} cues in {(lastImport.elapsed_ms / 1000).toFixed(1)} s
@@ -294,14 +386,18 @@ export default function App() {
                 sort={sort}
                 onSort={onSort}
                 filter={filter}
-                onRowMouseDown={(row, e) => beginTrackDrag(row.id, [row.title, row.artist].filter(Boolean).join(" · "), e)}
-                onRowDoubleClick={loadToFreeDeck}
-                onRowContextMenu={(trackId, x, y) => setMenu({ trackId, x, y })}
+                onRowMouseDown={
+                  onDevice
+                    ? undefined
+                    : (row, e) => beginTrackDrag(row.id, [row.title, row.artist].filter(Boolean).join(" · "), e)
+                }
+                onRowDoubleClick={onDevice ? loadFromStick : loadToFreeDeck}
+                onRowContextMenu={onDevice ? undefined : (trackId, x, y) => setMenu({ trackId, x, y })}
               />
             </>
           )}
         </main>
-        {!empty && <TrackDetail trackId={selectedId} />}
+        {!empty && <TrackDetail trackId={onDevice ? null : selectedId} />}
       </div>
       {menu && <TrackMenu request={menu} onClose={closeMenu} />}
       <Toasts />

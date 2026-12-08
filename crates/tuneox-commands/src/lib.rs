@@ -7,6 +7,7 @@
 //! use to decide what needs confirmation.
 
 mod decks;
+mod devices;
 mod import_rekordbox;
 mod library;
 mod saves;
@@ -34,6 +35,10 @@ pub use decks::{
     MixerSetInput, PlayerSetHotCueGate, PlayerSetHotCueGateInput, PlayerSetQuantizeValue,
     PlayerSetQuantizeValueInput, PlayerSetSyncPhase, PlayerSetSyncPhaseInput, PreviewPlay,
     PreviewPlayInput, PreviewStop, ScrubActionInput, SyncType,
+};
+pub use devices::{
+    Device, DeviceInput, ImportUsbTracks, ImportUsbTracksInput, ImportUsbTracksOutput, ListDevices,
+    ListDevicesOutput, ReadUsbLibrary, ReadUsbLibraryOutput, UsbPlaylist,
 };
 pub use import_rekordbox::{ImportCounts, ImportRekordbox, ImportRekordboxInput, ImportReport};
 pub use library::{
@@ -265,6 +270,9 @@ registry![
     GetBeatGrid,
     GetWaveform,
     ImportRekordbox,
+    ListDevices,
+    ReadUsbLibrary,
+    ImportUsbTracks,
     DeckLoad,
     DeckPlay,
     DeckPause,

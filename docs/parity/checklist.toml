@@ -1156,7 +1156,11 @@ area = "USB"
 feature = "Browse a stick in the app; import its history (players write history to the stick)"
 rekordbox = "Devices node; importHistoryForUnification"
 priority = "P2"
-commands = ["read_usb_library", "import_usb_history"]
+commands = ["list_devices", "read_usb_library", "import_usb_tracks", "import_usb_history"]
+ui = ["list_devices", "read_usb_library", "import_usb_tracks"]
+tests = ["reads_tracks_and_playlists", "browses_and_imports_a_real_stick_if_present"]
+manual = ["Plug in a stick exported by rekordbox: it appears under Devices within 3 s; its playlists match rekordbox; double-click plays a track with its grid, cues and waveform; unplugging returns to Collection"]
+notes = "Reads the Device Library (export.pdb), which needs no keys. History import and OneLibrary-only sticks are still open."
 
 [[item]]
 id = "U09"
@@ -1342,3 +1346,14 @@ feature = "Everything is free: no plan gating or license checks"
 rekordbox = "clatc.framework licensing; plans"
 priority = "P0"
 absent = [{ path = "crates", pattern = "(?i)license_check|plan_gate|is_paid_feature|subscription_tier" }, { path = "apps/desktop/src", pattern = "(?i)license_check|plan_gate|isPaidFeature|subscriptionTier" }]
+
+# ───────────────────────── Sidebar / sources ─────────────────────────
+
+[[item]]
+id = "V09"
+area = "App"
+feature = "Sidebar holds every source: Collection, Playlists, Devices, Histories, iTunes/Apple Music, streaming services, cloud drives"
+rekordbox = "Left icon rail + tree: Collection, Playlists, Devices, Histories, Explorer, iTunes, Beatport, Beatsource, SoundCloud, TIDAL, Spotify, Dropbox, Google Drive"
+priority = "P1"
+manual = ["Design options (at least two layouts) reviewed and one picked", "Chosen layout built with Devices and Collection/Playlists in it"]
+notes = "Design task first; each source is its own item (L03, Q-series streaming)."

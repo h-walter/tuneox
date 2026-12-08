@@ -220,6 +220,10 @@ button {
   font-weight: 600;
 }
 
+.tree-item:disabled {
+  color: var(--faint);
+}
+
 .tree-icon {
   width: 12px;
   color: var(--faint);
