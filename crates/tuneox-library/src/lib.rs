@@ -10,7 +10,7 @@ use tuneox_core::{
 };
 
 const SCHEMA: &str = include_str!("schema.sql");
-const SCHEMA_VERSION: i64 = 4;
+const SCHEMA_VERSION: i64 = 5;
 
 /// Upgrades from each older schema version: `MIGRATIONS[n]` takes a library
 /// from version n + 1 to n + 2. New libraries get `schema.sql` directly.
@@ -29,6 +29,8 @@ const MIGRATIONS: &[&str] = &[
          source_id      TEXT NOT NULL,
          PRIMARY KEY (source, source_library, source_id)
      );",
+    // 4 → 5: track tag editing; re-imports keep tags edited in TuneOx.
+    "ALTER TABLE track ADD COLUMN meta_edited INTEGER NOT NULL DEFAULT 0;",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -522,12 +524,20 @@ impl Import<'_> {
             Some(id) => {
                 self.tx
                     .prepare_cached(
-                        "UPDATE track SET path = ?2, title = ?3, artist = ?4, album = ?5,
-                            genre = ?6, label = ?7, remixer = ?8, comment = ?9,
+                        "UPDATE track SET path = ?2,
+                            title = CASE WHEN meta_edited THEN title ELSE ?3 END,
+                            artist = CASE WHEN meta_edited THEN artist ELSE ?4 END,
+                            album = CASE WHEN meta_edited THEN album ELSE ?5 END,
+                            genre = CASE WHEN meta_edited THEN genre ELSE ?6 END,
+                            label = CASE WHEN meta_edited THEN label ELSE ?7 END,
+                            remixer = CASE WHEN meta_edited THEN remixer ELSE ?8 END,
+                            comment = CASE WHEN meta_edited THEN comment ELSE ?9 END,
                             musical_key = ?10, bpm = ?11, duration_secs = ?12, rating = ?13,
                             color = ?14, file_type = ?15, sample_rate = ?16, bit_depth = ?17,
-                            bitrate = ?18, file_size = ?19, play_count = ?20, year = ?21,
-                            track_number = ?22, date_added = ?23,
+                            bitrate = ?18, file_size = ?19, play_count = ?20,
+                            year = CASE WHEN meta_edited THEN year ELSE ?21 END,
+                            track_number = CASE WHEN meta_edited THEN track_number ELSE ?22 END,
+                            date_added = ?23,
                             analysis_dir = coalesce(?24, analysis_dir), updated_at = ?25,
                             auto_gain_db = CASE WHEN gain_edited THEN auto_gain_db ELSE ?26 END
                          WHERE id = ?1",
@@ -847,5 +857,8 @@ fn mark_cues_edited(tx: &Transaction, track: TrackId) -> Result<()> {
 }
 
 mod playlists;
+mod tracks;
+
+pub use tracks::TrackEdit;
 #[cfg(test)]
 mod tests;

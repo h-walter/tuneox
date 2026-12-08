@@ -153,6 +153,8 @@ export interface AddFilesReport {
 }
 
 export const api = {
+  updateTracks: (ids: number[], changes: object) =>
+    run<{ updated: number }>("update_tracks", { ids, ...changes }),
   addFiles: (paths: string[]) => run<AddFilesReport>("add_files", { paths }),
   summary: () => run<Summary>("library_summary"),
   playlists: () =>

@@ -10,6 +10,7 @@ mod add_files;
 mod artwork;
 mod decks;
 mod devices;
+mod edit_tracks;
 mod import_rekordbox;
 mod library;
 mod playlists;
@@ -47,6 +48,7 @@ pub use devices::{
     Device, DeviceInput, ImportUsbTracks, ImportUsbTracksInput, ImportUsbTracksOutput, ListDevices,
     ListDevicesOutput, ReadUsbLibrary, ReadUsbLibraryOutput, UsbPlaylist,
 };
+pub use edit_tracks::{UpdateTracks, UpdateTracksInput, UpdateTracksOutput};
 pub use import_rekordbox::{ImportCounts, ImportRekordbox, ImportRekordboxInput, ImportReport};
 pub use library::{
     GetBeatGrid, GetBeatGridInput, GetBeatGridOutput, GetPlaylist, GetPlaylistInput,
@@ -294,6 +296,7 @@ registry![
     ImportRekordbox,
     AddFiles,
     AddFolder,
+    UpdateTracks,
     ListDevices,
     ReadUsbLibrary,
     ImportUsbTracks,

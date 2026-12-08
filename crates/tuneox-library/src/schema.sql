@@ -31,6 +31,8 @@ CREATE TABLE track (
     -- Set once the track's cues / gain are edited in TuneOx; re-imports then keep them.
     cues_edited   INTEGER NOT NULL DEFAULT 0,
     gain_edited   INTEGER NOT NULL DEFAULT 0,
+    -- Set once the track's tags (title, artist, …) are edited in TuneOx.
+    meta_edited   INTEGER NOT NULL DEFAULT 0,
     -- Folder holding this track's analysis files (ANLZ0000.DAT/.EXT/.2EX).
     analysis_dir  TEXT,
     created_at    INTEGER NOT NULL,

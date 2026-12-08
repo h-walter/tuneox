@@ -10,6 +10,7 @@ import {
   type UsbLibrary,
 } from "./api";
 import { formatLength, itemKey, matcher, reorderTarget, sortItems, toRow, type ColumnId, type Item, type Sort, type TrackRow } from "./model";
+import { EditTracks, type TrackChanges } from "./components/EditTracks";
 import { Sidebar, type PlaylistEdits, type View } from "./components/Sidebar";
 import { TrackTable } from "./components/TrackTable";
 import { TrackDetail } from "./components/TrackDetail";
@@ -362,6 +363,44 @@ export default function App() {
       return null; // third click: back to the view's own order
     });
 
+  // Editing tags of the selected tracks.
+  const [editing, setEditing] = useState<TrackRow[] | null>(null);
+  const [detailVersion, setDetailVersion] = useState(0);
+  const saveEdits = async (rows: TrackRow[], changes: TrackChanges) => {
+    setEditing(null);
+    const r = await attempt(api.updateTracks(rows.map((row) => row.id), changes));
+    if (!r) return;
+    setTracks((current) => {
+      const next = new Map(current);
+      for (const row of rows) {
+        const old = next.get(row.id);
+        if (old) next.set(row.id, toRow({ ...old, ...changes } as TrackRow));
+      }
+      return next;
+    });
+    setDetailVersion((v) => v + 1);
+  };
+  const selectedRows = () => {
+    const ids = new Set(base.filter((item) => selectedKeys.has(itemKey(item))).map((item) => item.row.id));
+    return [...ids].flatMap((id) => tracks.get(id) ?? []);
+  };
+  // ⌘I edits the selected tracks.
+  const editSelected = useRef(() => {});
+  editSelected.current = () => {
+    const rows = selectedRows();
+    if (rows.length > 0) setEditing(rows);
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.code !== "KeyI" || e.shiftKey || e.altKey) return;
+      if ((e.target as HTMLElement).closest("input, textarea")) return;
+      e.preventDefault();
+      editSelected.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   // Adding audio files and folders (dropped on the window or picked).
   const [adding, setAdding] = useState(false);
   const [dropping, setDropping] = useState(false);
@@ -468,6 +507,7 @@ export default function App() {
     ];
     if (onDevice) return items;
     items.push(
+      { label: `Edit info${plural}…`, onSelect: () => editSelected.current() },
       { label: `Add to playlist${plural}`, onSelect: () => {}, submenu: targets },
       { label: `New playlist from selection${plural}…`, onSelect: () => setAsk({ kind: "new", trackIds: chosen }) },
     );
@@ -675,11 +715,18 @@ export default function App() {
         {!empty && (
           <>
             <Splitter name="detail-w" axis="x" resizes="after" min={220} max={640} />
-            <TrackDetail trackId={selectedId} />
+            <TrackDetail
+              trackId={selectedId}
+              version={detailVersion}
+              onEdit={onDevice ? undefined : () => editSelected.current()}
+            />
           </>
         )}
       </div>
       {menu && <ContextMenu x={menu.x} y={menu.y} items={trackMenuItems()} onClose={closeMenu} />}
+      {editing && (
+        <EditTracks tracks={editing} onCancel={() => setEditing(null)} onSave={(changes) => saveEdits(editing, changes)} />
+      )}
       {addMenu && (
         <ContextMenu
           x={addMenu.x}
