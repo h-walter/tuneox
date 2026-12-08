@@ -163,7 +163,7 @@ export function TrackTable({
                     e.preventDefault(); // no text selection on Shift-click
                     e.currentTarget.closest<HTMLElement>(".table-body")?.focus();
                     const mods = { shift: e.shiftKey, toggle: e.altKey || e.metaKey };
-                    const keys = clickSelection(items, selectedKeys, anchor.current, virtual.index, mods);
+                    const keys = clickSelection(items.map(itemKey), selectedKeys, anchor.current, virtual.index, mods);
                     if (!mods.shift) anchor.current = virtual.index;
                     downAt.current = { x: e.clientX, y: e.clientY };
                     onSelect(row.id, keys);

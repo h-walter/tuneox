@@ -50,9 +50,9 @@ pub use library::{
 };
 pub use playlists::{
     AddToPlaylist, AddToPlaylistInput, CreatePlaylist, CreatePlaylistInput, DeletePlaylist,
-    DeletePlaylistInput, DeletePlaylistOutput, MovePlaylist, MovePlaylistInput, PlaylistTracks,
-    RemoveFromPlaylist, RemoveFromPlaylistInput, RenamePlaylist, RenamePlaylistInput,
-    ReorderPlaylist, ReorderPlaylistInput,
+    DeletePlaylistInput, DeletePlaylistOutput, MergePlaylists, MergePlaylistsInput, MovePlaylist,
+    MovePlaylistInput, PlaylistTracks, RemoveFromPlaylist, RemoveFromPlaylistInput, RenamePlaylist,
+    RenamePlaylistInput, ReorderPlaylist, ReorderPlaylistInput,
 };
 pub use saves::{Save, SaveFailure, Saver};
 pub use waveform::{GetWaveform, GetWaveformInput, GetWaveformOutput};
@@ -278,6 +278,7 @@ registry![
     AddToPlaylist,
     RemoveFromPlaylist,
     ReorderPlaylist,
+    MergePlaylists,
     SearchTracks,
     ListTracks,
     GetTrack,

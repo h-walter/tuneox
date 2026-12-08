@@ -158,6 +158,7 @@ export const api = {
     run<PlaylistTracks>("add_to_playlist", { id, track_ids: trackIds, position }),
   removeFromPlaylist: (id: number, positions: number[]) =>
     run<PlaylistTracks>("remove_from_playlist", { id, positions }),
+  mergePlaylists: (ids: number[], name: string) => run<PlaylistTracks>("merge_playlists", { ids, name }),
   reorderPlaylist: (id: number, positions: number[], to: number) =>
     run<PlaylistTracks>("reorder_playlist", { id, positions, to }),
   playlistTrackIds: (id: number) =>

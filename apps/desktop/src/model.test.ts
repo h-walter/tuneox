@@ -3,20 +3,21 @@ import { clickSelection, itemKey, reorderTarget, type Item, type TrackRow } from
 
 const items: Item[] = [10, 11, 12, 13, 10].map((id, i) => ({ row: { id } as TrackRow, position: i + 1 }));
 const keys = (s: Set<string>) => [...s].sort();
+const all = items.map(itemKey);
 const none = { shift: false, toggle: false };
 
 test("plain, shift and option clicks", () => {
-  expect(keys(clickSelection(items, new Set(), -1, 1, none))).toEqual(["11:2"]);
-  expect(keys(clickSelection(items, new Set(["11:2"]), 1, 3, { shift: true, toggle: false }))).toEqual([
+  expect(keys(clickSelection(all, new Set(), -1, 1, none))).toEqual(["11:2"]);
+  expect(keys(clickSelection(all, new Set(["11:2"]), 1, 3, { shift: true, toggle: false }))).toEqual([
     "11:2",
     "12:3",
     "13:4",
   ]);
-  const picked = clickSelection(items, new Set(["11:2"]), 1, 4, { shift: false, toggle: true });
+  const picked = clickSelection(all, new Set(["11:2"]), 1, 4, { shift: false, toggle: true });
   expect(keys(picked)).toEqual(["10:5", "11:2"]);
-  expect(keys(clickSelection(items, picked, 4, 4, { shift: false, toggle: true }))).toEqual(["11:2"]);
+  expect(keys(clickSelection(all, picked, 4, 4, { shift: false, toggle: true }))).toEqual(["11:2"]);
   // A plain click on a selected row keeps the group, for dragging it.
-  expect(keys(clickSelection(items, picked, 1, 1, none))).toEqual(keys(picked));
+  expect(keys(clickSelection(all, picked, 1, 1, none))).toEqual(keys(picked));
   expect(itemKey(items[0])).not.toBe(itemKey(items[4]));
 });
 

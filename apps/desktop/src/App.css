@@ -750,3 +750,79 @@ body.dragging-track [data-track-drop="playlist"]:hover,
 body.dragging-track [data-track-drop="row"]:hover {
   box-shadow: inset 0 2px 0 var(--accent);
 }
+
+.tree-item.open:not(.selected) {
+  color: #fff;
+}
+
+/* Name and confirm prompts */
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.dialog {
+  width: 360px;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel-raised);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+
+.dialog h2 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+
+.dialog p {
+  margin: 0 0 12px;
+  color: var(--muted);
+}
+
+.dialog input {
+  width: 100%;
+  height: 30px;
+  margin-bottom: 14px;
+  padding: 0 8px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--bg, #111);
+  color: inherit;
+  font: inherit;
+}
+
+.dialog-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.dialog-buttons button {
+  height: 28px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+}
+
+.dialog-buttons .primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+
+.dialog-buttons .danger {
+  border-color: #d9534f;
+  background: #d9534f;
+  color: #fff;
+}
+
+.sidebar:focus {
+  outline: none;
+}
