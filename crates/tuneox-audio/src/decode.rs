@@ -248,6 +248,91 @@ impl Layer3Header {
     }
 }
 
+/// What an audio file says about itself: tags, length and format. The
+/// title falls back to the file name. None if the file can't be read as audio.
+///
+/// ponytail: symphonia 0.6.1 parses a WAV's RIFF INFO tags but drops them, so
+/// WAVs get only the file name; read the INFO/`id3 ` chunks here if that matters.
+pub fn read_tags(path: &Path) -> Option<tuneox_core::TrackInfo> {
+    use symphonia::core::meta::StandardTag as T;
+    use tuneox_core::{FileType, MusicalKey, TrackInfo};
+
+    let file = File::open(path).ok()?;
+    let file_size = file.metadata().ok().map(|m| m.len());
+    let stream = MediaSourceStream::new(Box::new(file), Default::default());
+    let mut hint = Hint::new();
+    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+        hint.with_extension(ext);
+    }
+    let mut format = symphonia::default::get_probe()
+        .probe(
+            &hint,
+            stream,
+            FormatOptions::default(),
+            MetadataOptions::default(),
+        )
+        .ok()?;
+    let track = format.default_track(TrackType::Audio)?;
+    let audio = track.codec_params.as_ref().and_then(|p| p.audio()).cloned();
+    let sample_rate = audio.as_ref().and_then(|a| a.sample_rate);
+    let duration_secs = match (track.num_frames, sample_rate) {
+        (Some(frames), Some(rate)) if rate > 0 => Some(frames as f64 / rate as f64),
+        _ => None,
+    };
+    let path_text = path.to_string_lossy().into_owned();
+    let mut info = TrackInfo {
+        title: path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        file_type: FileType::from_extension(&path_text),
+        sample_rate,
+        bit_depth: audio
+            .as_ref()
+            .and_then(|a| a.bits_per_sample)
+            .map(|b| b as u16),
+        bitrate: match (file_size, duration_secs) {
+            (Some(bytes), Some(secs)) if secs > 0.0 => {
+                Some((bytes as f64 * 8.0 / secs / 1000.0).round() as u32)
+            }
+            _ => None,
+        },
+        file_size,
+        duration_secs,
+        path: path_text,
+        ..Default::default()
+    };
+
+    let mut metadata = format.metadata();
+    if let Some(revision) = metadata.skip_to_latest() {
+        let text = |s: &std::sync::Arc<String>| {
+            let s = s.trim();
+            (!s.is_empty()).then(|| s.to_string())
+        };
+        for tag in &revision.media.tags {
+            match &tag.std {
+                Some(T::TrackTitle(s)) => {
+                    if let Some(s) = text(s) {
+                        info.title = s;
+                    }
+                }
+                Some(T::Artist(s)) => info.artist = text(s),
+                Some(T::Album(s)) => info.album = text(s),
+                Some(T::Genre(s)) => info.genre = text(s),
+                Some(T::Label(s)) => info.label = text(s),
+                Some(T::Remixer(s)) => info.remixer = text(s),
+                Some(T::Comment(s)) => info.comment = text(s),
+                Some(T::InitialKey(s)) => info.key = MusicalKey::parse(s.trim()),
+                Some(T::Bpm(bpm)) if *bpm > 0 => info.bpm = Some(*bpm as f64),
+                Some(T::TrackNumber(n)) => info.track_number = u32::try_from(*n).ok(),
+                Some(T::RecordingYear(y) | T::ReleaseYear(y)) => info.year = info.year.or(Some(*y)),
+                _ => {}
+            }
+        }
+    }
+    Some(info)
+}
+
 /// The picture embedded in an audio file's tags, front cover first:
 /// `(media type, image bytes)`. None if the file has none or can't be read.
 pub fn embedded_artwork(path: &Path) -> Option<(Option<String>, Vec<u8>)> {

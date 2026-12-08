@@ -478,6 +478,22 @@ pub struct Import<'a> {
 }
 
 impl Import<'_> {
+    /// The track with this file path, if the library has one.
+    pub fn track_at(&self, path: &str) -> Result<Option<TrackId>> {
+        Ok(self
+            .tx
+            .prepare_cached("SELECT id FROM track WHERE path = ?1")?
+            .query_row([path], |r| r.get(0))
+            .optional()?)
+    }
+
+    /// Today's local date, `YYYY-MM-DD`.
+    pub fn today(&self) -> Result<String> {
+        Ok(self
+            .tx
+            .query_row("SELECT date('now', 'localtime')", [], |r| r.get(0))?)
+    }
+
     /// Inserts or updates a track by its source ID. A track whose file path
     /// is already in the library is merged with it rather than duplicated.
     pub fn upsert_track(
