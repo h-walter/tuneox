@@ -88,6 +88,7 @@ export const TRACK_COLORS: Record<TrackColor, string> = {
 
 export type ColumnId =
   | "position"
+  | "artwork"
   | "preview"
   | "title"
   | "artist"
@@ -115,6 +116,7 @@ export interface Column {
 
 export const COLUMNS: Column[] = [
   { id: "position", label: "#", width: "40px", min: 40, drop: 5, align: "right" },
+  { id: "artwork", label: "", width: "20px", min: 20, drop: 4.2, sortable: false },
   { id: "preview", label: "Preview", width: "116px", min: 116, drop: 4.5, sortable: false },
   { id: "title", label: "Title", width: "minmax(140px, 3fr)", min: 140 },
   { id: "artist", label: "Artist", width: "minmax(110px, 2fr)", min: 110 },
@@ -167,6 +169,7 @@ function sortValue(item: Item, column: ColumnId): Value {
   switch (column) {
     case "position":
       return item.position;
+    case "artwork":
     case "preview":
       return null;
     case "title":

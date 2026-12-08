@@ -1,6 +1,7 @@
 // One deck's track information row, overview and function row
 // (research/rekordbox-decks.md §1.3).
 
+import { Artwork } from "../Artwork";
 import { useEffect, useRef, useState } from "react";
 import * as act from "../../decks/actions";
 import { formatBeats } from "../../decks/grid";
@@ -35,6 +36,7 @@ function InfoRow({ deck, state }: { deck: DeckId; state: DeckState }) {
   return (
     <div className="deck-info">
       <span className="deck-badge">{deckLetter(deck)}</span>
+      {loaded && <Artwork trackId={state.track_id} className="deck-art" />}
       <div className="deck-title">
         {loaded ? (
           <>

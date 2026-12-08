@@ -248,6 +248,33 @@ impl Layer3Header {
     }
 }
 
+/// The picture embedded in an audio file's tags, front cover first:
+/// `(media type, image bytes)`. None if the file has none or can't be read.
+pub fn embedded_artwork(path: &Path) -> Option<(Option<String>, Vec<u8>)> {
+    let file = File::open(path).ok()?;
+    let stream = MediaSourceStream::new(Box::new(file), Default::default());
+    let mut hint = Hint::new();
+    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+        hint.with_extension(ext);
+    }
+    let mut format = symphonia::default::get_probe()
+        .probe(
+            &hint,
+            stream,
+            FormatOptions::default(),
+            MetadataOptions::default(),
+        )
+        .ok()?;
+    let mut metadata = format.metadata();
+    let revision = metadata.skip_to_latest()?;
+    let visuals = &revision.media.visuals;
+    let front = visuals
+        .iter()
+        .find(|v| v.usage == Some(symphonia::core::meta::StandardVisualKey::FrontCover))
+        .or(visuals.first())?;
+    Some((front.media_type.clone(), front.data.to_vec()))
+}
+
 #[cfg(test)]
 mod lead_in_tests {
     use super::info_frame_lead_in;
