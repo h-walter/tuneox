@@ -273,6 +273,7 @@ fn migrates_a_version_1_library() {
             .filter(|l| {
                 !l.contains("auto_gain_db")
                     && !l.contains("trashed_at")
+                    && !l.contains("stale ")
                     && !l.contains("_edited")
                     && !l.trim_start().starts_with("edited ")
             })

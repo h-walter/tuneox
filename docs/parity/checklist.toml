@@ -89,6 +89,7 @@ feature = "Missing/removed analysis on re-import marks the grid stale instead of
 rekordbox = "rekordbox re-analysis replaces the grid"
 priority = "P1"
 tests = ["reimport_without_analysis_marks_grid_stale"]
+notes = "Schema 8: beat_grid.stale. On re-import, a track whose rekordbox analysis is now missing, unreadable or empty keeps its old grid, flagged stale, counted in stale_beat_grids and warned about; get_beat_grid returns stale. A fresh rekordbox grid or TuneOx's own analysis replaces it and clears the flag. Grids TuneOx made itself are never flagged. Not yet shown in the UI."
 
 [[item]]
 id = "I09"

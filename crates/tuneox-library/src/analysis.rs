@@ -75,7 +75,10 @@ impl Library {
         }
         if let Some((bpm, grid)) = tempo {
             let added = tx.execute(
-                "INSERT OR IGNORE INTO beat_grid (track_id, beats) VALUES (?1, ?2)",
+                // A stale rekordbox grid gives way to TuneOx's own.
+                "INSERT INTO beat_grid (track_id, beats) VALUES (?1, ?2)
+                 ON CONFLICT (track_id) DO UPDATE SET beats = excluded.beats, stale = 0
+                 WHERE stale",
                 params![track, grid.to_bytes()],
             )?;
             if added > 0 {

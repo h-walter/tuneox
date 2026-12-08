@@ -10,7 +10,7 @@ use tuneox_core::{
 };
 
 const SCHEMA: &str = include_str!("schema.sql");
-const SCHEMA_VERSION: i64 = 7;
+const SCHEMA_VERSION: i64 = 8;
 
 /// Upgrades from each older schema version: `MIGRATIONS[n]` takes a library
 /// from version n + 1 to n + 2. New libraries get `schema.sql` directly.
@@ -49,6 +49,8 @@ const MIGRATIONS: &[&str] = &[
          rgb_detail         BLOB,
          blue_detail        BLOB
      );",
+    // 7 → 8: a beat grid whose rekordbox analysis went away on re-import.
+    "ALTER TABLE beat_grid ADD COLUMN stale INTEGER NOT NULL DEFAULT 0;",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -273,6 +275,19 @@ impl Library {
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Whether the track's beat grid is stale (see `Import::mark_grid_stale`).
+    pub fn grid_stale(&self, track: TrackId) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT stale FROM beat_grid WHERE track_id = ?1",
+                [track],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or(false))
     }
 
     pub fn beat_grid(&self, track: TrackId) -> Result<Option<BeatGrid>> {
@@ -702,6 +717,21 @@ impl Import<'_> {
             ])?;
         }
         Ok(true)
+    }
+
+    /// Flags the track's beat grid as stale: it came from rekordbox analysis
+    /// that is now missing, unreadable or empty. The grid is kept (it's
+    /// usually still close) until a fresh one replaces it. Returns whether a
+    /// grid was newly flagged.
+    pub fn mark_grid_stale(&self, track: TrackId) -> Result<bool> {
+        Ok(self
+            .tx
+            .prepare_cached(
+                "UPDATE beat_grid SET stale = 1 WHERE track_id = ?1 AND NOT stale
+                 AND (SELECT analysis_dir FROM track WHERE id = ?1) IS NOT NULL",
+            )?
+            .execute([track])?
+            > 0)
     }
 
     pub fn set_beat_grid(&self, track: TrackId, grid: &BeatGrid) -> Result<()> {
