@@ -1,6 +1,6 @@
 # USB export: one stick, any player
 
-Status, 2026-12-08: the stick reader (U08) and the Device Library export (`export_usb`, "Export to USB…") are built; the export is checked on an XDJ-RX3 (browse, sort, deck title, waveform, cues, beat grid). Playlist editing on any stick is built (sidebar and track menu; moving playlists on a stick has no UI yet): `export.pdb` is patched in place, rewriting only the tables an edit touches, so rekordbox-written sticks keep their history and artwork. OneLibrary is not updated by these edits yet. OneLibrary, the merged reader, bring-home and `stick.json` bookkeeping are not.
+Status, 2026-12-08: the stick reader (U08) and the Device Library export (`export_usb`, "Export to USB…") are built; the export is checked on an XDJ-RX3 (browse, sort, deck title, waveform, cues, beat grid). Playlist editing on any stick is built (sidebar and track menu; moving playlists on a stick has no UI yet): `export.pdb` is patched in place, rewriting only the tables an edit touches, so rekordbox-written sticks keep their history and artwork. The merged reader is built: a stick shows one track list and one playlist tree from both `export.pdb` and `exportLibrary.db` (tracks matched by path; a playlist with the same name but different tracks shows twice, the OneLibrary one as "Name (newer players)"); a OneLibrary-only stick opens too. Playlists only in OneLibrary are read-only for now. Not built yet: the OneLibrary writer (export and edits don't update it), bring-home and `stick.json` bookkeeping.
 
 ## The goal
 

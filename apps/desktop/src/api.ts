@@ -136,7 +136,11 @@ export interface UsbPlaylist {
   name: string;
   is_folder: boolean;
   track_ids: number[];
+  /** Which of the stick's libraries it's in: both, or only the older/newer players' one. */
+  format: UsbFormat;
 }
+
+export type UsbFormat = "both" | "device_library" | "onelibrary";
 
 /** A play history the players recorded on a stick ("HISTORY 001", …). */
 export interface UsbHistory {
@@ -144,6 +148,7 @@ export interface UsbHistory {
   name: string;
   /** In play order. */
   track_ids: number[];
+  format: UsbFormat;
 }
 
 /** A stick's tracks (ids are the stick's own, not library ids), playlists and histories. */

@@ -1,9 +1,10 @@
 //! USB sticks exported by rekordbox: find them, browse them, and bring a
 //! track into the library so a deck can play it.
 //!
-//! Sticks are only read here. Browsing reads the Device Library
-//! (`PIONEER/rekordbox/export.pdb`), which every export from rekordbox 5 to
-//! 7.3 writes and which isn't encrypted.
+//! Sticks are only read here. Browsing reads both libraries a stick can
+//! hold and shows them as one: the Device Library
+//! (`PIONEER/rekordbox/export.pdb`, rekordbox 5 to 7) and OneLibrary
+//! (`PIONEER/rekordbox/exportLibrary.db`, encrypted, for newer players).
 
 use std::path::{Path, PathBuf};
 
@@ -11,6 +12,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tuneox_core::{Cue, FileType, MusicalKey, Track, TrackColor, TrackId, TrackInfo};
 use tuneox_pioneer::anlz::AnlzFile;
+use tuneox_pioneer::onelibrary;
 use tuneox_pioneer::pdb::{self, PdbTrack};
 
 use crate::{Command, Context, Effect, Error, NoInput, Result};
@@ -111,6 +113,21 @@ pub struct UsbPlaylist {
     pub is_folder: bool,
     /// Stick track IDs, in playlist order.
     pub track_ids: Vec<u32>,
+    pub format: UsbFormat,
+}
+
+/// Which of the stick's two libraries something is in. Only playlists in
+/// the Device Library can be edited for now.
+#[derive(Debug, Clone, Copy, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum UsbFormat {
+    /// Both libraries, the same.
+    Both,
+    /// Only `export.pdb` (older players).
+    DeviceLibrary,
+    /// Only `exportLibrary.db` (newer players: CDJ-3000 3.30+, XDJ-AZ,
+    /// OPUS-QUAD, OMNIS-DUO).
+    OneLibrary,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -131,6 +148,7 @@ pub struct UsbHistory {
     pub name: String,
     /// Stick track IDs, in play order.
     pub track_ids: Vec<u32>,
+    pub format: UsbFormat,
 }
 
 pub struct ReadUsbLibrary;
@@ -144,7 +162,16 @@ impl Command for ReadUsbLibrary {
 
     fn run(_: &mut Context, input: DeviceInput) -> Result<ReadUsbLibraryOutput> {
         let root = Path::new(&input.path);
-        let lib = read_stick(root)?;
+        let onelibrary::Merged {
+            library: lib,
+            playlists: in_pl,
+            histories: in_h,
+        } = read_both(root)?;
+        let format = |m: &std::collections::HashMap<u32, onelibrary::Found>, id| match m.get(&id) {
+            Some(onelibrary::Found::OneLibrary) => UsbFormat::OneLibrary,
+            Some(onelibrary::Found::DeviceLibrary) => UsbFormat::DeviceLibrary,
+            _ => UsbFormat::Both,
+        };
         Ok(ReadUsbLibraryOutput {
             name: root
                 .file_name()
@@ -162,6 +189,7 @@ impl Command for ReadUsbLibrary {
                 .playlists
                 .into_iter()
                 .map(|p| UsbPlaylist {
+                    format: format(&in_pl, p.id),
                     id: p.id,
                     parent_id: (p.parent_id != 0).then_some(p.parent_id),
                     name: p.name,
@@ -173,6 +201,7 @@ impl Command for ReadUsbLibrary {
                 .histories
                 .into_iter()
                 .map(|h| UsbHistory {
+                    format: format(&in_h, h.id),
                     id: h.id,
                     name: h.name,
                     track_ids: h.track_ids,
@@ -183,14 +212,44 @@ impl Command for ReadUsbLibrary {
 }
 
 pub(crate) fn read_stick(root: &Path) -> Result<pdb::DeviceLibrary> {
-    let file = root.join(DEVICE_LIBRARY);
-    if !file.is_file() {
+    read_both(root).map(|m| m.library)
+}
+
+/// Reads both libraries on a stick and merges them into one view: the
+/// Device Library (`export.pdb`, older players) and OneLibrary
+/// (`exportLibrary.db`, newer players). Either may be missing; OneLibrary is
+/// skipped (with a log line) when this build has no key for it or it won't
+/// open, as long as there's a Device Library to show.
+pub(crate) fn read_both(root: &Path) -> Result<onelibrary::Merged> {
+    let pdb_file = root.join(DEVICE_LIBRARY);
+    let one_file = root.join(ONELIBRARY);
+    let device = pdb_file
+        .is_file()
+        .then(|| pdb::read(&pdb_file))
+        .transpose()
+        .map_err(|e| Error::InvalidInput(format!("{}: {e}", pdb_file.display())))?;
+    let one = match one_file.is_file().then(|| onelibrary::read(&one_file)) {
+        Some(Ok(lib)) => Some(lib),
+        Some(Err(e)) if device.is_some() => {
+            eprintln!(
+                "{}: {e}; showing the Device Library only",
+                one_file.display()
+            );
+            None
+        }
+        Some(Err(e)) => return Err(Error::InvalidInput(format!("{}: {e}", one_file.display()))),
+        None => None,
+    };
+    if device.is_none() && one.is_none() {
         return Err(Error::NotFound(format!(
-            "{} (no Device Library on this drive)",
-            file.display()
+            "{} (no rekordbox library on this drive)",
+            root.display()
         )));
     }
-    pdb::read(&file).map_err(|e| Error::InvalidInput(format!("{}: {e}", file.display())))
+    Ok(onelibrary::merge(
+        device.unwrap_or_default(),
+        one.unwrap_or_default(),
+    ))
 }
 
 /// A path stored on the stick (`/Contents/…`) as a path on this computer.
@@ -391,6 +450,55 @@ mod tests {
     use super::*;
 
     /// A real stick copied to `.re/fixtures/` (never committed); skipped when absent.
+    #[test]
+    fn real_sticks_show_both_libraries_as_one() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.re/fixtures");
+        let Ok(dir) = std::fs::read_dir(&root) else {
+            return;
+        };
+        let mut ctx = Context::new(tuneox_library::Library::open_in_memory().unwrap(), None);
+        for stick in dir.flatten().map(|e| e.path()) {
+            let Ok(out) = ReadUsbLibrary::run(
+                &mut ctx,
+                DeviceInput {
+                    path: stick.display().to_string(),
+                },
+            ) else {
+                continue;
+            };
+            let ids: std::collections::HashSet<_> =
+                out.tracks.iter().map(|t| t.id as u32).collect();
+            let paths: std::collections::HashSet<_> =
+                out.tracks.iter().map(|t| &t.info.path).collect();
+            assert_eq!(ids.len(), out.tracks.len(), "{}", stick.display());
+            assert_eq!(
+                paths.len(),
+                out.tracks.len(),
+                "one track per file: {}",
+                stick.display()
+            );
+            for l in out
+                .playlists
+                .iter()
+                .map(|p| &p.track_ids)
+                .chain(out.histories.iter().map(|h| &h.track_ids))
+            {
+                assert!(l.iter().all(|t| ids.contains(t)), "{}", stick.display());
+            }
+            let count =
+                |f: fn(&UsbFormat) -> bool| out.playlists.iter().filter(|p| f(&p.format)).count();
+            eprintln!(
+                "{}: {} tracks, playlists both/old-only/new-only {}/{}/{}, {} histories",
+                out.name,
+                out.tracks.len(),
+                count(|f| matches!(f, UsbFormat::Both)),
+                count(|f| matches!(f, UsbFormat::DeviceLibrary)),
+                count(|f| matches!(f, UsbFormat::OneLibrary)),
+                out.histories.len()
+            );
+        }
+    }
+
     #[test]
     fn browses_and_imports_a_real_stick_if_present() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.re/fixtures");
