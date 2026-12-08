@@ -89,6 +89,9 @@ fn save_undo(root: &Path, data: &[u8], one: Option<&[u8]>) -> Result<()> {
         std::fs::write(root.join(UNDO_DIR).join(format!("{next}.db")), one)?;
     }
     std::fs::write(root.join(UNDO_DIR).join(format!("{next}.pdb")), data)?;
+    for ext in ["pdb", "db"] {
+        remove_apple_double(root, &format!("/{UNDO_DIR}/{next}.{ext}"));
+    }
     let excess = (files.len() + 1).saturating_sub(UNDO_KEEP as usize);
     for (_, old) in &files[..excess] {
         let _ = std::fs::remove_file(old);
