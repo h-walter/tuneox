@@ -960,3 +960,47 @@ body.dragging-track .tree-drop-new:hover {
   justify-content: space-between;
   gap: 8px;
 }
+
+/* Edit info */
+.dialog.edit-tracks {
+  width: 480px;
+}
+
+.edit-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 12px;
+  margin-bottom: 14px;
+}
+
+.edit-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.edit-grid label.wide {
+  grid-column: 1 / -1;
+}
+
+.edit-grid input {
+  height: 28px;
+  margin: 0;
+  border-color: var(--border);
+}
+
+.edit-grid input:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.edit-problem {
+  color: #e5736f !important;
+}
+
+.detail-edit {
+  float: right;
+  margin: 2px 0 0 8px;
+}

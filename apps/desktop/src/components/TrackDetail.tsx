@@ -7,7 +7,16 @@ import { camelot, formatDuration, formatPosition } from "../model";
 /** Waits for a deck's cue or A-GAIN edit to reach the library before reading it again. */
 const EDIT_SETTLE_MS = 300;
 
-export function TrackDetail({ trackId }: { trackId: number | null }) {
+export function TrackDetail({
+  trackId,
+  version,
+  onEdit,
+}: {
+  trackId: number | null;
+  /** Bumped when the track's tags change, to read them again. */
+  version?: number;
+  onEdit?: () => void;
+}) {
   const [details, setDetails] = useState<TrackDetails | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Cue and A-GAIN edits made on a deck holding this track change what the
@@ -39,7 +48,7 @@ export function TrackDetail({ trackId }: { trackId: number | null }) {
       current = false;
       clearTimeout(timer);
     };
-  }, [trackId, edits]);
+  }, [trackId, edits, version]);
 
   if (trackId == null) {
     return <aside className="detail detail-empty">Select a track to see its cues and beat grid.</aside>;
@@ -68,6 +77,11 @@ export function TrackDetail({ trackId }: { trackId: number | null }) {
   return (
     <aside className="detail">
       <Artwork trackId={track.id} className="detail-art" />
+      {onEdit && (
+        <button className="link-button detail-edit" onClick={onEdit} title="Edit title, artist, genre… (⌘I)">
+          Edit
+        </button>
+      )}
       <div className="detail-title">{track.title}</div>
       <div className="detail-artist">{track.artist ?? "Unknown artist"}</div>
       {track.album && <div className="detail-album">{track.album}</div>}

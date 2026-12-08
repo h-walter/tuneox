@@ -632,3 +632,61 @@ fn reimport_keeps_playlists_edited_or_deleted_in_tuneox() {
     assert_eq!(third[0], crate::PlaylistUpsert::Deleted);
     assert_eq!(lib.playlists().unwrap().len(), 0);
 }
+
+#[test]
+fn reimport_keeps_tags_edited_in_tuneox() {
+    let mut lib = Library::open_in_memory().unwrap();
+    let import = lib.import("rekordbox", "db1").unwrap();
+    let a = import
+        .upsert_track("1", &track("/m/a.mp3", "A", "Old", 120.0, "C"), None)
+        .unwrap()
+        .id;
+    let b = import
+        .upsert_track("2", &track("/m/b.mp3", "B", "Old", 120.0, "C"), None)
+        .unwrap()
+        .id;
+    import.commit().unwrap();
+
+    let edit = crate::TrackEdit {
+        artist: Some(Some(" New ".into())),
+        genre: Some(Some("Techno".into())),
+        year: Some(Some(2024)),
+        ..Default::default()
+    };
+    assert_eq!(lib.update_tracks(&[a], &edit).unwrap(), 1);
+    let cleared = crate::TrackEdit {
+        artist: Some(None),
+        ..Default::default()
+    };
+    lib.update_tracks(&[b], &cleared).unwrap();
+    assert!(
+        lib.update_tracks(
+            &[a],
+            &crate::TrackEdit {
+                title: Some(" ".into()),
+                ..Default::default()
+            }
+        )
+        .is_err(),
+        "a title can't be blank"
+    );
+    assert!(
+        lib.update_tracks(&[a, 999], &edit).is_err(),
+        "unknown track"
+    );
+
+    // rekordbox still has the old tags; the edits win.
+    let import = lib.import("rekordbox", "db1").unwrap();
+    import
+        .upsert_track("1", &track("/m/a.mp3", "A2", "Old", 120.0, "C"), None)
+        .unwrap();
+    import
+        .upsert_track("2", &track("/m/b.mp3", "B2", "Old", 120.0, "C"), None)
+        .unwrap();
+    import.commit().unwrap();
+    let a = lib.track(a).unwrap().unwrap().info;
+    assert_eq!((a.title.as_str(), a.artist.as_deref()), ("A", Some("New")));
+    assert_eq!((a.genre.as_deref(), a.year), (Some("Techno"), Some(2024)));
+    let b = lib.track(b).unwrap().unwrap().info;
+    assert_eq!((b.title.as_str(), b.artist), ("B", None));
+}
