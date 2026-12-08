@@ -10,8 +10,10 @@ mod add_files;
 mod analysis;
 mod artwork;
 mod decks;
+mod device_playlists;
 mod devices;
 mod edit_tracks;
+mod export_usb;
 mod import_rekordbox;
 mod library;
 mod playlists;
@@ -50,11 +52,13 @@ pub use decks::{
     PlayerSetQuantizeValueInput, PlayerSetSyncPhase, PlayerSetSyncPhaseInput, PreviewPlay,
     PreviewPlayInput, PreviewStop, ScrubActionInput, SyncType,
 };
+pub use device_playlists::*;
 pub use devices::{
     Device, DeviceInput, ImportUsbTracks, ImportUsbTracksInput, ImportUsbTracksOutput, ListDevices,
     ListDevicesOutput, ReadUsbLibrary, ReadUsbLibraryOutput, UsbPlaylist,
 };
 pub use edit_tracks::{UpdateTracks, UpdateTracksInput, UpdateTracksOutput};
+pub use export_usb::{ExportUsb, ExportUsbInput, ExportUsbOutput};
 pub use import_rekordbox::{ImportCounts, ImportRekordbox, ImportRekordboxInput, ImportReport};
 pub use library::{
     GetBeatGrid, GetBeatGridInput, GetBeatGridOutput, GetPlaylist, GetPlaylistInput,
@@ -326,6 +330,13 @@ registry![
     ListDevices,
     ReadUsbLibrary,
     ImportUsbTracks,
+    ExportUsb,
+    CreateDevicePlaylist,
+    RenameDevicePlaylist,
+    MoveDevicePlaylist,
+    DeleteDevicePlaylist,
+    AddToDevicePlaylist,
+    RemoveFromDevicePlaylist,
     DeckLoad,
     DeckPlay,
     DeckPause,

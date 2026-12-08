@@ -1,0 +1,665 @@
+//! Export to a USB stick for older Pioneer players (Device Library:
+//! `export.pdb` + `exportExt.pdb`), such as the XDJ-RX3, CDJ-3000 and
+//! CDJ-2000NXS2. Design: docs/specs/usb-export.md.
+//!
+//! The TuneOx library is the source of truth: each export rewrites the stick's
+//! databases in full from it. Audio and analysis files are copied first and
+//! the databases last, so a stick pulled mid-export never lists files that
+//! aren't there. Anything replaced (a rekordbox-written library, or an older
+//! OneLibrary that would now be out of date) is moved to
+//! `PIONEER/TuneOx/backup-<time>/`, never deleted.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use tuneox_core::{PlaylistId, PlaylistKind, Track, TrackColor, TrackId};
+use tuneox_pioneer::anlz::AnlzFile;
+use tuneox_pioneer::pdb::{DeviceLibrary, PdbPlaylist, PdbTrack};
+use tuneox_pioneer::pdb_write;
+
+use crate::{Command, Context, Effect, Error, Result};
+
+pub(crate) const REKORDBOX_DIR: &str = "PIONEER/rekordbox";
+pub(crate) const MARKER: &str = "PIONEER/TuneOx/stick.json";
+/// Database files on a stick that an export replaces.
+const DATABASES: [&str; 4] = [
+    "export.pdb",
+    "exportExt.pdb",
+    "exportLibrary.db",
+    "exportSyncCore.db",
+];
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExportUsbInput {
+    /// The stick's mount path (from `list_devices`), or any folder.
+    pub path: String,
+    /// Playlists (or folders, with everything in them) to put on the stick.
+    /// Omit for every playlist.
+    #[serde(default)]
+    pub playlist_ids: Option<Vec<PlaylistId>>,
+    /// Replace a library on the stick that TuneOx didn't write (e.g. one from
+    /// rekordbox). It's moved to `PIONEER/TuneOx/backup-<time>/` first.
+    #[serde(default)]
+    pub replace_existing: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ExportUsbOutput {
+    pub tracks: usize,
+    pub playlists: usize,
+    /// Audio files copied this time; the rest were already on the stick.
+    pub audio_copied: usize,
+    pub bytes_copied: u64,
+    /// Tracks with analysis files (beat grid, waveform, cues) on the stick.
+    pub analysed: usize,
+    /// Tracks left out because their audio file is missing.
+    pub missing: Vec<String>,
+    /// Where replaced files were moved, if any were.
+    pub backup: Option<String>,
+}
+
+pub struct ExportUsb;
+
+impl Command for ExportUsb {
+    const NAME: &'static str = "export_usb";
+    const DESCRIPTION: &'static str = "Exports playlists to a USB stick (or folder) as a Device Library, the format the XDJ-RX3, XDJ-XZ, CDJ-3000, CDJ-2000NXS2 and older players read: audio under /Contents, analysis files under /PIONEER/USBANLZ, and PIONEER/rekordbox/export.pdb. Rewrites the stick's library from TuneOx's each time and copies only audio that isn't there yet. Refuses to replace a library TuneOx didn't write unless replace_existing is set; replaced files are backed up on the stick.";
+    const EFFECT: Effect = Effect::Edit;
+    type Input = ExportUsbInput;
+    type Output = ExportUsbOutput;
+
+    fn run(ctx: &mut Context, input: ExportUsbInput) -> Result<ExportUsbOutput> {
+        let root = PathBuf::from(&input.path);
+        if !root.is_dir() {
+            return Err(Error::NotFound(input.path));
+        }
+        let ours = root.join(MARKER).is_file();
+        let existing: Vec<&str> = DATABASES
+            .into_iter()
+            .filter(|f| root.join(REKORDBOX_DIR).join(f).is_file())
+            .collect();
+        if !ours && !existing.is_empty() && !input.replace_existing {
+            return Err(Error::InvalidInput(format!(
+                "{} already has a library that TuneOx didn't write ({}). Export with replace_existing to replace it; it will be backed up on the stick first.",
+                input.path,
+                existing.join(", ")
+            )));
+        }
+
+        // Which playlists: the chosen ones, everything inside them, and the
+        // folders above them so the tree keeps its shape.
+        let all = ctx.library.playlists()?;
+        let chosen: HashSet<PlaylistId> = match &input.playlist_ids {
+            None => all.iter().map(|p| p.id).collect(),
+            Some(ids) => {
+                // `all` lists parents before children, so one pass down
+                // collects everything inside the chosen ones.
+                let mut set: HashSet<_> = ids.iter().copied().collect();
+                for p in &all {
+                    if p.parent_id.is_some_and(|parent| set.contains(&parent)) {
+                        set.insert(p.id);
+                    }
+                }
+                let parent_of: HashMap<_, _> = all
+                    .iter()
+                    .filter_map(|p| Some((p.id, p.parent_id?)))
+                    .collect();
+                for id in ids {
+                    let mut at = *id;
+                    while let Some(&parent) = parent_of.get(&at) {
+                        set.insert(parent);
+                        at = parent;
+                    }
+                }
+                set
+            }
+        };
+        if let Some(ids) = &input.playlist_ids
+            && let Some(id) = ids.iter().find(|id| !all.iter().any(|p| p.id == **id))
+        {
+            return Err(Error::NotFound(format!("playlist {id}")));
+        }
+
+        let mut out = ExportUsbOutput {
+            tracks: 0,
+            playlists: 0,
+            audio_copied: 0,
+            bytes_copied: 0,
+            analysed: 0,
+            missing: Vec::new(),
+            backup: None,
+        };
+        let mut stick_ids: HashMap<TrackId, u32> = HashMap::new();
+        let mut tracks = Vec::new();
+        let mut used_paths = HashSet::new();
+        let mut playlists = Vec::new();
+        let playlist_ids: HashMap<PlaylistId, u32> = all
+            .iter()
+            .filter(|p| chosen.contains(&p.id))
+            .zip(1..)
+            .map(|(p, n)| (p.id, n))
+            .collect();
+
+        let mut total = 0;
+        for p in all
+            .iter()
+            .filter(|p| chosen.contains(&p.id) && p.kind != PlaylistKind::Folder)
+        {
+            total += ctx.library.playlist_tracks(p.id)?.len() as u64;
+        }
+        let mut done = 0;
+        for p in all.iter().filter(|p| chosen.contains(&p.id)) {
+            let mut track_ids = Vec::new();
+            if p.kind != PlaylistKind::Folder {
+                for id in ctx.library.playlist_tracks(p.id)? {
+                    ctx.progress("copying tracks", done, total);
+                    done += 1;
+                    if let Some(&stick) = stick_ids.get(&id) {
+                        track_ids.push(stick);
+                        continue;
+                    }
+                    let Some(track) = ctx.library.track(id)? else {
+                        continue;
+                    };
+                    if !Path::new(&track.info.path).is_file() {
+                        out.missing.push(track.info.path.clone());
+                        stick_ids.insert(id, 0);
+                        continue;
+                    }
+                    let stick_id = tracks.len() as u32 + 1;
+                    let dest = stick_path(&track, &mut used_paths);
+                    let copied =
+                        copy_if_changed(Path::new(&track.info.path), &on_stick(&root, &dest))?;
+                    if let Some(bytes) = copied {
+                        out.audio_copied += 1;
+                        out.bytes_copied += bytes;
+                    }
+                    let analysis = ctx
+                        .library
+                        .analysis_dir(id)?
+                        .and_then(|dir| copy_analysis(Path::new(&dir), &root, &dest).transpose())
+                        .transpose()?;
+                    out.analysed += analysis.is_some() as usize;
+                    tracks.push(pdb_track(stick_id, &track, dest, analysis));
+                    stick_ids.insert(id, stick_id);
+                    track_ids.push(stick_id);
+                }
+                track_ids.retain(|&t| t != 0);
+            }
+            playlists.push(PdbPlaylist {
+                id: playlist_ids[&p.id],
+                parent_id: p
+                    .parent_id
+                    .and_then(|id| playlist_ids.get(&id).copied())
+                    .unwrap_or(0),
+                sort_order: p.position,
+                name: p.name.clone(),
+                is_folder: p.kind == PlaylistKind::Folder,
+                track_ids,
+            });
+        }
+        out.tracks = tracks.len();
+        out.playlists = playlists.len();
+
+        ctx.progress("writing the stick's library", total, total);
+        // Databases last. Move what's being replaced aside first.
+        let db_dir = root.join(REKORDBOX_DIR);
+        std::fs::create_dir_all(&db_dir)?;
+        // ponytail: a stick TuneOx wrote is trusted as TuneOx's; if rekordbox
+        // later re-exported to it, that's replaced without a backup. Compare
+        // the databases with the marker's record once stick.json lists them.
+        if !ours && !existing.is_empty() {
+            let backup = root.join(format!("PIONEER/TuneOx/backup-{}", timestamp()));
+            std::fs::create_dir_all(&backup)?;
+            for f in &existing {
+                // OneLibrary files are only moved when TuneOx didn't write
+                // them: TuneOx doesn't write OneLibrary yet, so any there is
+                // older than this export and would show newer players (and a
+                // CDJ-3000 on firmware 3.30+) an out-of-date library.
+                std::fs::rename(db_dir.join(f), backup.join(f))?;
+            }
+            out.backup = Some(backup.display().to_string());
+        }
+        let written: Vec<String> = tracks
+            .iter()
+            .flat_map(|t| [Some(t.path.clone()), t.analysis_path.clone()])
+            .flatten()
+            .collect();
+        let lib = DeviceLibrary { tracks, playlists };
+        write_atomic(&db_dir.join("export.pdb"), &pdb_write::write_export(&lib))?;
+        write_atomic(
+            &db_dir.join("exportExt.pdb"),
+            &pdb_write::write_export_ext(),
+        )?;
+        let marker = root.join(MARKER);
+        std::fs::create_dir_all(marker.parent().unwrap())?;
+        write_atomic(
+            &marker,
+            format!(
+                "{{\n  \"written_by\": \"TuneOx {}\",\n  \"formats\": [\"device_library\"],\n  \"exported_at\": \"{}\"\n}}\n",
+                env!("CARGO_PKG_VERSION"),
+                timestamp()
+            )
+            .as_bytes(),
+        )?;
+        for stored in written.iter().map(String::as_str).chain([
+            "/PIONEER/rekordbox/export.pdb",
+            "/PIONEER/rekordbox/exportExt.pdb",
+            "/PIONEER/TuneOx/stick.json",
+        ]) {
+            remove_apple_double(&root, stored);
+        }
+        for ext in ["EXT", "2EX"] {
+            for t in &written {
+                if t.ends_with(".DAT") {
+                    remove_apple_double(&root, &t.replace(".DAT", &format!(".{ext}")));
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// macOS tags files a program creates with extended attributes, which FAT32
+/// and exFAT store as hidden `._name` files beside them. rekordbox's sticks
+/// have none, and players browsing folders would list them, so remove the
+/// ones this export caused: beside each file it wrote and each folder above.
+pub(crate) fn remove_apple_double(root: &Path, stored: &str) {
+    let mut path = on_stick(root, stored);
+    while path.starts_with(root) && path != root {
+        if let (Some(dir), Some(name)) = (path.parent(), path.file_name()) {
+            let _ = std::fs::remove_file(dir.join(format!("._{}", name.to_string_lossy())));
+        }
+        path.pop();
+    }
+}
+
+/// A path stored on the stick (`/Contents/…`) as a path on this computer.
+pub(crate) fn on_stick(root: &Path, stored: &str) -> PathBuf {
+    root.join(stored.trim_start_matches('/'))
+}
+
+/// Where a track's audio goes: `/Contents/<artist>/<album>/<file>`, like
+/// rekordbox, with characters FAT32 can't store replaced. Two different
+/// tracks never get the same path.
+pub(crate) fn stick_path(track: &Track, used: &mut HashSet<String>) -> String {
+    let source = Path::new(&track.info.path);
+    let part = |s: Option<&str>, fallback: &str| {
+        let s = s.map(clean).filter(|s| !s.is_empty());
+        s.unwrap_or_else(|| fallback.to_string())
+    };
+    let artist = part(track.info.artist.as_deref(), "UnknownArtist");
+    let album = part(track.info.album.as_deref(), "UnknownAlbum");
+    let stem = part(source.file_stem().and_then(|s| s.to_str()), "Track");
+    let ext = source.extension().and_then(|e| e.to_str()).unwrap_or("");
+    for n in 1.. {
+        let name = if n == 1 {
+            stem.clone()
+        } else {
+            format!("{stem} ({n})")
+        };
+        let path = format!("/Contents/{artist}/{album}/{name}.{ext}");
+        if used.insert(path.to_lowercase()) {
+            return path;
+        }
+    }
+    unreachable!()
+}
+
+/// One path component, safe on FAT32 and exFAT.
+fn clean(s: &str) -> String {
+    let s: String = s
+        .chars()
+        .map(|c| {
+            if c.is_control() || "<>:\"/\\|?*".contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .take(120)
+        .collect();
+    s.trim().trim_end_matches('.').trim().to_string()
+}
+
+/// Copies `from` to `to` unless `to` already has the same size. Returns the
+/// bytes copied.
+pub(crate) fn copy_if_changed(from: &Path, to: &Path) -> Result<Option<u64>> {
+    let size = std::fs::metadata(from)?.len();
+    if std::fs::metadata(to).is_ok_and(|m| m.len() == size) {
+        return Ok(None);
+    }
+    std::fs::create_dir_all(to.parent().unwrap())?;
+    let tmp = to.with_extension("tuneox-partial");
+    std::fs::copy(from, &tmp)?;
+    std::fs::rename(&tmp, to)?;
+    Ok(Some(size))
+}
+
+/// Copies a track's analysis files to the stick with their audio path
+/// rewritten, returning the `.DAT` path as stored on the stick. `None` when
+/// the track has no readable `.DAT`.
+pub(crate) fn copy_analysis(dir: &Path, root: &Path, audio: &str) -> Result<Option<String>> {
+    let dat = dir.join("ANLZ0000.DAT");
+    let Ok(bytes) = std::fs::read(&dat) else {
+        return Ok(None);
+    };
+    let Ok(file) = AnlzFile::parse(bytes) else {
+        return Ok(None);
+    };
+    let stored_dir = analysis_dir(audio);
+    let target = on_stick(root, &stored_dir);
+    std::fs::create_dir_all(&target)?;
+    write_atomic(&target.join("ANLZ0000.DAT"), &file.with_path(audio))?;
+    for ext in ["EXT", "2EX"] {
+        if let Some(f) = std::fs::read(dir.join(format!("ANLZ0000.{ext}")))
+            .ok()
+            .and_then(|b| AnlzFile::parse(b).ok())
+        {
+            write_atomic(&target.join(format!("ANLZ0000.{ext}")), &f.with_path(audio))?;
+        }
+    }
+    Ok(Some(format!("{stored_dir}/ANLZ0000.DAT")))
+}
+
+/// Where players look for a track's analysis files: `/PIONEER/USBANLZ/
+/// P<3 hex>/<8 hex>`, derived from the audio path on the stick. Players
+/// compute this themselves and ignore the path stored in export.pdb, so it
+/// must match rekordbox's naming exactly (checked against 465 rekordbox
+/// exports; the RX3 shows no waveform, cues or grid otherwise).
+pub(crate) fn analysis_dir(audio: &str) -> String {
+    // A 32-bit hash over the path's UTF-16 code units, reduced mod 200003.
+    let h = audio.encode_utf16().fold(0u32, |h, c| {
+        let h = h.wrapping_mul(0x5bc9).wrapping_add(c as u32);
+        h.wrapping_mul(0x93b5).wrapping_add(c as u32)
+    }) % 200_003;
+    // The first folder is 7 bits picked out of that number.
+    let bits = [(0, 0), (2, 1), (6, 2), (7, 3), (9, 4), (13, 5), (16, 6)];
+    let p = bits
+        .iter()
+        .fold(0, |p, &(from, to)| p | ((h >> from) & 1) << to);
+    format!("/PIONEER/USBANLZ/P{p:03X}/{h:08X}")
+}
+
+pub(crate) fn pdb_track(id: u32, t: &Track, path: String, analysis: Option<String>) -> PdbTrack {
+    let i = &t.info;
+    PdbTrack {
+        id,
+        title: i.title.clone(),
+        artist: i.artist.clone(),
+        album: i.album.clone(),
+        genre: i.genre.clone(),
+        label: i.label.clone(),
+        remixer: i.remixer.clone(),
+        key: i.key.map(|k| k.to_string()),
+        comment: i.comment.clone(),
+        bpm: i.bpm,
+        duration_secs: i.duration_secs.map_or(0, |d| d.round() as u32),
+        rating: i.rating.min(5),
+        color: i
+            .color
+            .and_then(|c| TrackColor::ALL.iter().position(|x| *x == c))
+            .map_or(0, |n| n as u8 + 1),
+        sample_rate: i.sample_rate.unwrap_or(0),
+        bit_depth: i.bit_depth.unwrap_or(0),
+        bitrate: i.bitrate.unwrap_or(0),
+        file_size: i.file_size.map_or(0, |s| s.min(u32::MAX as u64) as u32),
+        year: i.year.unwrap_or(0),
+        track_number: i.track_number.unwrap_or(0),
+        play_count: i.play_count.min(u16::MAX as u32) as u16,
+        // rekordbox stores dates as YYYY-MM-DD.
+        date_added: i
+            .date_added
+            .as_deref()
+            .map(|d| d.chars().take(10).collect()),
+        path,
+        analysis_path: analysis,
+        artwork_path: None,
+        unknown_14: 0,
+    }
+}
+
+/// Writes next to the target, flushes, then renames over it, so a pulled
+/// stick has either the old file or the new one.
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let tmp = path.with_extension("tuneox-partial");
+    let mut f = std::fs::File::create(&tmp)?;
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    drop(f);
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+fn timestamp() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    secs.to_string()
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::Context;
+    use tuneox_core::TrackInfo;
+    use tuneox_library::Library;
+    use tuneox_pioneer::pdb;
+
+    fn info(path: &Path, title: &str, artist: &str) -> TrackInfo {
+        TrackInfo {
+            path: path.display().to_string(),
+            title: title.into(),
+            artist: Some(artist.into()),
+            bpm: Some(128.0),
+            ..Default::default()
+        }
+    }
+
+    /// A library with two playlists in a folder, sharing one track; one
+    /// track has rekordbox analysis files, one audio file is missing.
+    pub(crate) fn setup(music: &Path) -> Context {
+        let mut lib = Library::open_in_memory().unwrap();
+        let anlz = music.join("anlz");
+        std::fs::create_dir_all(&anlz).unwrap();
+        let ppth: Vec<u8> = "/old/a.mp3"
+            .encode_utf16()
+            .chain([0])
+            .flat_map(u16::to_be_bytes)
+            .collect();
+        let mut dat = b"PMAI".to_vec();
+        dat.extend(28u32.to_be_bytes());
+        dat.extend((28 + 16 + ppth.len() as u32).to_be_bytes());
+        dat.extend([0; 16]);
+        dat.extend(b"PPTH");
+        dat.extend(16u32.to_be_bytes());
+        dat.extend((16 + ppth.len() as u32).to_be_bytes());
+        dat.extend((ppth.len() as u32).to_be_bytes());
+        dat.extend(&ppth);
+        std::fs::write(anlz.join("ANLZ0000.DAT"), dat).unwrap();
+        for (name, body) in [("a.mp3", "aaaa"), ("b:c.mp3", "bbbbbb")] {
+            std::fs::write(music.join(name), body).unwrap();
+        }
+        let import = lib.import("rekordbox", "db").unwrap();
+        let a = import
+            .upsert_track(
+                "1",
+                &info(&music.join("a.mp3"), "A", "Art/ist"),
+                Some(anlz.to_str().unwrap()),
+            )
+            .unwrap()
+            .id;
+        let b = import
+            .upsert_track("2", &info(&music.join("b:c.mp3"), "B", "Two"), None)
+            .unwrap()
+            .id;
+        let gone = import
+            .upsert_track("3", &info(&music.join("gone.mp3"), "Gone", "X"), None)
+            .unwrap()
+            .id;
+        let folder = import
+            .upsert_playlist("f", None, "Gigs", PlaylistKind::Folder, 0, None)
+            .unwrap()
+            .written()
+            .unwrap()
+            .id;
+        let p1 = import
+            .upsert_playlist(
+                "p1",
+                Some(folder),
+                "Friday",
+                PlaylistKind::Playlist,
+                0,
+                None,
+            )
+            .unwrap()
+            .written()
+            .unwrap()
+            .id;
+        let p2 = import
+            .upsert_playlist(
+                "p2",
+                Some(folder),
+                "Saturday",
+                PlaylistKind::Playlist,
+                1,
+                None,
+            )
+            .unwrap()
+            .written()
+            .unwrap()
+            .id;
+        import.replace_playlist_tracks(p1, &[a, gone, b]).unwrap();
+        import.replace_playlist_tracks(p2, &[b]).unwrap();
+        import.commit().unwrap();
+        Context::new(lib, None)
+    }
+
+    #[test]
+    fn analysis_folders_match_rekordbox() {
+        assert_eq!(
+            analysis_dir("/Contents/Mea Inferno/UnknownAlbum/Artificial Manipulation.wav"),
+            "/PIONEER/USBANLZ/P05E/00018EEE"
+        );
+    }
+
+    #[test]
+    fn exports_a_stick_the_reader_understands() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (music, stick) = (tmp.path().join("music"), tmp.path().join("STICK"));
+        std::fs::create_dir_all(&music).unwrap();
+        std::fs::create_dir_all(&stick).unwrap();
+        let mut ctx = setup(&music);
+        let run = |ctx: &mut Context| {
+            ExportUsb::run(
+                ctx,
+                ExportUsbInput {
+                    path: stick.display().to_string(),
+                    playlist_ids: None,
+                    replace_existing: false,
+                },
+            )
+            .unwrap()
+        };
+        let out = run(&mut ctx);
+        assert_eq!(
+            (out.tracks, out.playlists, out.audio_copied, out.analysed),
+            (2, 3, 2, 1)
+        );
+        assert_eq!(out.missing.len(), 1);
+
+        let lib = pdb::read(stick.join("PIONEER/rekordbox/export.pdb")).unwrap();
+        let names: Vec<_> = lib
+            .playlists
+            .iter()
+            .map(|p| (p.name.as_str(), p.track_ids.len()))
+            .collect();
+        assert_eq!(names, [("Gigs", 0), ("Friday", 2), ("Saturday", 1)]);
+        let a = &lib.tracks[0];
+        assert_eq!(a.path, "/Contents/Art_ist/UnknownAlbum/a.mp3");
+        assert_eq!(std::fs::read(on_stick(&stick, &a.path)).unwrap(), b"aaaa");
+        assert_eq!(lib.tracks[1].path, "/Contents/Two/UnknownAlbum/b_c.mp3");
+        let dat = AnlzFile::parse(
+            std::fs::read(on_stick(&stick, a.analysis_path.as_ref().unwrap())).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            dat.path().as_deref(),
+            Some(a.path.as_str()),
+            "analysis points at the copy"
+        );
+
+        // Exporting again copies nothing new, needs no confirmation, and
+        // doesn't back up TuneOx's own files.
+        let again = run(&mut ctx);
+        assert_eq!((again.audio_copied, again.backup), (0, None));
+    }
+
+    #[test]
+    fn a_rekordbox_stick_is_only_replaced_when_asked_and_is_backed_up() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (music, stick) = (tmp.path().join("music"), tmp.path().join("STICK"));
+        std::fs::create_dir_all(&music).unwrap();
+        std::fs::create_dir_all(stick.join("PIONEER/rekordbox")).unwrap();
+        for f in ["export.pdb", "exportLibrary.db"] {
+            std::fs::write(stick.join("PIONEER/rekordbox").join(f), f).unwrap();
+        }
+        let mut ctx = setup(&music);
+        let input = |replace| ExportUsbInput {
+            path: stick.display().to_string(),
+            playlist_ids: None,
+            replace_existing: replace,
+        };
+        let err = ExportUsb::run(&mut ctx, input(false))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("didn't write"), "{err}");
+        assert_eq!(
+            std::fs::read(stick.join("PIONEER/rekordbox/export.pdb")).unwrap(),
+            b"export.pdb"
+        );
+
+        let out = ExportUsb::run(&mut ctx, input(true)).unwrap();
+        let backup = PathBuf::from(out.backup.unwrap());
+        assert_eq!(
+            std::fs::read(backup.join("exportLibrary.db")).unwrap(),
+            b"exportLibrary.db"
+        );
+        assert!(
+            !stick.join("PIONEER/rekordbox/exportLibrary.db").exists(),
+            "stale OneLibrary moved aside"
+        );
+        assert!(pdb::read(stick.join("PIONEER/rekordbox/export.pdb")).is_ok());
+    }
+
+    #[test]
+    fn exporting_one_playlist_keeps_its_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (music, stick) = (tmp.path().join("music"), tmp.path().join("STICK"));
+        std::fs::create_dir_all(&music).unwrap();
+        std::fs::create_dir_all(&stick).unwrap();
+        let mut ctx = setup(&music);
+        let saturday = ctx
+            .library
+            .playlists()
+            .unwrap()
+            .into_iter()
+            .find(|p| p.name == "Saturday")
+            .unwrap();
+        let out = ExportUsb::run(
+            &mut ctx,
+            ExportUsbInput {
+                path: stick.display().to_string(),
+                playlist_ids: Some(vec![saturday.id]),
+                replace_existing: false,
+            },
+        )
+        .unwrap();
+        assert_eq!((out.tracks, out.playlists), (1, 2));
+        let lib = pdb::read(stick.join("PIONEER/rekordbox/export.pdb")).unwrap();
+        assert_eq!(lib.playlists[1].parent_id, lib.playlists[0].id);
+    }
+}

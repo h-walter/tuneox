@@ -109,13 +109,25 @@ export interface ImportReport {
   elapsed_ms: number;
 }
 
-/** A mounted drive with a rekordbox export (a USB stick). */
+/** A mounted drive (a USB stick), with or without a library on it. */
 export interface Device {
   name: string;
   path: string;
   /** Has export.pdb, which TuneOx can browse. */
   device_library: boolean;
   onelibrary: boolean;
+  /** TuneOx exported to it last. */
+  tuneox: boolean;
+}
+
+export interface ExportReport {
+  tracks: number;
+  playlists: number;
+  audio_copied: number;
+  bytes_copied: number;
+  analysed: number;
+  missing: string[];
+  backup: string | null;
 }
 
 export interface UsbPlaylist {
@@ -203,6 +215,13 @@ export const api = {
   /** Adds stick tracks to the library (audio stays on the stick); returns library ids. */
   importUsbTracks: (path: string, trackIds: number[]) =>
     run<{ track_ids: number[] }>("import_usb_tracks", { path, track_ids: trackIds }).then((r) => r.track_ids),
+  /** Writes playlists to a stick for older players; `playlistIds` null = all. */
+  exportUsb: (path: string, playlistIds: number[] | null, replaceExisting: boolean) =>
+    run<ExportReport>("export_usb", {
+      path,
+      ...(playlistIds ? { playlist_ids: playlistIds } : {}),
+      replace_existing: replaceExisting,
+    }),
 };
 
 export function onProgress(
