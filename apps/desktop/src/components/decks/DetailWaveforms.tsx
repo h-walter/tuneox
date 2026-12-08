@@ -1,5 +1,5 @@
 // The two enlarged waveforms, stacked and facing each other, with zoom
-// controls on the left edge. Click a lane to move that deck's playhead there;
+// controls on the left edge (also scroll, two-finger swipe or pinch over the lanes). Click a lane to move that deck's playhead there;
 // drag to move it like a record (deck_scrub: the audio follows the drag, and
 // a playing deck plays on when let go). A drag also ends if the canvas never
 // sees the pointer-up: a pointer-up anywhere in the window, lost pointer
@@ -24,12 +24,36 @@ interface Drag {
 }
 
 const CLICK_SLOP_PX = 3;
+/** Wheel/swipe/pinch delta (px) per zoom step; raise it if trackpad zoom feels twitchy. */
+const WHEEL_STEP = 40;
 
 export function DetailWaveforms() {
   const canvas = useRef<HTMLCanvasElement>(null);
   const drag = useRef<Drag | null>(null);
   const settings = useSettings();
   useEffect(() => animator.attachDetail(canvas.current!), []);
+
+  // A vertical wheel / two-finger swipe steps the zoom, as on rekordbox's
+  // MIX POINT LINK panel (manual 7.3, p. 225); up zooms in. A pinch arrives
+  // as a ctrl+wheel and takes the same path. Mostly-horizontal swipes pass
+  // through. Native and non-passive, so neither the page scrolls nor zooms.
+  useEffect(() => {
+    const el = canvas.current!;
+    let acc = 0;
+    let last = 0;
+    const onWheel = (e: WheelEvent) => {
+      if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      e.preventDefault();
+      if (e.timeStamp - last > 300) acc = 0; // a new gesture
+      last = e.timeStamp;
+      acc += e.deltaMode === 0 ? e.deltaY : e.deltaY * 40;
+      if (Math.abs(acc) < WHEEL_STEP) return;
+      act.zoom(acc < 0 ? 1 : -1);
+      acc = 0;
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, []);
 
   /** Lets go of a drag (a click that never moved does nothing). */
   const release = () => {
