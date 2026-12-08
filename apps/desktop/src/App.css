@@ -690,3 +690,63 @@ button {
 .splitter:active {
   background: var(--accent, #2f7cf6);
 }
+
+/* Playlist editing */
+.sidebar-heading.with-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sidebar-heading.with-actions > span {
+  flex: 1;
+}
+
+.heading-action {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: var(--faint);
+  font-size: 13px;
+  line-height: 1;
+}
+
+.heading-action:hover {
+  background: var(--panel-raised);
+  color: var(--text, #fff);
+}
+
+.tree-rename {
+  width: calc(100% - 24px);
+  height: 26px;
+  margin: 1px 12px;
+  padding: 0 6px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: var(--panel-raised);
+  color: inherit;
+  font: inherit;
+}
+
+.tree-item.dragging {
+  opacity: 0.5;
+}
+
+.sidebar.tree-dragging,
+.sidebar.tree-dragging * {
+  cursor: grabbing !important;
+}
+
+/* Drop targets while dragging a track or a playlist */
+body.dragging-track [data-track-drop="playlist"]:hover,
+.sidebar.tree-dragging [data-tree-drop]:hover {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+body.dragging-track [data-track-drop="row"]:hover {
+  box-shadow: inset 0 2px 0 var(--accent);
+}

@@ -24,7 +24,16 @@ export interface MenuRequest {
   y: number;
 }
 
-export function TrackMenu({ request, onClose }: { request: MenuRequest; onClose: () => void }) {
+export interface MenuItem {
+  label: string;
+  onSelect: () => void;
+  danger?: boolean;
+  /** Keep the menu open after selecting (e.g. a "click again to confirm"). */
+  keepOpen?: boolean;
+}
+
+/** A right-click menu at (x, y). Any click elsewhere, Escape or scrolling closes it. */
+export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; items: MenuItem[]; onClose: () => void }) {
   useEffect(() => {
     const close = () => onClose();
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -41,25 +50,39 @@ export function TrackMenu({ request, onClose }: { request: MenuRequest; onClose:
       window.removeEventListener("wheel", close);
     };
   }, [onClose]);
-  const left = Math.min(request.x, window.innerWidth - 180);
-  const top = Math.min(request.y, window.innerHeight - 80);
-  const item = (label: string, deck: 1 | 2) => (
-    <button
-      type="button"
-      role="menuitem"
-      onMouseDown={(e) => e.stopPropagation()}
-      onClick={() => {
-        loadTrack(deck, request.trackId);
-        onClose();
-      }}
-    >
-      {label}
-    </button>
-  );
+  const left = Math.min(x, window.innerWidth - 200);
+  const top = Math.min(y, window.innerHeight - 30 * items.length - 10);
   return (
     <div className="context-menu" role="menu" style={{ left, top }} onContextMenu={(e) => e.preventDefault()}>
-      {item("Load to Deck A", 1)}
-      {item("Load to Deck B", 2)}
+      {items.map((item) => (
+        <button
+          key={item.label}
+          type="button"
+          role="menuitem"
+          className={item.danger ? "danger" : undefined}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={() => {
+            item.onSelect();
+            if (!item.keepOpen) onClose();
+          }}
+        >
+          {item.label}
+        </button>
+      ))}
     </div>
+  );
+}
+
+export function TrackMenu({ request, onClose }: { request: MenuRequest; onClose: () => void }) {
+  return (
+    <ContextMenu
+      x={request.x}
+      y={request.y}
+      onClose={onClose}
+      items={[
+        { label: "Load to Deck A", onSelect: () => loadTrack(1, request.trackId) },
+        { label: "Load to Deck B", onSelect: () => loadTrack(2, request.trackId) },
+      ]}
+    />
   );
 }

@@ -1,4 +1,4 @@
--- TuneOx library schema, version 3 (migrations from older versions are in lib.rs).
+-- TuneOx library schema, version 4 (migrations from older versions are in lib.rs).
 -- Positions are microseconds; per-beat tempos are BPM x 100; timestamps are
 -- unix milliseconds.
 
@@ -78,7 +78,17 @@ CREATE TABLE playlist (
     source         TEXT,
     source_library TEXT,
     source_id      TEXT,
+    -- Set once renamed, moved or its tracks changed in TuneOx; re-imports then keep it.
+    edited         INTEGER NOT NULL DEFAULT 0,
     UNIQUE (source, source_library, source_id)
+);
+
+-- Imported playlists deleted in TuneOx, so re-imports don't bring them back.
+CREATE TABLE playlist_tombstone (
+    source         TEXT NOT NULL,
+    source_library TEXT NOT NULL,
+    source_id      TEXT NOT NULL,
+    PRIMARY KEY (source, source_library, source_id)
 );
 
 CREATE TABLE playlist_track (

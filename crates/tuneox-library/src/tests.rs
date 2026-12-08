@@ -73,6 +73,8 @@ fn seeded() -> Library {
         .unwrap();
     let folder = import
         .upsert_playlist("100", None, "Gigs", PlaylistKind::Folder, 0, None)
+        .unwrap()
+        .written()
         .unwrap();
     let set = import
         .upsert_playlist(
@@ -83,6 +85,8 @@ fn seeded() -> Library {
             0,
             None,
         )
+        .unwrap()
+        .written()
         .unwrap();
     import
         .replace_playlist_tracks(set.id, &[c.id, a.id, b.id])
@@ -163,6 +167,8 @@ fn reimport_updates_instead_of_duplicating() {
     assert!(!merged.created);
     let reparented = import
         .upsert_playlist("101", None, "10-9-26", PlaylistKind::Playlist, 1, None)
+        .unwrap()
+        .written()
         .unwrap();
     assert!(!reparented.created);
     import.commit().unwrap();
@@ -251,9 +257,18 @@ fn migrates_a_version_1_library() {
     {
         // A version 1 library: no auto_gain_db column.
         let conn = rusqlite::Connection::open(&path).unwrap();
-        let v1 = include_str!("schema.sql")
+        let schema = include_str!("schema.sql");
+        let tombstone = schema.find("-- Imported playlists deleted").unwrap();
+        let tombstone_end = tombstone + schema[tombstone..].find(");").unwrap() + 2;
+        let schema = format!("{}{}", &schema[..tombstone], &schema[tombstone_end..]);
+        let v1 = schema
             .lines()
-            .filter(|l| !l.contains("auto_gain_db") && !l.contains("_edited"))
+            // Columns and tables added after version 1.
+            .filter(|l| {
+                !l.contains("auto_gain_db")
+                    && !l.contains("_edited")
+                    && !l.trim_start().starts_with("edited ")
+            })
             .collect::<Vec<_>>()
             .join("\n");
         conn.execute_batch(&v1).unwrap();
@@ -526,15 +541,94 @@ fn reimport_keeps_tuneox_gain() {
 fn stick_only_tracks_stay_out_of_the_collection() {
     let mut lib = Library::open_in_memory().unwrap();
     let usb = lib.import("usb", "WALTER").unwrap();
-    let stick = usb.upsert_track("1", &track("/Volumes/WALTER/a.mp3", "A", "X", 120.0, "8A"), None).unwrap().id;
-    usb.upsert_track("2", &track("/m/b.mp3", "B", "X", 120.0, "8A"), None).unwrap();
+    let stick = usb
+        .upsert_track(
+            "1",
+            &track("/Volumes/WALTER/a.mp3", "A", "X", 120.0, "8A"),
+            None,
+        )
+        .unwrap()
+        .id;
+    usb.upsert_track("2", &track("/m/b.mp3", "B", "X", 120.0, "8A"), None)
+        .unwrap();
     usb.commit().unwrap();
     // The same file from rekordbox makes track B part of the collection.
     let rb = lib.import("rekordbox", "db").unwrap();
-    rb.upsert_track("9", &track("/m/b.mp3", "B", "X", 120.0, "8A"), None).unwrap();
+    rb.upsert_track("9", &track("/m/b.mp3", "B", "X", 120.0, "8A"), None)
+        .unwrap();
     rb.commit().unwrap();
-    let titles: Vec<_> = lib.tracks(0, 10).unwrap().into_iter().map(|t| t.info.title).collect();
+    let titles: Vec<_> = lib
+        .tracks(0, 10)
+        .unwrap()
+        .into_iter()
+        .map(|t| t.info.title)
+        .collect();
     assert_eq!(titles, ["B"]);
     assert_eq!(lib.summary().unwrap().tracks, 1);
     assert!(lib.track(stick).unwrap().is_some(), "still loadable by id");
+}
+
+#[test]
+fn reimport_keeps_playlists_edited_or_deleted_in_tuneox() {
+    let mut lib = Library::open_in_memory().unwrap();
+    let rekordbox = |lib: &mut Library| {
+        let import = lib.import("rekordbox", "db1").unwrap();
+        let a = import
+            .upsert_track("1", &track("/m/a.mp3", "A", "X", 120.0, "C"), None)
+            .unwrap()
+            .id;
+        let folder = import
+            .upsert_playlist("100", None, "Gigs", PlaylistKind::Folder, 0, None)
+            .unwrap();
+        let folder_id = match folder {
+            crate::PlaylistUpsert::Written(u) => Some(u.id),
+            crate::PlaylistUpsert::Kept(id) => Some(id),
+            crate::PlaylistUpsert::Deleted => None,
+        };
+        let mut results = vec![folder];
+        for (source, name) in [("101", "Edited"), ("102", "Untouched")] {
+            let upserted = import
+                .upsert_playlist(source, folder_id, name, PlaylistKind::Playlist, 0, None)
+                .unwrap();
+            if let crate::PlaylistUpsert::Written(u) = upserted {
+                import.replace_playlist_tracks(u.id, &[a]).unwrap();
+            }
+            results.push(upserted);
+        }
+        let old = import
+            .upsert_playlist("103", None, "Old", PlaylistKind::Playlist, 1, None)
+            .unwrap();
+        results.push(old);
+        import.commit().unwrap();
+        results
+    };
+    let first = rekordbox(&mut lib);
+    let ids: Vec<i64> = first.iter().map(|u| u.written().unwrap().id).collect();
+    let (edited, old) = (ids[1], ids[3]);
+
+    lib.rename_playlist(edited, "Edited in TuneOx").unwrap();
+    lib.set_playlist_tracks(edited, &[]).unwrap();
+    lib.delete_playlist(old).unwrap();
+
+    let again = rekordbox(&mut lib);
+    assert_eq!(again[1], crate::PlaylistUpsert::Kept(edited));
+    assert!(
+        again[2].written().is_some(),
+        "untouched playlists still update"
+    );
+    assert_eq!(again[3], crate::PlaylistUpsert::Deleted);
+    let names: Vec<String> = lib
+        .playlists()
+        .unwrap()
+        .into_iter()
+        .map(|p| p.name)
+        .collect();
+    assert_eq!(names, ["Gigs", "Edited in TuneOx", "Untouched"]);
+    assert!(lib.playlist_tracks(edited).unwrap().is_empty());
+
+    // Deleting an imported folder keeps everything that was in it away too.
+    lib.delete_playlist(ids[0]).unwrap();
+    let third = rekordbox(&mut lib);
+    assert_eq!(third[0], crate::PlaylistUpsert::Deleted);
+    assert_eq!(lib.playlists().unwrap().len(), 0);
 }

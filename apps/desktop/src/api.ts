@@ -54,6 +54,12 @@ export interface Playlist {
   track_count: number;
 }
 
+/** A playlist after a change to its tracks. */
+export interface PlaylistTracks {
+  playlist: Playlist;
+  track_ids: number[];
+}
+
 export interface Cue {
   /** 0 = A … 7 = H; null for memory cues. */
   hot_cue: number | null;
@@ -142,6 +148,18 @@ export const api = {
   summary: () => run<Summary>("library_summary"),
   playlists: () =>
     run<{ playlists: Playlist[] }>("list_playlists").then((r) => r.playlists),
+  createPlaylist: (name: string, parentId: number | null, folder: boolean) =>
+    run<Playlist>("create_playlist", { name, parent_id: parentId, folder }),
+  renamePlaylist: (id: number, name: string) => run<Playlist>("rename_playlist", { id, name }),
+  movePlaylist: (id: number, parentId: number | null, position: number | null) =>
+    run<Playlist>("move_playlist", { id, parent_id: parentId, position }),
+  deletePlaylist: (id: number) => run<{ deleted: number }>("delete_playlist", { id }),
+  addToPlaylist: (id: number, trackIds: number[], position: number | null = null) =>
+    run<PlaylistTracks>("add_to_playlist", { id, track_ids: trackIds, position }),
+  removeFromPlaylist: (id: number, positions: number[]) =>
+    run<PlaylistTracks>("remove_from_playlist", { id, positions }),
+  reorderPlaylist: (id: number, positions: number[], to: number) =>
+    run<PlaylistTracks>("reorder_playlist", { id, positions, to }),
   playlistTrackIds: (id: number) =>
     run<{ track_ids: number[] }>("get_playlist", {
       id,
