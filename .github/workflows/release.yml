@@ -1,0 +1,62 @@
+name: Release
+
+# Push a tag like v0.2.0 to build the macOS installer (.dmg) and attach it to a
+# draft GitHub Release. Check the draft, then publish it. See docs/releasing.md.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    env:
+      TUNEOX_MASTERDB_KEY: ${{ secrets.TUNEOX_MASTERDB_KEY }}
+      TUNEOX_ONELIBRARY_KEY: ${{ secrets.TUNEOX_ONELIBRARY_KEY }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+        working-directory: apps/desktop
+
+      # Sign and notarize when the Apple Developer secrets exist; otherwise
+      # ad-hoc sign, which opens after "Open Anyway" in Privacy & Security.
+      - name: Signing setup
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -z "$APPLE_CERTIFICATE" ]; then
+            echo "APPLE_SIGNING_IDENTITY=-" >> "$GITHUB_ENV"
+            echo "::warning::No Apple certificate secret: the app is ad-hoc signed, not notarized."
+            exit 0
+          fi
+          for v in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            eval "val=\$$v"
+            [ -n "$val" ] && { echo "::add-mask::$val"; echo "$v=$val" >> "$GITHUB_ENV"; }
+          done
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: apps/desktop
+          tauriScript: bun run tauri
+          args: --target universal-apple-darwin --bundles app,dmg
+          tagName: ${{ github.ref_name }}
+          releaseName: TuneOx ${{ github.ref_name }}
+          releaseBody: |
+            **Install:** download the `.dmg` below, open it and drag TuneOx into Applications.
+
+            **First launch:** if macOS says it can't verify TuneOx, open System Settings → Privacy & Security, scroll down and click **Open Anyway**. You only do this once.
+          releaseDraft: true

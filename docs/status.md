@@ -69,10 +69,15 @@ _Last updated: 2026-12-08_
 
 ## Next
 
-1. **OneLibrary USB export** (`exportLibrary.db` + ANLZ files with cues + audio copy), verified against the TUNEOX-TEST reference export and on an XDJ-AZ.
-2. **Device Library USB export** (`export.pdb`/`exportExt.pdb`) for CDJ-3000 and older players.
-3. Editing: cues, playlists, tags, ratings (undoable, write-behind).
-4. Own analysis: BPM/beat grid, key, waveforms for tracks without rekordbox analysis.
+Ordered from the [parity checklist](parity/checklist.toml) (2026-12-08: every existing test passes; 7 of the 20 P0 items are missing). Data safety comes first, because every later feature writes to the library.
+
+1. **Stop losing edits (P0, I01–I07).** Re-import keeps TuneOx cue and gain edits; a write-behind save queue; a failed save rolls back or shows as unsaved; two decks on one track converge; import reads WAL pages; a rejected command restores the UI value; one ±dB gain policy.
+2. **USB export (P1, U01–U05, U12–U13).** OneLibrary first (`exportLibrary.db` + ANLZ + audio copy), verified against the TUNEOX-TEST reference export and on an XDJ-AZ. Then Device Library (`export.pdb`/`exportExt.pdb`) for CDJ-3000 and older players. This is what makes TuneOx usable at a gig.
+3. **A library without rekordbox (P1, L02, P01–P02, T01).** Add files and folders, create and edit playlists, edit metadata. Today every track has to come from a rekordbox import.
+4. **Own analysis (P1, A01, A04, A05, A10).** BPM and beat grid, key, waveforms, and a background queue for tracks rekordbox never analyzed. Then grid editing (R01–R05).
+5. **One library owner (P1, I10–I12).** Desktop, CLI and MCP share one process; undo/redo.
+
+Shipping: [releasing.md](releasing.md) covers updating your installed app from the repo and building the `.dmg` installer.
 
 ## Known gaps
 

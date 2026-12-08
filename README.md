@@ -30,6 +30,8 @@ cd apps/desktop && bun install && bun run tauri build --bundles app
 open ../../target/release/bundle/macos/TuneOx.app
 ```
 
+To keep that installed copy current with the repo, run `scripts/update-app.sh` (pull, rebuild, install to /Applications).
+
 Use it from Claude Code (or any MCP client):
 
 ```bash
