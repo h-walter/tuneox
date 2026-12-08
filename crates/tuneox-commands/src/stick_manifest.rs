@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use tuneox_pioneer::pdb;
 
 use crate::Result;
-use crate::export_usb::{MARKER, on_stick, write_atomic};
+use crate::export_usb::{MARKER, on_stick, remove_apple_double, write_atomic};
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub(crate) struct Manifest {
@@ -60,7 +60,9 @@ pub(crate) fn write(root: &Path, manifest: &Manifest) -> Result<()> {
     let path = root.join(MARKER);
     std::fs::create_dir_all(path.parent().unwrap())?;
     let json = serde_json::to_vec_pretty(manifest).map_err(std::io::Error::other)?;
-    write_atomic(&path, &json)
+    write_atomic(&path, &json)?;
+    remove_apple_double(root, &format!("/{MARKER}"));
+    Ok(())
 }
 
 /// Copies audio to `dest` on the stick unless what's there is already a copy
