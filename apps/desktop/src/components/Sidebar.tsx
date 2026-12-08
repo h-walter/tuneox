@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Device, Playlist, UsbLibrary, UsbPlaylist } from "../api";
+import type { Device, HistorySession, Playlist, UsbLibrary, UsbPlaylist } from "../api";
 import { clickSelection } from "../model";
 import { ContextMenu, Dialog, type MenuItem } from "./decks/Overlays";
 
@@ -8,6 +8,8 @@ export type View =
   | { kind: "playlist"; id: number }
   /** Tracks removed from the collection. */
   | { kind: "trash" }
+  /** A play history session brought home from a stick. */
+  | { kind: "history"; id: number }
   /** A USB stick: all its tracks (playlist null), one of its playlists, or a play history. */
   | { kind: "device"; path: string; playlist: number | null; history?: boolean };
 
@@ -44,6 +46,7 @@ interface Props {
   playlists: Playlist[];
   trackCount: number;
   trashCount: number;
+  histories: HistorySession[];
   devices: Device[];
   /** The open stick's contents, once read. */
   usb: { path: string; library: UsbLibrary } | null;
@@ -62,6 +65,7 @@ export function Sidebar({
   playlists,
   trackCount,
   trashCount,
+  histories,
   devices,
   usb,
   view,
@@ -396,6 +400,7 @@ export function Sidebar({
               <span className="tree-name">Trash</span>
               {trashCount > 0 && <span className="tree-count">{trashCount.toLocaleString()}</span>}
             </button>
+            {histories.length > 0 && <HistoryTree histories={histories} view={view} onSelect={onSelect} />}
           </>
         )}
         <SectionHeading name="Devices" closed={closedSections.has("devices")} onToggle={() => toggleSection("devices")} />
@@ -578,6 +583,61 @@ function deviceMenuItems(d: Device, p: UsbPlaylist | null, ask: (a: DeviceAsk) =
     items.push({ label: "Newer players won't see edits (this build can't write OneLibrary)", disabled: true, onSelect: () => {} });
   }
   return items;
+}
+
+/** Play history brought home from sticks, newest first; closed until opened. */
+function HistoryTree({
+  histories,
+  view,
+  onSelect,
+}: {
+  histories: HistorySession[];
+  view: View;
+  onSelect: (view: View) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <ul className="tree">
+      <li>
+        <button
+          className="tree-item"
+          title="What was played from your sticks, brought home when they're plugged in"
+          onClick={() => setOpen(!open)}
+        >
+          <span className="tree-icon" aria-hidden>
+            {open ? "▾" : "▸"}
+          </span>
+          <span className="tree-name">History</span>
+        </button>
+        {open && (
+          <ul>
+            {histories.map((h) => (
+              <li key={h.id}>
+                <button
+                  className={`tree-item${view.kind === "history" && view.id === h.id ? " selected" : ""}`}
+                  style={{ paddingLeft: 26 }}
+                  title={`${h.name} on ${h.source}`}
+                  onClick={() => onSelect({ kind: "history", id: h.id })}
+                >
+                  <span className="tree-icon" aria-hidden>
+                    ◷
+                  </span>
+                  <span className="tree-name">{historyName(h)}</span>
+                  <span className="tree-count">{h.plays}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </li>
+    </ul>
+  );
+}
+
+/** "12 Dec · WALTER": when it came home and from which stick. */
+export function historyName(h: HistorySession): string {
+  const date = new Date(h.imported_at).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  return `${date} · ${h.source}`;
 }
 
 /** The "History" folder under a stick: the play histories its players recorded. */

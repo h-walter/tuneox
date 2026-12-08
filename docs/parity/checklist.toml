@@ -425,7 +425,9 @@ area = "Browse"
 feature = "History view of past sessions; play counts update when a track is played"
 rekordbox = "History folder; DJ play count"
 priority = "P2"
-commands = ["list_history", "get_history"]
+commands = ["list_history", "get_history", "import_usb_history"]
+tests = ["histories_come_home_once_and_count_plays", "a_players_history_comes_home_before_export_replaces_it"]
+notes = "Sessions come home from sticks (Device Library or OneLibrary) when plugged in and before an export; sidebar History lists them by date and stick. Plays of tracks not in the collection keep their title and artist but don't show in the track list yet. Play counts don't change when a track is played in TuneOx itself."
 
 # ───────────────────────── Playlists ─────────────────────────
 
@@ -1122,7 +1124,7 @@ commands = ["create_device_playlist", "rename_device_playlist", "move_device_pla
 ui = ["create_device_playlist", "rename_device_playlist", "delete_device_playlist", "add_to_device_playlist", "remove_from_device_playlist"]
 tests = ["edits_playlists_on_an_exported_stick", "a_playlist_edit_leaves_every_other_table_alone", "added_tracks_reuse_names_and_keep_existing_rows", "growing_a_table_past_its_pages_appends_new_ones"]
 manual = ["Edit a playlist on a stick in TuneOx; the XDJ-RX3 shows the change"]
-notes = "Works on TuneOx- and rekordbox-written sticks: export.pdb is patched in place (pdb_patch), rewriting only the playlist tables and, when tracks are added, the track/name tables; history, artwork and unknown tables keep their bytes. OneLibrary (exportLibrary.db) isn't updated yet (needs keys), so CDJ-3000 FW 3.30+ / XDJ-AZ still show the old playlists. A full export_usb still rewrites the stick from the library, dropping playlists made only on the stick."
+notes = "Works on TuneOx- and rekordbox-written sticks: export.pdb is patched in place (pdb_patch), rewriting only the playlist tables and, when tracks are added, the track/name tables; history, artwork and unknown tables keep their bytes. Each edit is carried over to OneLibrary (exportLibrary.db) too when it's on the stick. A full export_usb still rewrites the stick from the library, dropping playlists made only on the stick."
 
 [[item]]
 id = "U03"
@@ -1140,8 +1142,9 @@ area = "USB"
 feature = "Both formats consistent; device-only playlists/history offered for import before overwrite; WAL checkpoint after write"
 rekordbox = "LibraryUnificationWindowManager; DeviceMasterDBController::unificateDeviceDB"
 priority = "P1"
-commands = ["read_usb_library", "export_usb"]
-tests = ["export_leaves_no_wal_or_shm_files"]
+commands = ["read_usb_library", "export_usb", "import_usb_history"]
+tests = ["export_leaves_no_wal_or_shm_files", "a_players_history_comes_home_before_export_replaces_it"]
+notes = "Histories come home automatically (B09). Foreign playlists aren't offered yet: a full export still drops playlists made only on the stick."
 
 [[item]]
 id = "U05"

@@ -132,6 +132,20 @@ export interface ExportReport {
   backup: string | null;
   /** OneLibrary was written too, for newer players. */
   newer_players: boolean;
+  /** Plays from the stick's history brought home before it was replaced. */
+  history_plays: number;
+}
+
+/** A play history session brought home from a stick. */
+export interface HistorySession {
+  id: number;
+  /** As the player named it, e.g. "HISTORY 001". */
+  name: string;
+  /** The stick it came from. */
+  source: string;
+  /** Milliseconds since 1970. */
+  imported_at: number;
+  plays: number;
 }
 
 export interface UsbPlaylist {
@@ -196,6 +210,14 @@ export interface AddFilesReport {
 
 export const api = {
   removeTracks: (ids: number[]) => run<{ count: number }>("remove_tracks", { ids }),
+  listHistory: () => run<{ sessions: HistorySession[] }>("list_history").then((r) => r.sessions),
+  /** Collection track IDs in play order; plays of tracks not in the collection are left out. */
+  historyTrackIds: (id: number) =>
+    run<{ plays: { track_id: number | null }[] }>("get_history", { id }).then((r) =>
+      r.plays.flatMap((p) => (p.track_id === null ? [] : [p.track_id])),
+    ),
+  /** Brings a stick's play history home; returns how many plays were new. */
+  importUsbHistory: (path: string) => run<{ plays: number }>("import_usb_history", { path }).then((r) => r.plays),
   listTrash: () => run<{ tracks: (Track & { trashed_at: number })[] }>("list_trash").then((r) => r.tracks),
   restoreFromTrash: (ids: number[]) => run<{ count: number }>("restore_from_trash", { ids }),
   emptyTrash: (ids?: number[]) => run<{ count: number }>("empty_trash", ids ? { ids } : {}),

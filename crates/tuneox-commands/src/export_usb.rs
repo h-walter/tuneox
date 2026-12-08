@@ -67,6 +67,9 @@ pub struct ExportUsbOutput {
     pub backup: Option<String>,
     /// OneLibrary was written too, so newer players see the export.
     pub newer_players: bool,
+    /// Plays from the stick's history brought home first (the new library
+    /// on the stick starts with no history).
+    pub history_plays: u32,
 }
 
 pub struct ExportUsb;
@@ -104,6 +107,20 @@ impl Command for ExportUsb {
                 existing.join(", ")
             )));
         }
+
+        // Players' history goes home before the stick's library is replaced.
+        // A stick whose library won't read still gets exported to.
+        let history_plays = if existing.is_empty() {
+            0
+        } else {
+            crate::history::import(ctx, &root).unwrap_or_else(|e| {
+                eprintln!(
+                    "export_usb: couldn't bring the history home from {}: {e}",
+                    input.path
+                );
+                0
+            })
+        };
 
         // Which playlists: the chosen ones, everything inside them, and the
         // folders above them so the tree keeps its shape.
@@ -148,6 +165,7 @@ impl Command for ExportUsb {
             missing: Vec::new(),
             backup: None,
             newer_players: newer,
+            history_plays,
         };
         let mut stick_ids: HashMap<TrackId, u32> = HashMap::new();
         let mut tracks = Vec::new();

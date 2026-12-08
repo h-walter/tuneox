@@ -10,7 +10,7 @@ use tuneox_core::{
 };
 
 const SCHEMA: &str = include_str!("schema.sql");
-const SCHEMA_VERSION: i64 = 8;
+const SCHEMA_VERSION: i64 = 9;
 
 /// Upgrades from each older schema version: `MIGRATIONS[n]` takes a library
 /// from version n + 1 to n + 2. New libraries get `schema.sql` directly.
@@ -51,6 +51,22 @@ const MIGRATIONS: &[&str] = &[
      );",
     // 7 → 8: a beat grid whose rekordbox analysis went away on re-import.
     "ALTER TABLE beat_grid ADD COLUMN stale INTEGER NOT NULL DEFAULT 0;",
+    // 8 → 9: play history.
+    "CREATE TABLE history (
+         id          INTEGER PRIMARY KEY,
+         source      TEXT NOT NULL,
+         name        TEXT NOT NULL,
+         imported_at INTEGER NOT NULL
+     );
+
+     CREATE TABLE history_entry (
+         history_id INTEGER NOT NULL REFERENCES history (id) ON DELETE CASCADE,
+         position   INTEGER NOT NULL,
+         track_id   INTEGER REFERENCES track (id) ON DELETE SET NULL,
+         title      TEXT NOT NULL,
+         artist     TEXT NOT NULL,
+         PRIMARY KEY (history_id, position)
+     );",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -924,10 +940,12 @@ fn mark_cues_edited(tx: &Transaction, track: TrackId) -> Result<()> {
 }
 
 mod analysis;
+mod history;
 mod playlists;
 mod tracks;
 mod trash;
 
+pub use history::{History, HistoryEntry, Played};
 pub use tracks::TrackEdit;
 #[cfg(test)]
 mod tests;
