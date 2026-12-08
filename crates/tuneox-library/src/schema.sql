@@ -127,6 +127,23 @@ CREATE TABLE analysis (
     blue_detail        BLOB
 );
 
+-- Play history: sessions players recorded on sticks (history.rs).
+CREATE TABLE history (
+    id          INTEGER PRIMARY KEY,
+    source      TEXT NOT NULL,
+    name        TEXT NOT NULL,
+    imported_at INTEGER NOT NULL
+);
+
+CREATE TABLE history_entry (
+    history_id INTEGER NOT NULL REFERENCES history (id) ON DELETE CASCADE,
+    position   INTEGER NOT NULL,
+    track_id   INTEGER REFERENCES track (id) ON DELETE SET NULL,
+    title      TEXT NOT NULL,
+    artist     TEXT NOT NULL,
+    PRIMARY KEY (history_id, position)
+);
+
 CREATE VIRTUAL TABLE track_search USING fts5 (
     title, artist, album, genre, label, remixer, comment,
     content = 'track', content_rowid = 'id',

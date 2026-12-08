@@ -20,7 +20,7 @@ export function ExportDialog({
   playlists: Playlist[];
   initialPath: string | null;
   onClose: () => void;
-  onDone: (path: string) => void;
+  onDone: (path: string, report: ExportReport) => void;
 }) {
   const [path, setPath] = useState(initialPath ?? devices[0]?.path ?? "");
   const [chosen, setChosen] = useState<Set<number>>(() => new Set(playlists.map((p) => p.id)));
@@ -63,8 +63,9 @@ export function ExportDialog({
     setError(null);
     try {
       const ids = all ? null : [...chosen];
-      setReport(await api.exportUsb(path, ids, replace, newer && canNewer));
-      onDone(path);
+      const done = await api.exportUsb(path, ids, replace, newer && canNewer);
+      setReport(done);
+      onDone(path, done);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -87,6 +88,11 @@ export function ExportDialog({
                 : "No new audio to copy."}{" "}
               {report.newer_players ? "Works on older and newer players." : "Works on older players."}
             </p>
+            {report.history_plays > 0 && (
+              <p className="muted">
+                First brought home {report.history_plays} plays from the stick's history; they're under History.
+              </p>
+            )}
             {report.missing.length > 0 && (
               <p className="dialog-warning">
                 {report.missing.length} tracks were left out because their audio file is missing.

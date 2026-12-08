@@ -267,6 +267,9 @@ fn migrates_a_version_1_library() {
         let analysis = schema.find("-- TuneOx's own analysis").unwrap();
         let analysis_end = analysis + schema[analysis..].find(");").unwrap() + 2;
         let schema = format!("{}{}", &schema[..analysis], &schema[analysis_end..]);
+        let history = schema.find("-- Play history").unwrap();
+        let history_end = schema.find("CREATE VIRTUAL TABLE").unwrap();
+        let schema = format!("{}{}", &schema[..history], &schema[history_end..]);
         let v1 = schema
             .lines()
             // Columns and tables added after version 1.
@@ -815,4 +818,41 @@ fn analysis_fills_in_grid_bpm_and_gain_without_overwriting() {
     let a = lib.track(ids[0]).unwrap().unwrap();
     assert_eq!((a.info.bpm, a.info.auto_gain_db), (Some(128.0), Some(2.0)));
     assert_eq!(lib.beat_grid(ids[0]).unwrap().unwrap(), grid(12_800));
+}
+
+#[test]
+fn histories_come_home_once_and_count_plays() {
+    use crate::Played;
+    let mut lib = Library::open_in_memory().unwrap();
+    let import = lib.import("files", "local").unwrap();
+    let mut a = track("/m/a.mp3", "Alpha", "X", 120.0, "8A");
+    a.file_size = Some(1000);
+    let a = import.upsert_track("/m/a.mp3", &a, None).unwrap().id;
+    import.commit().unwrap();
+    let played = |title: &str, size| Played {
+        title: title.into(),
+        artist: "X".into(),
+        file_size: size,
+    };
+    let first = [played("ALPHA", 1000), played("Not here", 5)];
+    assert_eq!(lib.add_history("STICK", "HISTORY 001", &first).unwrap(), 2);
+    // Plugged in again: nothing new.
+    assert_eq!(lib.add_history("STICK", "HISTORY 001", &first).unwrap(), 0);
+    // The player kept going: the session grows.
+    let more = [first[0].clone(), first[1].clone(), played("Alpha", 1000)];
+    assert_eq!(lib.add_history("STICK", "HISTORY 001", &more).unwrap(), 1);
+    // After an export the player starts HISTORY 001 again: a new session.
+    assert_eq!(
+        lib.add_history("STICK", "HISTORY 001", &[played("Alpha", 1000)])
+            .unwrap(),
+        1
+    );
+
+    let h = lib.histories().unwrap();
+    assert_eq!(h.iter().map(|h| h.plays).collect::<Vec<_>>(), [1, 3]);
+    let entries = lib.history_entries(h[1].id).unwrap();
+    let ids: Vec<_> = entries.iter().map(|e| e.track_id).collect();
+    assert_eq!(ids, [Some(a), None, Some(a)]);
+    assert_eq!(entries[1].title, "Not here");
+    assert_eq!(lib.track(a).unwrap().unwrap().info.play_count, 3);
 }

@@ -4,6 +4,7 @@ import {
   loadAllTracks,
   onProgress,
   type Device,
+  type HistorySession,
   type ImportReport,
   type Playlist,
   type Progress,
@@ -11,7 +12,7 @@ import {
 } from "./api";
 import { formatLength, itemKey, matcher, reorderTarget, sortItems, toRow, type ColumnId, type Item, type Sort, type TrackRow } from "./model";
 import { EditTracks, type TrackChanges } from "./components/EditTracks";
-import { Sidebar, type DeviceEdits, type PlaylistEdits, type View } from "./components/Sidebar";
+import { Sidebar, historyName, type DeviceEdits, type PlaylistEdits, type View } from "./components/Sidebar";
 import { TrackTable } from "./components/TrackTable";
 import { TrackDetail } from "./components/TrackDetail";
 import { DualPlayer } from "./components/decks/DualPlayer";
@@ -84,12 +85,15 @@ export default function App() {
 
   const [trash, setTrash] = useState<TrackRow[]>([]);
   const refreshTrash = useCallback(async () => setTrash((await api.listTrash()).map(toRow)), []);
+  const [histories, setHistories] = useState<HistorySession[]>([]);
+  const refreshHistory = useCallback(async () => setHistories(await api.listHistory()), []);
 
   const load = useCallback(async () => {
     setLoading({ loaded: 0, total: 0 });
     try {
       setPlaylists(await api.playlists());
       refreshTrash();
+      refreshHistory();
       const next = new Map<number, TrackRow>();
       await loadAllTracks((page, loaded, total) => {
         for (const track of page) next.set(track.id, toRow(track));
@@ -101,7 +105,7 @@ export default function App() {
       setError(String(e));
       setLoading(null);
     }
-  }, [refreshTrash]);
+  }, [refreshTrash, refreshHistory]);
 
   useEffect(() => {
     load();
@@ -114,16 +118,15 @@ export default function App() {
     };
   }, []);
 
-  // Playlist contents come from the core; everything else is local.
+  // Playlist and history contents come from the core; everything else is local.
   useEffect(() => {
-    if (view.kind !== "playlist") {
+    if (view.kind !== "playlist" && view.kind !== "history") {
       setPlaylistIds(null);
       return;
     }
     let current = true;
     setPlaylistIds(null);
-    api
-      .playlistTrackIds(view.id)
+    (view.kind === "playlist" ? api.playlistTrackIds(view.id) : api.historyTrackIds(view.id))
       .then((ids) => current && setPlaylistIds(ids))
       .catch((e) => current && setError(String(e)));
     return () => {
@@ -449,8 +452,10 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [refreshTrash]);
 
-  // Sticks come and go; listing /Volumes is cheap, so poll.
+  // Sticks come and go; listing /Volumes is cheap, so poll. A stick's play
+  // history comes home once each time it's plugged in.
   // ponytail: 3 s polling; a mount-event watcher if this ever shows up in a profile.
+  const historyChecked = useRef(new Set<string>());
   useEffect(() => {
     let current = true;
     const poll = () =>
@@ -458,6 +463,20 @@ export default function App() {
         .devices()
         .then((list) => {
           if (!current) return;
+          const checked = historyChecked.current;
+          for (const path of checked) if (!list.some((d) => d.path === path)) checked.delete(path);
+          for (const d of list) {
+            if (checked.has(d.path) || !(d.device_library || d.onelibrary)) continue;
+            checked.add(d.path);
+            api
+              .importUsbHistory(d.path)
+              .then((plays) => {
+                if (plays === 0) return;
+                toast(`Brought home ${plays} plays from ${d.name}'s history`);
+                load(); // play counts changed
+              })
+              .catch((e) => console.warn(`history from ${d.path}:`, e));
+          }
           setDevices((old) => (JSON.stringify(old) === JSON.stringify(list) ? old : list));
           setView((v) => (v.kind === "device" && !list.some((d) => d.path === v.path) ? { kind: "collection" } : v));
         })
@@ -468,7 +487,7 @@ export default function App() {
       current = false;
       clearInterval(timer);
     };
-  }, []);
+  }, [load]);
 
   // Read a stick when it's opened, and import its tracks so preview, waveforms,
   // drag and the detail panel work on them like on any library track. The
@@ -525,7 +544,7 @@ export default function App() {
       });
     }
     if (view.kind === "trash") return trash.map((row, i) => ({ row, position: i + 1 }));
-    if (view.kind === "playlist") {
+    if (view.kind === "playlist" || view.kind === "history") {
       return (playlistIds ?? []).flatMap((id, i) => {
         const row = tracks.get(id);
         return row ? [{ row, position: i + 1 }] : [];
@@ -543,8 +562,8 @@ export default function App() {
   }, [base, deferredQuery, sort]);
 
   const viewKey =
-    view.kind === "playlist"
-      ? `playlist:${view.id}`
+    view.kind === "playlist" || view.kind === "history"
+      ? `${view.kind}:${view.id}`
       : view.kind === "device"
         ? `device:${view.path}:${view.history ? "h" : ""}${view.playlist}`
         : view.kind;
@@ -769,7 +788,12 @@ export default function App() {
           : `${deviceName} › ${(view.history ? usb?.library.histories : usb?.library.playlists)?.find((p) => p.id === view.playlist)?.name ?? ""}`
         : view.kind === "trash"
           ? "Trash"
-          : "Collection";
+          : view.kind === "history"
+            ? (() => {
+                const h = histories.find((x) => x.id === view.id);
+                return h ? `History › ${historyName(h)}` : "History";
+              })()
+            : "Collection";
   const empty = loading === null && tracks.size === 0 && view.kind === "collection";
 
   // Right-click on tracks: acts on the whole selection, in view order.
@@ -956,6 +980,7 @@ export default function App() {
           playlists={playlists}
           trackCount={tracks.size}
           trashCount={trash.length}
+          histories={histories}
           devices={devices}
           usb={usb}
           view={view}
@@ -1160,7 +1185,10 @@ export default function App() {
           playlists={playlists}
           initialPath={view.kind === "device" ? view.path : null}
           onClose={() => setExporting(false)}
-          onDone={() => setStickVersion((v) => v + 1)}
+          onDone={(_, report) => {
+            setStickVersion((v) => v + 1);
+            if (report.history_plays > 0) load(); // new history, play counts
+          }}
         />
       )}
       <Toasts />

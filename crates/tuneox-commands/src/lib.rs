@@ -14,6 +14,7 @@ mod device_playlists;
 mod devices;
 mod edit_tracks;
 mod export_usb;
+mod history;
 mod import_rekordbox;
 mod library;
 mod playlists;
@@ -60,6 +61,10 @@ pub use devices::{
 };
 pub use edit_tracks::{UpdateTracks, UpdateTracksInput, UpdateTracksOutput};
 pub use export_usb::{ExportUsb, ExportUsbInput, ExportUsbOutput};
+pub use history::{
+    GetHistory, GetHistoryInput, GetHistoryOutput, HistoryPlay, HistorySession, ImportUsbHistory,
+    ImportUsbHistoryOutput, ListHistory, ListHistoryOutput,
+};
 pub use import_rekordbox::{ImportCounts, ImportRekordbox, ImportRekordboxInput, ImportReport};
 pub use library::{
     GetBeatGrid, GetBeatGridInput, GetBeatGridOutput, GetPlaylist, GetPlaylistInput,
@@ -342,6 +347,9 @@ registry![
     AddToDevicePlaylist,
     RemoveFromDevicePlaylist,
     UndoDeviceEdit,
+    ImportUsbHistory,
+    ListHistory,
+    GetHistory,
     DeckLoad,
     DeckPlay,
     DeckPause,
