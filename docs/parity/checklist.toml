@@ -1040,6 +1040,28 @@ priority = "P1"
 tests = ["legacy_handshake_and_tools", "modern_requests_are_stateless"]
 manual = ["Claude can import, search, build a playlist and set cues through MCP alone"]
 
+# ───────────────────────── AI and agents (docs/specs/ai-and-mcp.md) ─────────────────────────
+
+[[item]]
+id = "AI01"
+area = "AI"
+feature = "Every change an agent makes, from the AI panel or any MCP client, is backed up and can be undone in one step"
+rekordbox = "n/a (TuneOx automation requirement)"
+priority = "P1"
+commands = ["undo", "redo", "list_history_of_edits"]
+manual = ["An agent edits tags on 50 tracks through `tuneox mcp`; one undo puts them all back, files included"]
+notes = "Decided 2026-12-09: a foundation, built before agent jobs. Lives in the command layer (with I11), not the panel, so external MCP clients get it too. Files an agent changes have their old tags and artwork kept first."
+
+[[item]]
+id = "AI02"
+area = "AI"
+feature = "Missing artwork job: an agent finds artwork for tracks without it, you review a grid, it's applied and shows in TuneOx, other apps and on players"
+rekordbox = "n/a (rekordbox: one track at a time, by hand)"
+priority = "P1"
+commands = ["lookup_artwork", "stage_artwork", "set_artwork"]
+manual = ["On a copy of a library, an agent adds artwork to tracks without any; low-confidence matches are flagged; undo removes it all", "After export, the artwork shows on an XDJ-RX3"]
+notes = "Decided 2026-12-09: after the foundations (I11, I12, AI01, change sets, HTTP client, tag writing). Artwork is written into the audio files (decided 2026-12-09), backed up first. Needs artwork in USB export (export writes none yet). Steps in docs/specs/ai-and-mcp.md, Example job."
+
 # ───────────────────────── Controllers and DVS ─────────────────────────
 
 [[item]]

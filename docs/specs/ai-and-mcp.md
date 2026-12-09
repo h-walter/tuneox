@@ -52,12 +52,14 @@ Settings gets a **Connect to Claude** section: one button each for Claude Deskto
 |---|---|
 | Read | Runs right away. |
 | Edit (library) | Collected into a **change set**: a table of before and after (tags, artwork thumbnails, playlist changes). Apply all, apply some, or discard. Applying is one undo step. An "apply without asking" switch per chat for trusted jobs. |
-| Writes to audio files (tags, artwork) | Always in a change set, with a backup of each file's old tags kept for undo. |
+| Writes to audio files (tags, artwork) | Decided: allowed. Always in a change set, with a backup of each file's old tags and artwork kept for undo. Only the tag section changes, never the audio. |
 | Destructive, device writes (empty trash, export to a stick) | Always asks, every time. |
 | Downloads | Only from the agent's searches and sites on an allow list (decision 6). Images are checked before they're kept. |
 | Playback | Allowed only when you've switched on "agent may control the decks". |
 
 Every applied change set goes in an **agent log** (what, when, which chat), and each one can be undone.
+
+**Decided:** every change an agent makes is backed up and can be undone, whether it came from the panel or from any MCP client, and whether or not it was reviewed first. So this lives in the command layer, not in the panel. Before an agent changes a file, its old tags and artwork are kept. Checklist AI01.
 
 **Built on the Claude API**
 - **Model:** Claude Opus 5.5 (`claude-opus-5-5`) by default, with a picker for Sonnet 5.5 (cheaper) and Haiku 5.5 (bulk work). Effort `medium` for chat, `high` for big jobs.
@@ -248,21 +250,22 @@ A rekordbox MCP server is already installed here (reklawdbox). Several of its to
 
 ## Suggested order
 
-1. **Foundations:** the app owns the library and serves commands on a socket (I12), library undo (I11), change sets, an HTTP client, tag writing.
-2. **Depth where it pays:** artwork (C), tag clean-up and lookups (B), collection health (H), export preview (I03), MCP resources and prompts.
-3. **AI panel, first version:** key in the Keychain, chat, streaming, tool-call lines, change-set review, web search and fetch, the artwork and clean-up recipes, a cost line.
-4. **DJ intelligence:** set building and transitions (F02, F03), auto cues (E03), audio summaries (L02), tracklist import (F04).
-5. **Reach:** HTTP MCP, other MCP servers in the panel, agent evals in CI, other apps' imports.
+1. **Foundations** (decided: these come first): the app owns the library and serves commands on a socket (I12), library undo (I11) with backups for every agent change (AI01), change sets, an HTTP client, tag writing.
+2. **The artwork job** (checklist AI02), end to end, once the foundations are in.
+3. **Depth where it pays:** the rest of artwork (C), tag clean-up and lookups (B), collection health (H), export preview (I03), MCP resources and prompts.
+4. **AI panel, first version:** key in the Keychain, chat, streaming, tool-call lines, change-set review, web search and fetch, the artwork and clean-up recipes, a cost line.
+5. **DJ intelligence:** set building and transitions (F02, F03), auto cues (E03), audio summaries (L02), tracklist import (F04).
+6. **Reach:** HTTP MCP, other MCP servers in the panel, agent evals in CI, other apps' imports.
 
 ## Decisions to make
 
 1. **Which items above:** mark each yes, later or no.
 2. **AI provider:** Claude only (Opus 5.5 by default), or also other providers and local models (Ollama)? Claude only is far less to build and test.
-3. **Writing into audio files:** may TuneOx change your files' tags and artwork (with backups), or only its own library? Writing into the files is what makes artwork show in every app, and it needs a tag-writing library (for example `lofty`).
-4. **Approvals:** review every change set (safe, slower), or allow "apply without asking" per chat?
+3. **Writing into audio files:** **Decided:** yes. Tags and artwork go into the files themselves (the tag section only; the audio is never touched), so every app sees them. Each file's old tags and artwork are backed up first, and undo puts them back (AI01). Needs a tag-writing library (for example `lofty`).
+4. **Approvals:** **Decided:** undo and a backup for every agent change (AI01). **Still open:** should the panel always show a change set before applying, or may you switch on "apply without asking" for a chat? With undo in place, either is safe.
 5. **Who runs the agent:** in the app's core (recommended: key in the Keychain, the same agent from the CLI), or in the web view with Anthropic's TypeScript SDK (quicker to start, but the key lives in the UI)?
 6. **Downloads:** any site the agent finds, or only an allow list (Cover Art Archive, iTunes, Discogs, SoundCloud, Bandcamp, Beatport)?
 7. **HTTP MCP:** build it, and off or on by default?
 8. **Costs:** a default budget per job, and a monthly warning?
 9. **Agent evals:** run them in CI with the API key secret (costs a little per run), or only by hand?
-10. **What first:** the artwork job end to end as the first slice (it touches nearly every foundation), or the foundations first?
+10. **What first:** **Decided:** the foundations first, then the artwork job (AI02).
