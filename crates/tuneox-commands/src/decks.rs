@@ -1498,7 +1498,9 @@ mod tests {
             "deck commands took {took:?}"
         );
 
-        // Once the lock is released the edits land, in order.
+        // Held long enough for the saver to try while it's locked; once
+        // it's released the edits land, in order.
+        std::thread::sleep(Duration::from_millis(300));
         import.execute_batch("COMMIT").unwrap();
         ctx.flush_saves();
         assert_eq!(

@@ -3,7 +3,9 @@
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::{Connection, OptionalExtension, Row, ToSql, Transaction, params};
+use rusqlite::{
+    Connection, OptionalExtension, Row, ToSql, Transaction, TransactionBehavior, params,
+};
 use tuneox_core::{
     BeatGrid, Cue, FileType, MusicalKey, Playlist, PlaylistId, PlaylistKind, Track, TrackColor,
     TrackId, TrackInfo,
@@ -235,6 +237,10 @@ impl Library {
     }
 
     fn init(mut conn: Connection) -> Result<Self> {
+        // Under WAL, a deferred transaction that meets another connection's
+        // write lock on its first write fails at once with "database is
+        // locked", ignoring the lock wait; an immediate one waits for it.
+        conn.set_transaction_behavior(TransactionBehavior::Immediate);
         conn.pragma_update_and_check(None, "journal_mode", "WAL", |_| Ok(()))?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "foreign_keys", true)?;
