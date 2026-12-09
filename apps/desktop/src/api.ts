@@ -196,6 +196,14 @@ export interface AnalysisStatus {
   finished: number[];
 }
 
+export interface LibraryEdit {
+  id: number;
+  command: string;
+  made_at: number;
+  rows: number;
+  undone: boolean;
+}
+
 export function run<T>(name: string, input: object = {}): Promise<T> {
   return invoke<T>("run_command", { name, input });
 }
@@ -279,6 +287,10 @@ export const api = {
   moveDevicePlaylist: (path: string, id: number, parentId: number | null, position: number | null) =>
     run<null>("move_device_playlist", { path, id, parent_id: parentId, position }),
   /** Puts the stick's export.pdb back as it was before its last edit. */
+  /** Recent library edits, newest first, from anyone (the app, CLI, MCP). */
+  listEdits: (limit = 20) => run<{ edits: LibraryEdit[] }>("list_history_of_edits", { limit }).then((r) => r.edits),
+  /** Undoes library edit `id`, if it's still the newest. */
+  undoEdit: (id: number) => run<{ edit: LibraryEdit | null }>("undo", { id }),
   undoDeviceEdit: (path: string) => run<{ undone: boolean }>("undo_device_edit", { path }),
   /** Copies stick tracks (library ids) to this Mac's collection; returns the copies' ids. */
   copyUsbTracks: (path: string, trackIds: number[]) =>
