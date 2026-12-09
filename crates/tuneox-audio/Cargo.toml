@@ -10,6 +10,7 @@ publish = false
 
 [dependencies]
 cpal.workspace = true
+lofty = "0.26.0"
 rtrb.workspace = true
 schemars.workspace = true
 serde.workspace = true

@@ -4723,6 +4723,7 @@ name = "tuneox-audio"
 version = "0.1.0"
 dependencies = [
  "cpal",
+ "lofty",
  "rtrb",
  "schemars 1.2.2",
  "serde",

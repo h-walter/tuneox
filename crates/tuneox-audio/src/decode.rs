@@ -340,6 +340,33 @@ pub fn read_tags(path: &Path) -> Option<tuneox_core::TrackInfo> {
 /// The picture embedded in an audio file's tags, front cover first:
 /// `(media type, image bytes)`. None if the file has none or can't be read.
 pub fn embedded_artwork(path: &Path) -> Option<(Option<String>, Vec<u8>)> {
+    // Symphonia doesn't read the ID3 chunk of a WAV, where TuneOx and most
+    // taggers put the cover, so lofty looks when it finds nothing.
+    symphonia_artwork(path).or_else(|| lofty_artwork(path))
+}
+
+fn lofty_artwork(path: &Path) -> Option<(Option<String>, Vec<u8>)> {
+    use lofty::file::TaggedFileExt;
+    use lofty::picture::PictureType;
+    let file = lofty::probe::Probe::open(path)
+        .ok()?
+        .options(lofty::config::ParseOptions::new().read_properties(false))
+        .guess_file_type()
+        .ok()?
+        .read()
+        .ok()?;
+    let pictures: Vec<_> = file.tags().iter().flat_map(|t| t.pictures()).collect();
+    let front = pictures
+        .iter()
+        .find(|p| p.pic_type() == PictureType::CoverFront)
+        .or(pictures.first())?;
+    Some((
+        front.mime_type().map(|m| m.as_str().to_string()),
+        front.data().to_vec(),
+    ))
+}
+
+fn symphonia_artwork(path: &Path) -> Option<(Option<String>, Vec<u8>)> {
     let file = File::open(path).ok()?;
     let stream = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();

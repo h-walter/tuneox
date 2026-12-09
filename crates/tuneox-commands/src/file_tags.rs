@@ -223,11 +223,23 @@ pub(crate) fn has_artwork(path: &Path) -> Result<bool> {
 /// The file's values for `fields`.
 pub fn read(path: &Path, fields: &[Field]) -> Result<Values> {
     let file = lofty::read_from_path(path).map_err(|e| tag_error(path, e))?;
-    let tag_type = file.primary_tag_type();
-    Ok(match file.tag(tag_type) {
-        Some(tag) => get(tag, tag_type, fields),
+    let primary = file.primary_tag_type();
+    let mut values: Values = match file.tag(primary) {
+        Some(tag) => get(tag, primary, fields),
         None => fields.iter().map(|&f| (f, None)).collect(),
-    })
+    };
+    // `write` keeps WAV and AIFF tags in ID3v2, not their primary RIFF INFO
+    // or AIFF text chunks, so a value there wins.
+    if primary != TagType::Id3v2
+        && let Some(tag) = file.tag(TagType::Id3v2)
+    {
+        for (field, value) in get(tag, TagType::Id3v2, fields) {
+            if value.is_some() {
+                values.insert(field, value);
+            }
+        }
+    }
+    Ok(values)
 }
 
 /// Sets `values` in the file (`None` removes a tag), leaving everything else
@@ -702,5 +714,54 @@ mod tests {
         );
         run(&mut ctx, "undo", json!({}));
         assert_eq!(cover(&path), None);
+    }
+
+    /// A second of 16-bit mono silence with no tags.
+    fn write_wav(path: &Path) {
+        let data = vec![0u8; 88_200];
+        let mut file = b"RIFF".to_vec();
+        file.extend((36 + data.len() as u32).to_le_bytes());
+        file.extend(b"WAVEfmt ");
+        file.extend(16u32.to_le_bytes());
+        file.extend(1u16.to_le_bytes()); // PCM
+        file.extend(1u16.to_le_bytes()); // mono
+        file.extend(44_100u32.to_le_bytes());
+        file.extend(88_200u32.to_le_bytes());
+        file.extend(2u16.to_le_bytes());
+        file.extend(16u16.to_le_bytes());
+        file.extend(b"data");
+        file.extend((data.len() as u32).to_le_bytes());
+        file.extend(data);
+        std::fs::write(path, file).unwrap();
+    }
+
+    #[test]
+    fn a_wavs_tags_and_artwork_read_back_after_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("track.wav");
+        write_wav(&path);
+        let library = dir.path().join("library.db");
+        let mut ctx = Context::new(Library::open(&library).unwrap(), Some(library));
+        ctx.music_folder = None;
+        let id = run(&mut ctx, "add_files", json!({ "paths": [path] }))["added"][0].clone();
+        run(
+            &mut ctx,
+            "update_tracks",
+            json!({ "ids": [id], "title": "New", "artist": "Someone" }),
+        );
+        run(&mut ctx, "write_file_tags", json!({ "ids": [id] }));
+        let tags = run(&mut ctx, "read_file_tags", json!({ "track_id": id }));
+        assert_eq!(tags["file"]["title"], "New", "{tags}");
+        assert_eq!(tags["differs"], json!([]), "{tags}");
+
+        let image = dir.path().join("cover.png");
+        std::fs::write(&image, png(500, 500)).unwrap();
+        run(
+            &mut ctx,
+            "set_artwork",
+            json!({ "ids": [id], "image_path": image }),
+        );
+        let art = run(&mut ctx, "get_artwork", json!({ "track_id": id }));
+        assert!(art["data_base64"].is_string(), "{art}");
     }
 }
