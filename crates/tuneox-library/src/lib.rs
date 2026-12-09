@@ -722,6 +722,36 @@ impl Import<'_> {
         Ok(())
     }
 
+    /// Points a track at a different file of the same song (a better copy):
+    /// the path and the file's own details (type, sample rate, bit depth,
+    /// bitrate, size, length) come from `file`; tags, cues, beat grid and
+    /// playlists stay. Its quality check is dropped so the new file is checked.
+    pub fn replace_file(&self, id: TrackId, file: &TrackInfo) -> Result<()> {
+        let changed = self.tx.execute(
+            "UPDATE track SET path = ?2, path_edited = 1, file_type = ?3, sample_rate = ?4,
+                bit_depth = ?5, bitrate = ?6, file_size = ?7,
+                duration_secs = coalesce(?8, duration_secs), updated_at = ?9
+             WHERE id = ?1",
+            params![
+                id,
+                file.path,
+                file.file_type.map(FileType::as_str),
+                file.sample_rate,
+                file.bit_depth,
+                file.bitrate,
+                file.file_size,
+                file.duration_secs,
+                self.now
+            ],
+        )?;
+        if changed == 0 {
+            return Err(Error::NoTrack(id));
+        }
+        self.tx
+            .execute("DELETE FROM track_check WHERE track_id = ?1", [id])?;
+        Ok(())
+    }
+
     /// Brings a track back into the collection, whether it's in the trash or
     /// the trash was emptied (used when its file is added again).
     pub fn untrash(&self, id: TrackId) -> Result<()> {
@@ -766,9 +796,15 @@ impl Import<'_> {
                             label = CASE WHEN meta_edited THEN label ELSE ?7 END,
                             remixer = CASE WHEN meta_edited THEN remixer ELSE ?8 END,
                             comment = CASE WHEN meta_edited THEN comment ELSE ?9 END,
-                            musical_key = ?10, bpm = CASE WHEN grid_edited THEN bpm ELSE ?11 END, duration_secs = ?12, rating = ?13,
-                            color = ?14, file_type = ?15, sample_rate = ?16, bit_depth = ?17,
-                            bitrate = ?18, file_size = ?19, play_count = ?20,
+                            musical_key = ?10, bpm = CASE WHEN grid_edited THEN bpm ELSE ?11 END,
+                            duration_secs = CASE WHEN path_edited THEN duration_secs ELSE ?12 END, rating = ?13,
+                            color = ?14,
+                            -- A track pointed at another file keeps that file's details.
+                            file_type = CASE WHEN path_edited THEN file_type ELSE ?15 END,
+                            sample_rate = CASE WHEN path_edited THEN sample_rate ELSE ?16 END,
+                            bit_depth = CASE WHEN path_edited THEN bit_depth ELSE ?17 END,
+                            bitrate = CASE WHEN path_edited THEN bitrate ELSE ?18 END,
+                            file_size = CASE WHEN path_edited THEN file_size ELSE ?19 END, play_count = ?20,
                             year = CASE WHEN meta_edited THEN year ELSE ?21 END,
                             track_number = CASE WHEN meta_edited THEN track_number ELSE ?22 END,
                             date_added = ?23,
