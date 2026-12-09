@@ -9,6 +9,7 @@
 mod add_files;
 mod analysis;
 mod artwork;
+mod cue_edit;
 mod decks;
 mod device_playlists;
 mod devices;
@@ -43,6 +44,9 @@ pub use analysis::{
     Analyzer, CancelAnalysis,
 };
 pub use artwork::{GetArtwork, GetArtworkInput, GetArtworkOutput};
+pub use cue_edit::{
+    CueEditOutput, SetCueColor, SetCueColorInput, SetCueComment, SetCueCommentInput,
+};
 pub use decks::{
     ButtonAction, DeckBeatJump, DeckBeatJumpInput, DeckCue, DeckCueInput, DeckHotCue,
     DeckHotCueDelete, DeckHotCueDeleteInput, DeckHotCueInput, DeckInput, DeckLoad, DeckLoadInput,
@@ -386,6 +390,8 @@ registry![
     GridDouble,
     GridHalve,
     SetBeatGrid,
+    SetCueColor,
+    SetCueComment,
     DeckLoad,
     DeckPlay,
     DeckPause,

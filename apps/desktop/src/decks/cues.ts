@@ -6,7 +6,7 @@ import { hotCueColor, memoryCueColor } from "./colors";
 import type { DeckState } from "./types";
 
 export interface ShownCue {
-  /** Hot cue slot 0–7, or the memory cue index. */
+  /** Hot cue slot 0–15, or the memory cue index. */
   id: number;
   start_us: number;
   end_us: number | null;
@@ -14,11 +14,14 @@ export interface ShownCue {
   comment: string | null;
 }
 
-/** Hot cues A–H in slot order; null for an empty slot. */
+/** Hot cues A–P in slot order; null for an empty slot. */
+/** Hot cue pads A–P, as rekordbox 7.3's PERFORMANCE screen. */
+export const HOT_CUE_SLOTS = 16;
+
 export function hotCues(state: DeckState): (ShownCue | null)[] {
-  const slots: (ShownCue | null)[] = new Array(8).fill(null);
+  const slots: (ShownCue | null)[] = new Array(HOT_CUE_SLOTS).fill(null);
   for (const cue of state.hot_cues) {
-    if (cue.slot < 0 || cue.slot > 7) continue;
+    if (cue.slot < 0 || cue.slot >= HOT_CUE_SLOTS) continue;
     slots[cue.slot] = {
       id: cue.slot,
       start_us: cue.start_us,

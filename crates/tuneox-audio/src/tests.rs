@@ -659,6 +659,35 @@ fn cue_button_follows_rekordbox() {
 }
 
 #[test]
+fn hot_cues_i_to_p_set_and_call() {
+    let engine = Engine::offline(RATE);
+    click_deck(&engine, 1, 120.0, 0.0, vec![hot_cue(8, 6.0, None)]);
+    // I came with the track: it jumps and plays.
+    let state = engine.hot_cue(1, 8, true).unwrap();
+    assert!(state.playing);
+    assert_eq!(state.position_us, 6_000_000);
+    engine.hot_cue(1, 8, false).unwrap();
+    engine.pause(1).unwrap();
+    // P stores the position, then calls it.
+    engine.seek(1, 2_000_000).unwrap();
+    let state = engine.hot_cue(1, 15, true).unwrap();
+    assert!(
+        state
+            .hot_cues
+            .iter()
+            .any(|c| c.slot == 15 && c.start_us == 2_000_000)
+    );
+    engine.hot_cue(1, 15, false).unwrap();
+    engine.seek(1, 9_000_000).unwrap();
+    assert_eq!(engine.hot_cue(1, 15, true).unwrap().position_us, 2_000_000);
+    engine.hot_cue(1, 15, false).unwrap();
+    assert!(matches!(
+        engine.hot_cue(1, 16, true),
+        Err(Error::InvalidInput(_))
+    ));
+}
+
+#[test]
 fn hot_cues_jump_and_play() {
     let engine = Engine::offline(RATE);
     click_deck(
@@ -732,7 +761,7 @@ fn hot_cues_jump_and_play() {
     engine.seek(1, 6_123_000).unwrap();
     assert_eq!(engine.hot_cue(1, 0, true).unwrap().position_us, 4_000_000);
     assert!(matches!(
-        engine.hot_cue(1, 8, true),
+        engine.hot_cue(1, 16, true),
         Err(Error::InvalidInput(_))
     ));
 }
@@ -1756,7 +1785,7 @@ fn hot_cues_can_be_deleted() {
     assert_eq!(state.hot_cues[0].start_us, 3_000_000);
     assert_eq!(state.hot_cues[0].color, None);
     assert!(matches!(
-        engine.hot_cue_delete(1, 8),
+        engine.hot_cue_delete(1, 16),
         Err(Error::InvalidInput(_))
     ));
 }

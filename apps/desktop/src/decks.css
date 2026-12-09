@@ -909,6 +909,62 @@ canvas.detail {
   color: #fff;
 }
 
+.cue-edit-btn {
+  right: 22px;
+}
+
+.cue-edit-btn:hover {
+  background: #3a3a42;
+}
+
+.cue-list li.cue-item.editing {
+  flex: none;
+  max-height: none;
+  height: auto;
+}
+
+.cue-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 3px 6px 5px;
+  background: #1c1c20;
+}
+
+.cue-name {
+  height: 18px;
+  padding: 0 5px;
+  border: 1px solid #3a3a42;
+  border-radius: 3px;
+  background: #111114;
+  color: #e6e6ea;
+  font: inherit;
+  font-size: 11px;
+}
+
+.swatches {
+  display: grid;
+  grid-template-columns: repeat(21, 1fr);
+  gap: 2px;
+}
+
+.swatch {
+  aspect-ratio: 1;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  border-radius: 2px;
+  cursor: default;
+}
+
+.swatch:hover {
+  outline: 1px solid #fff;
+}
+
+.swatch.default {
+  background: repeating-linear-gradient(45deg, #2c2c31 0 2px, #45454d 2px 4px);
+}
+
 .cue-row {
   display: flex;
   align-items: center;

@@ -59,7 +59,7 @@ CREATE TABLE track_source (
 CREATE TABLE cue (
     id          INTEGER PRIMARY KEY,
     track_id    INTEGER NOT NULL REFERENCES track (id) ON DELETE CASCADE,
-    hot_cue     INTEGER,            -- 0 = A ... 7 = H; NULL for memory cues
+    hot_cue     INTEGER,            -- 0 = A ... 15 = P; NULL for memory cues
     start_us    INTEGER NOT NULL,
     end_us      INTEGER,            -- loop end; NULL for cue points
     color       INTEGER,

@@ -150,7 +150,8 @@ area = "Import"
 feature = "Hot cues I–P (kinds 10–17) import as hot cues, not memory cues"
 rekordbox = "7.3 UI shows A–P; index→kind conversion in research/rekordbox-7.3-cue-audit.md"
 priority = "P1"
-tests = ["imports_hot_cues_i_to_p"]
+tests = ["imports_hot_cues_i_to_p", "migration_turns_imported_kinds_10_to_17_into_hot_cues_i_to_p"]
+notes = "Kinds 5–17 map to D–P (kind − 2). Schema 14 turns cues already imported as memory cues with source_kind 10–17 into hot cues I–P. The 10–17 mapping comes from 7.3's index→kind conversion; not yet checked against a library where rekordbox itself set I–P."
 
 [[item]]
 id = "M03"
@@ -692,6 +693,7 @@ rekordbox = "7.3 PERFORMANCE shows A–P"
 priority = "P1"
 tests = ["hot_cues_i_to_p_set_and_call"]
 grep = [{ path = "apps/desktop/src", pattern = "['\"]P['\"]" }]
+notes = "HOT_CUES = 16 in the engine; the cue panel lists A–P. I–P use A–H's default colours. Keyboard shortcuts still cover A–C only; stick exports keep A–H (CDJs have 8 pads)."
 
 [[item]]
 id = "C03"
@@ -709,6 +711,8 @@ feature = "Edit cue colour, comment/name"
 rekordbox = "modifyCueColor, modifyCueComment"
 priority = "P1"
 commands = ["set_cue_color", "set_cue_comment"]
+tests = ["cue_colours_and_names_reach_decks_and_undo"]
+notes = "Hot cue by slot or memory cue by start_us; the library changes at once (recorded for undo) and decks holding the track refresh. The cue panel's ✎ opens a name field and the 62-colour palette; ⌘Z puts the old value back."
 
 [[item]]
 id = "C05"

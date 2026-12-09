@@ -63,7 +63,7 @@ pub struct LoadRequest {
     pub track_id: Option<TrackId>,
     pub source: Source,
     pub beat_grid: Option<BeatGrid>,
-    /// Hot cues load onto pads A–H; memory cues and loops can be called
+    /// Hot cues load onto pads A–P; memory cues and loops can be called
     /// with `memory_cue`.
     pub cues: Vec<Cue>,
     /// Used for a steady beat grid if the track has none.
@@ -751,7 +751,7 @@ impl Engine {
     pub fn hot_cue(&self, deck: u8, slot: u8, press: bool) -> Result<DeckState> {
         if slot as usize >= HOT_CUES {
             return Err(Error::InvalidInput(format!(
-                "hot cue slot must be 0–7 (A–H), not {slot}"
+                "hot cue slot must be 0–15 (A–P), not {slot}"
             )));
         }
         let slot = slot as usize;
@@ -817,7 +817,7 @@ impl Engine {
             .hot_cues
             .get(slot as usize)
             .ok_or_else(|| {
-                Error::InvalidInput(format!("hot cue slot must be 0–7 (A–H), not {slot}"))
+                Error::InvalidInput(format!("hot cue slot must be 0–15 (A–P), not {slot}"))
             })?
             .map(|cue| library_cue(&cue, Some(slot)));
         let slot = slot as usize;

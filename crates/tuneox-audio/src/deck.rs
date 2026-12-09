@@ -20,7 +20,8 @@ use crate::key_lock::{self, KeyLock};
 use crate::pcm::TrackPcm;
 pub use crate::state::SyncMode;
 
-pub const HOT_CUES: usize = 8;
+/// Hot cue pads A–P, as rekordbox 7.3's PERFORMANCE screen.
+pub const HOT_CUES: usize = 16;
 /// Memory cues a deck can hold (imported tracks may have more than the 10
 /// rekordbox lets you save; see [`MAX_SAVED_MEMORY_CUES`]).
 pub const MEMORY_CUES: usize = 32;

@@ -1015,3 +1015,36 @@ fn undoing_an_import_takes_cues_grids_and_entries_with_its_tracks() {
     assert_eq!(counts(&lib), (3, 2, 3));
     assert_eq!(lib.search(&query("diablo")).unwrap().len(), 1);
 }
+
+#[test]
+fn migration_turns_imported_kinds_10_to_17_into_hot_cues_i_to_p() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("library.db");
+    let id = {
+        let mut lib = Library::open(&path).unwrap();
+        let import = lib.import("rekordbox", "db1").unwrap();
+        let id = import
+            .upsert_track("1", &track("/m/a.mp3", "A", "X", 120.0, "C"), None)
+            .unwrap()
+            .id;
+        import.commit().unwrap();
+        id
+    };
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(&format!(
+            "INSERT INTO cue (track_id, hot_cue, start_us, source_kind) VALUES
+               ({id}, NULL, 1, 10), ({id}, NULL, 2, 17), ({id}, NULL, 3, 0), ({id}, NULL, 4, 4);
+             PRAGMA user_version = 13;"
+        ))
+        .unwrap();
+    }
+    let lib = Library::open(&path).unwrap();
+    let pads: Vec<_> = lib
+        .cues(id)
+        .unwrap()
+        .iter()
+        .map(|c| (c.start_us, c.hot_cue))
+        .collect();
+    assert_eq!(pads, [(3, None), (4, None), (1, Some(8)), (2, Some(15))]);
+}

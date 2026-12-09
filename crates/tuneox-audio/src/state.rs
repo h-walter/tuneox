@@ -64,7 +64,7 @@ pub struct DeckState {
     /// target position, `rate` is its current speed (negative backwards),
     /// and `playing` says whether it plays on when the scrub ends.
     pub scrubbing: bool,
-    /// Hot cues A–H that are set, in slot order. Includes cues set from the
+    /// Hot cues A–P that are set, in slot order. Includes cues set from the
     /// pads since the track was loaded.
     pub hot_cues: Vec<HotCueState>,
     /// Memory cues and loops in position order; `index` is what
