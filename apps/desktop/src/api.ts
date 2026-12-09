@@ -337,3 +337,30 @@ export async function loadAllTracks(
     if (page.tracks.length < pageSize || offset >= page.total) return;
   }
 }
+
+/** Tokens and dollars spent in the AI panel's chat. */
+export interface AgentCost {
+  input_tokens: number;
+  cached_tokens: number;
+  output_tokens: number;
+  web_searches: number;
+  dollars: number;
+}
+
+export type AgentEvent =
+  | { kind: "text"; text: string }
+  | { kind: "tool"; name: string; input: unknown }
+  | { kind: "tool_done"; name: string; ok: boolean; result: string }
+  | { kind: "staged"; change_set: unknown }
+  | { kind: "refused" }
+  | { kind: "confirm"; name: string; input: unknown }
+  | { kind: "cost"; cost: AgentCost };
+
+/** The AI panel's chat, run in the core: status, set_key, send, answer, reset. */
+export function agent<T = unknown>(action: string, input: object = {}): Promise<T> {
+  return invoke<T>("agent", { action, input });
+}
+
+export function onAgent(handler: (event: AgentEvent) => void): Promise<UnlistenFn> {
+  return listen<AgentEvent>("tuneox://agent", (event) => handler(event.payload));
+}

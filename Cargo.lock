@@ -4784,6 +4784,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
+ "tuneox-agent",
  "tuneox-audio",
  "tuneox-commands",
  "tuneox-library",
