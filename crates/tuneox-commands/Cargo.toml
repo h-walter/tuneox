@@ -21,6 +21,7 @@ tuneox-audio.workspace = true
 tuneox-core.workspace = true
 tuneox-library.workspace = true
 tuneox-pioneer.workspace = true
+lofty = "0.26.0"
 
 [dev-dependencies]
 rusqlite.workspace = true

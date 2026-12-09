@@ -1035,7 +1035,7 @@ fn migration_turns_imported_kinds_10_to_17_into_hot_cues_i_to_p() {
         conn.execute_batch(&format!(
             "INSERT INTO cue (track_id, hot_cue, start_us, source_kind) VALUES
                ({id}, NULL, 1, 10), ({id}, NULL, 2, 17), ({id}, NULL, 3, 0), ({id}, NULL, 4, 4);
-             PRAGMA user_version = 13;"
+             PRAGMA user_version = 14;"
         ))
         .unwrap();
     }

@@ -15,6 +15,7 @@ mod device_playlists;
 mod devices;
 mod edit_tracks;
 mod export_usb;
+mod file_tags;
 mod grid_edit;
 mod history;
 pub mod host;
@@ -70,6 +71,10 @@ pub use devices::{
 };
 pub use edit_tracks::{UpdateTracks, UpdateTracksInput, UpdateTracksOutput};
 pub use export_usb::{ExportUsb, ExportUsbInput, ExportUsbOutput};
+pub use file_tags::{
+    Field, FileChange, FileFailure, ReadFileTags, ReadFileTagsInput, ReadFileTagsOutput, Values,
+    WriteFileTags, WriteFileTagsInput, WriteFileTagsOutput,
+};
 pub use grid_edit::{
     GridDouble, GridEditOutput, GridHalve, GridSetBpm, GridSetBpmInput, GridSetDownbeat, GridShift,
     GridShiftInput, SetBeatGrid, SetBeatGridInput, SetBeatGridOutput,
@@ -384,6 +389,8 @@ registry![
     Undo,
     Redo,
     ListHistoryOfEdits,
+    ReadFileTags,
+    WriteFileTags,
     GridSetDownbeat,
     GridShift,
     GridSetBpm,

@@ -44,8 +44,21 @@ pub struct Edit {
     pub made_at: i64,
     /// How many rows it changed.
     pub rows: u32,
+    /// How many audio files it wrote tags into.
+    pub files: u32,
     /// Undone, and waiting to be redone.
     pub undone: bool,
+}
+
+/// Tags written into one audio file by an edit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileWrite {
+    pub track_id: tuneox_core::TrackId,
+    pub path: String,
+    /// JSON object: the tag values replaced (null where there was none).
+    pub before: String,
+    /// JSON object: the values written.
+    pub after: String,
 }
 
 /// Changes being recorded; see [`Library::record`].
@@ -73,7 +86,12 @@ impl Library {
     /// `None` if nothing changed.
     pub fn finish(&self, recording: Recording, command: &str) -> Result<Option<Edit>> {
         let mut session = recording.0;
-        if session.is_empty() {
+        let files: u32 = self.conn.query_row(
+            "SELECT count(*) FROM file_write WHERE edit_id IS NULL",
+            [],
+            |r| r.get(0),
+        )?;
+        if session.is_empty() && files == 0 {
             return Ok(None);
         }
         let mut changes = Vec::new();
@@ -102,20 +120,63 @@ impl Library {
                  WHERE kept > ?2 AND id <> ?3)",
             params![id - KEPT, KEPT_BYTES, id],
         )?;
+        tx.execute(
+            "UPDATE file_write SET edit_id = ?1 WHERE edit_id IS NULL",
+            [id],
+        )?;
+        tx.execute(
+            "DELETE FROM file_write WHERE edit_id NOT IN (SELECT id FROM edit_log)",
+            [],
+        )?;
         tx.commit()?;
         Ok(Some(Edit {
             id,
             command: command.to_string(),
             made_at,
             rows,
+            files,
             undone: false,
         }))
+    }
+
+    /// Notes that tags were written into `path`, replacing `before` with
+    /// `after` (JSON), as part of the edit being recorded.
+    pub fn note_file_write(
+        &self,
+        track_id: tuneox_core::TrackId,
+        path: &str,
+        before: &str,
+        after: &str,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO file_write (track_id, path, before, after) VALUES (?1, ?2, ?3, ?4)",
+            params![track_id, path, before, after],
+        )?;
+        Ok(())
+    }
+
+    /// The files edit `edit_id` wrote tags into, in the order it wrote them.
+    pub fn file_writes(&self, edit_id: i64) -> Result<Vec<FileWrite>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT track_id, path, before, after FROM file_write WHERE edit_id = ?1 ORDER BY id",
+        )?;
+        let rows = stmt.query_map([edit_id], |r| {
+            Ok(FileWrite {
+                track_id: r.get(0)?,
+                path: r.get(1)?,
+                before: r.get(2)?,
+                after: r.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Recorded edits, newest first.
     pub fn edits(&self, limit: u32) -> Result<Vec<Edit>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, command, made_at, rows, undone FROM edit_log ORDER BY id DESC LIMIT ?1",
+            "SELECT id, command, made_at, rows, undone,
+                    (SELECT count(*) FROM file_write WHERE edit_id = edit_log.id)
+             FROM edit_log ORDER BY id DESC LIMIT ?1",
         )?;
         let rows = stmt.query_map([limit], |r| {
             Ok(Edit {
@@ -124,6 +185,7 @@ impl Library {
                 made_at: r.get(2)?,
                 rows: r.get(3)?,
                 undone: r.get(4)?,
+                files: r.get(5)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -142,9 +204,9 @@ impl Library {
 
     fn step(&self, id: Option<i64>, undo: bool) -> Result<Option<Edit>> {
         let next = if undo {
-            "SELECT id, command, made_at, rows, changes FROM edit_log WHERE undone = 0 ORDER BY id DESC LIMIT 1"
+            "SELECT id, command, made_at, rows, changes, (SELECT count(*) FROM file_write WHERE edit_id = edit_log.id) FROM edit_log WHERE undone = 0 ORDER BY id DESC LIMIT 1"
         } else {
-            "SELECT id, command, made_at, rows, changes FROM edit_log WHERE undone = 1 ORDER BY id LIMIT 1"
+            "SELECT id, command, made_at, rows, changes, (SELECT count(*) FROM file_write WHERE edit_id = edit_log.id) FROM edit_log WHERE undone = 1 ORDER BY id LIMIT 1"
         };
         let Some((edit, changes)) = self
             .conn
@@ -155,6 +217,7 @@ impl Library {
                         command: r.get(1)?,
                         made_at: r.get(2)?,
                         rows: r.get(3)?,
+                        files: r.get(5)?,
                         undone: undo,
                     },
                     r.get::<_, Vec<u8>>(4)?,
