@@ -53,7 +53,7 @@ pub use artwork::{
 pub use change_sets::{
     ApplyChangeSet, ApplyChangeSetInput, ApplyChangeSetOutput, ChangeSetIdInput, ChangeSetOutput,
     ChangeSetSummary, DiscardChangeSet, GetChangeSet, ListChangeSets, ListChangeSetsInput,
-    ListChangeSetsOutput, Preview, StageChanges, StageChangesInput, Step,
+    ListChangeSetsOutput, NOT_STAGEABLE, Preview, StageChanges, StageChangesInput, Step,
 };
 pub use cue_edit::{
     CueEditOutput, SetActiveLoop, SetActiveLoopInput, SetCueColor, SetCueColorInput, SetCueComment,

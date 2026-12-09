@@ -14,7 +14,7 @@ use crate::{Command, Context, Effect, Error, Result, catalog, run_json, validate
 
 /// Edit commands that can't be staged: they write to sticks or copy audio
 /// files (no preview could show that), or manage undo and change sets.
-const NOT_STAGEABLE: &[&str] = &[
+pub const NOT_STAGEABLE: &[&str] = &[
     "export_usb",
     "create_device_playlist",
     "rename_device_playlist",

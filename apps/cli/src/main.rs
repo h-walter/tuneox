@@ -78,6 +78,20 @@ enum Cmd {
     Commands,
     /// Run the MCP server on stdin/stdout, for Claude and other MCP clients.
     Mcp,
+    /// Ask TuneOx's AI agent (Claude) to do something. With no prompt, chat
+    /// on stdin. Edits are staged for review in the app unless --yes.
+    Agent {
+        prompt: Vec<String>,
+        /// claude-opus-5-5 (default), claude-sonnet-5-5 or claude-haiku-5-5.
+        #[arg(long)]
+        model: Option<String>,
+        /// Apply edits without staging them for review.
+        #[arg(long)]
+        yes: bool,
+        /// Save an Anthropic API key in the Keychain, read from stdin.
+        #[arg(long)]
+        set_key: bool,
+    },
     /// Run any command by name with JSON input.
     Run {
         name: String,
@@ -123,6 +137,16 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
     // Runs in the TuneOx app when it's open, so its window sees the change.
     let mut ctx = Auto::new(library_path);
 
+    if let Cmd::Agent {
+        prompt,
+        model,
+        yes,
+        set_key,
+    } = cli.command
+    {
+        return agent(&mut ctx, prompt.join(" "), model, yes, set_key);
+    }
+
     if let Cmd::Mcp = cli.command {
         // stdout carries protocol messages only; diagnostics go to stderr.
         tuneox_mcp::serve(&mut ctx, std::io::stdin().lock(), std::io::stdout())?;
@@ -166,7 +190,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             println!("{}", serde_json::to_string_pretty(&output)?);
             return Ok(());
         }
-        Cmd::Commands | Cmd::Mcp => unreachable!(),
+        Cmd::Commands | Cmd::Mcp | Cmd::Agent { .. } => unreachable!(),
     };
 
     let output = ctx.run(name, strip_nulls(input), Box::new(show_progress))?;
@@ -339,5 +363,82 @@ fn print_track(out: &Value) {
         };
         let comment = cue["comment"].as_str().unwrap_or("");
         println!("  {name:<6} {span} {comment}");
+    }
+}
+
+/// `tuneox agent`: one prompt, or a chat on stdin.
+fn agent(
+    ctx: &mut Auto,
+    prompt: String,
+    model: Option<String>,
+    yes: bool,
+    set_key: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use std::io::{BufRead, Write};
+    use tuneox_agent::{Agent, Event};
+    let stdin = std::io::stdin();
+    if set_key {
+        let mut key = String::new();
+        stdin.lock().read_line(&mut key)?;
+        tuneox_agent::key::set(&key)?;
+        eprintln!("Saved.");
+        return Ok(());
+    }
+    let key = tuneox_agent::key::get()
+        .ok_or("no API key: run `tuneox agent --set-key` or set ANTHROPIC_API_KEY")?;
+    let mut agent = Agent::new(key);
+    if let Some(m) = model {
+        agent.model = m;
+    }
+    agent.auto_apply = yes;
+    let mut on = |e: Event| match e {
+        Event::Text(t) => {
+            print!("{t}");
+            let _ = std::io::stdout().flush();
+        }
+        Event::Tool { name, .. } => eprintln!("\n· {name}"),
+        Event::ToolDone {
+            ok: false, result, ..
+        } => eprintln!("  failed: {}", result["error"]),
+        Event::ToolDone { .. } => {}
+        Event::Staged { change_set } => eprintln!(
+            "\nStaged for review: change set {}. Review it in TuneOx, or `tuneox run apply_change_set '{{\"id\":{}}}'`.",
+            change_set["id"], change_set["id"]
+        ),
+        Event::Refused => eprintln!("\nClaude declined this request."),
+    };
+    let mut confirm = |name: &str, input: &Value| {
+        eprint!("\nRun {name} {input}? [y/N] ");
+        let mut answer = String::new();
+        let _ = std::io::stdin().lock().read_line(&mut answer);
+        answer.trim().eq_ignore_ascii_case("y")
+    };
+    let mut turn = |agent: &mut Agent, text: &str| -> Result<(), String> {
+        let out = agent.send(text, ctx, &mut on, &mut confirm);
+        let c = agent.cost;
+        eprintln!(
+            "\n[{} in, {} cached, {} out, {} searches: ${:.2}]",
+            c.input_tokens + c.cache_write_tokens,
+            c.cache_read_tokens,
+            c.output_tokens,
+            c.web_searches,
+            c.dollars
+        );
+        out
+    };
+    if !prompt.is_empty() {
+        return Ok(turn(&mut agent, &prompt)?);
+    }
+    loop {
+        eprint!("> ");
+        let mut line = String::new();
+        if stdin.lock().read_line(&mut line)? == 0 {
+            return Ok(());
+        }
+        if !line.trim().is_empty()
+            && let Err(e) = turn(&mut agent, line.trim())
+        {
+            eprintln!("error: {e}");
+        }
     }
 }
