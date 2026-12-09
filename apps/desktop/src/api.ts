@@ -136,6 +136,8 @@ export interface ExportReport {
   history_plays: number;
   /** Audio and analysis files only an earlier export needed, removed from the stick. */
   removed: number;
+  /** Cue changes made on players brought home first. */
+  cue_changes: number;
 }
 
 /** A play history session brought home from a stick. */
@@ -242,6 +244,9 @@ export const api = {
     ),
   /** Brings a stick's play history home; returns how many plays were new. */
   importUsbHistory: (path: string) => run<{ plays: number }>("import_usb_history", { path }).then((r) => r.plays),
+  /** Brings cue changes made on players home from a stick TuneOx exported to. */
+  importUsbCues: (path: string) =>
+    run<{ replaced: number; added: number }>("import_usb_cues", { path }),
   listTrash: () => run<{ tracks: (Track & { trashed_at: number })[] }>("list_trash").then((r) => r.tracks),
   restoreFromTrash: (ids: number[]) => run<{ count: number }>("restore_from_trash", { ids }),
   emptyTrash: (ids?: number[]) => run<{ count: number }>("empty_trash", ids ? { ids } : {}),

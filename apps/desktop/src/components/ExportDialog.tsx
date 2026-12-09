@@ -89,6 +89,9 @@ export function ExportDialog({
               {report.removed > 0 && `Removed ${report.removed} files earlier exports needed and this one doesn't. `}
               {report.newer_players ? "Works on older and newer players." : "Works on older players."}
             </p>
+            {report.cue_changes > 0 && (
+              <p className="muted">First brought home {report.cue_changes} cue changes made on players.</p>
+            )}
             {report.history_plays > 0 && (
               <p className="muted">
                 First brought home {report.history_plays} plays from the stick's history; they're under History.
