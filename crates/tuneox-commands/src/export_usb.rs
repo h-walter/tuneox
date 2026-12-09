@@ -813,6 +813,26 @@ pub(crate) mod tests {
             let path = stick.join("PIONEER/Artwork/00001").join(file);
             assert_eq!(image::image_dimensions(&path).unwrap(), (px, px));
         }
+        // Both libraries link it, and reading the stick says which tracks
+        // players show a cover for.
+        if onelibrary_writable() {
+            let newer = onelibrary::read(stick.join("PIONEER/rekordbox/exportLibrary.db")).unwrap();
+            let art: Vec<_> = newer
+                .tracks
+                .iter()
+                .map(|t| t.artwork_path.as_deref())
+                .collect();
+            assert_eq!(art, [one, one, None]);
+        }
+        let read = run(&mut ctx, "read_usb_library", json!({ "path": stick }));
+        let with: Vec<u32> = lib
+            .tracks
+            .iter()
+            .filter(|t| t.artwork_path.is_some())
+            .map(|t| t.id)
+            .collect();
+        assert_eq!(read["with_artwork"], json!(with));
+        assert_eq!(with.len(), 2);
 
         // Without covers, the next export takes the images away.
         run(&mut ctx, "undo", json!({})); // add_to_playlist
