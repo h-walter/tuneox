@@ -14,7 +14,8 @@ use std::io::{self, BufRead, Write};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Map, Value, json};
-use tuneox_commands::{Context, Effect};
+use tuneox_commands::Effect;
+use tuneox_commands::host::{ProgressFn, Runner};
 
 /// Versions served with per-request `_meta`, newest first.
 pub const MODERN_VERSIONS: &[&str] = &["2026-07-28"];
@@ -42,7 +43,7 @@ dry_run first.";
 /// Serves MCP requests read line by line from `input`, writing responses
 /// and notifications to `output`, until `input` ends. Returns `output`.
 pub fn serve<R: BufRead, W: Write + Send + 'static>(
-    ctx: &mut Context,
+    ctx: &mut dyn Runner,
     input: R,
     output: W,
 ) -> io::Result<W> {
@@ -57,8 +58,6 @@ pub fn serve<R: BufRead, W: Write + Send + 'static>(
             write_message(&out, &response)?;
         }
     }
-    // Drop any progress handler still holding the writer.
-    ctx.set_progress(|_| {});
     let out = Arc::try_unwrap(out)
         .map_err(|_| io::Error::other("MCP output still in use"))?
         .into_inner()
@@ -100,7 +99,7 @@ impl Server {
 
     fn handle_line(
         &self,
-        ctx: &mut Context,
+        ctx: &mut dyn Runner,
         line: &str,
         out: &Arc<Mutex<impl Write + Send + 'static>>,
     ) -> Option<Value> {
@@ -135,7 +134,7 @@ impl Server {
 
     fn handle_request(
         &self,
-        ctx: &mut Context,
+        ctx: &mut dyn Runner,
         id: Value,
         method: &str,
         params: Option<&Value>,
@@ -197,7 +196,7 @@ impl Server {
 
     fn call_tool(
         &self,
-        ctx: &mut Context,
+        ctx: &mut dyn Runner,
         params: &Value,
         out: &Arc<Mutex<impl Write + Send + 'static>>,
     ) -> Result<Value, Failure> {
@@ -213,10 +212,11 @@ impl Server {
             .cloned()
             .unwrap_or_else(|| json!({}));
 
+        let mut progress: ProgressFn = Box::new(|_| {});
         if let Some(token) = params.pointer("/_meta/progressToken").cloned() {
             let out = Arc::clone(out);
             let mut sent = 0u64;
-            ctx.set_progress(move |p| {
+            progress = Box::new(move |p| {
                 // Progress must increase on every notification, and stages
                 // restart their own counts, so count notifications instead.
                 sent += 1;
@@ -234,14 +234,13 @@ impl Server {
                 );
             });
         }
-        let outcome = tuneox_commands::run_json(ctx, name, arguments);
-        ctx.set_progress(|_| {});
+        let outcome = ctx.run(name, arguments, progress);
 
         // Failures inside a tool go back to the model as tool errors so it can
         // correct itself, not as protocol errors.
         let (text, is_error) = match outcome {
             Ok(output) => (strip_nulls(output).to_string(), false),
-            Err(e) => (e.to_string(), true),
+            Err(e) => (e, true),
         };
         Ok(json!({
             "content": [{ "type": "text", "text": text }],

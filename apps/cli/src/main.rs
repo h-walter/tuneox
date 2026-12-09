@@ -11,7 +11,8 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
-use tuneox_commands::{Context, Progress};
+use tuneox_commands::Progress;
+use tuneox_commands::host::{Auto, Runner};
 use tuneox_library::Library;
 
 #[derive(Parser)]
@@ -119,8 +120,8 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         .library
         .or_else(Library::default_path)
         .ok_or("no default library location; pass --library")?;
-    let library = Library::open(&library_path)?;
-    let mut ctx = Context::new(library, Some(library_path)).on_progress(show_progress);
+    // Runs in the TuneOx app when it's open, so its window sees the change.
+    let mut ctx = Auto::new(library_path);
 
     if let Cmd::Mcp = cli.command {
         // stdout carries protocol messages only; diagnostics go to stderr.
@@ -160,14 +161,15 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         Cmd::Track { id } => ("get_track", json!({ "id": id })),
         Cmd::Run { name, input } => {
             let input: Value = serde_json::from_str(input.as_deref().unwrap_or("{}"))?;
-            let output = tuneox_commands::run_json(&mut ctx, &name, strip_nulls(input))?;
+            let output = ctx.run(&name, strip_nulls(input), Box::new(show_progress))?;
+            finish_progress();
             println!("{}", serde_json::to_string_pretty(&output)?);
             return Ok(());
         }
         Cmd::Commands | Cmd::Mcp => unreachable!(),
     };
 
-    let output = tuneox_commands::run_json(&mut ctx, name, strip_nulls(input))?;
+    let output = ctx.run(name, strip_nulls(input), Box::new(show_progress))?;
     finish_progress();
     if cli.json {
         println!("{}", serde_json::to_string_pretty(&output)?);

@@ -301,6 +301,11 @@ export function onProgress(
   );
 }
 
+/** A command from the CLI or an MCP client changed the library. */
+export function onLibraryChanged(handler: () => void): Promise<UnlistenFn> {
+  return listen("tuneox://library-changed", () => handler());
+}
+
 /** Loads the whole library a page at a time, reporting each page as it lands. */
 export async function loadAllTracks(
   onPage: (tracks: Track[], loaded: number, total: number) => void,

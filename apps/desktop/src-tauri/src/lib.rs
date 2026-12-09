@@ -4,13 +4,17 @@ use std::sync::{Arc, Mutex, OnceLock};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 use tuneox_audio::{Engine, EngineEvent, MixerSettingsUpdate};
-use tuneox_commands::{Analyzer, Context, Saver};
+use tuneox_commands::host::{self, ProgressFn, Runner};
+use tuneox_commands::{Analyzer, Context, Effect, Saver};
 use tuneox_library::Library;
 
 type Shared = Arc<Mutex<Context>>;
 
 /// The window's app handle, for events from background threads.
 static APP: OnceLock<AppHandle> = OnceLock::new();
+
+/// The socket this process serves the library on, removed when it quits.
+static SERVING: OnceLock<std::path::PathBuf> = OnceLock::new();
 
 /// The command contexts, or why the library couldn't be opened.
 struct Core(Result<Contexts, String>);
@@ -25,6 +29,23 @@ struct Contexts {
     /// Names of the commands that go to `player`: every deck, mixer and
     /// preview command, including the ones that also save to the library.
     player_commands: Arc<HashSet<&'static str>>,
+    /// Commands that only read, so an outside caller running them doesn't
+    /// make the window reload.
+    reads: Arc<HashSet<&'static str>>,
+}
+
+impl Contexts {
+    /// Runs a command on the context it belongs to, blocking until done.
+    fn run(&self, name: &str, input: Value, progress: ProgressFn) -> Result<Value, String> {
+        let ctx = if self.player_commands.contains(name) {
+            &self.player
+        } else {
+            &self.library
+        };
+        ctx.lock()
+            .map_err(|_| "the library is unavailable after an earlier crash".to_string())?
+            .run(name, input, progress)
+    }
 }
 
 /// Runs any TuneOx command by name. The UI is a client of the same command
@@ -39,26 +60,18 @@ async fn run_command(
     input: Value,
 ) -> Result<Value, String> {
     let contexts = core.0.clone()?;
-    let ctx = if contexts.player_commands.contains(name.as_str()) {
-        contexts.player
-    } else {
-        contexts.library
-    };
     tauri::async_runtime::spawn_blocking(move || {
-        let mut ctx = ctx
-            .lock()
-            .map_err(|_| "the library is unavailable after an earlier crash".to_string())?;
-        let events = app.clone();
         let command = name.clone();
-        ctx.set_progress(move |p| {
-            let _ = events.emit(
-                "tuneox://progress",
-                json!({ "command": command, "stage": p.stage, "done": p.done, "total": p.total }),
-            );
-        });
-        let result = tuneox_commands::run_json(&mut ctx, &name, input).map_err(|e| e.to_string());
-        ctx.set_progress(|_| {});
-        result
+        contexts.run(
+            &name,
+            input,
+            Box::new(move |p| {
+                let _ = app.emit(
+                    "tuneox://progress",
+                    json!({ "command": command, "stage": p.stage, "done": p.done, "total": p.total }),
+                );
+            }),
+        )
     })
     .await
     .map_err(|e| e.to_string())?
@@ -92,16 +105,44 @@ fn open_contexts() -> Result<Contexts, String> {
     player = player.with_saver(saver);
     // TuneOx's own analysis runs on background threads, off the command lock.
     library = library.with_analyzer(Analyzer::start(&path).map_err(|e| e.to_string())?);
-    let player_commands = tuneox_commands::catalog()
-        .into_iter()
-        .filter(|c| c.player)
-        .map(|c| c.name)
-        .collect();
-    Ok(Contexts {
+    let catalog = tuneox_commands::catalog();
+    let names = |keep: fn(&tuneox_commands::CommandInfo) -> bool| {
+        Arc::new(catalog.iter().filter(|c| keep(c)).map(|c| c.name).collect())
+    };
+    let contexts = Contexts {
         library: Arc::new(Mutex::new(library)),
         player: Arc::new(Mutex::new(player)),
-        player_commands: Arc::new(player_commands),
-    })
+        player_commands: names(|c| c.player),
+        reads: names(|c| c.effect == Effect::Read),
+    };
+    serve_library(&path, &contexts);
+    Ok(contexts)
+}
+
+/// Serves the library to the CLI and MCP server while the app runs, so
+/// they use this process instead of opening the database themselves. The
+/// window hears `tuneox://library-changed` after each change they make.
+fn serve_library(path: &std::path::Path, contexts: &Contexts) {
+    let contexts = contexts.clone();
+    let served = host::serve(
+        path,
+        Arc::new(move |name, input, progress| {
+            let out = contexts.run(name, input, progress);
+            if out.is_ok()
+                && !contexts.reads.contains(name)
+                && let Some(app) = APP.get()
+            {
+                let _ = app.emit("tuneox://library-changed", json!({ "command": name }));
+            }
+            out
+        }),
+    );
+    match served {
+        Ok(()) => {
+            let _ = SERVING.set(host::socket_path(path));
+        }
+        Err(e) => eprintln!("not serving the library to the CLI and MCP server: {e}"),
+    }
 }
 
 /// Forwards engine events to the window.
@@ -154,6 +195,11 @@ pub fn run() {
                 && let Ok(player) = contexts.player.lock()
             {
                 player.flush_saves();
+            }
+            if let RunEvent::Exit = event
+                && let Some(socket) = SERVING.get()
+            {
+                let _ = std::fs::remove_file(socket);
             }
         });
 }
