@@ -225,7 +225,11 @@ export interface TrackIssueData {
 
 export const api = {
   /** Measures where tracks' sound stops and keeps the result; skips files already checked. */
-  checkAudioQuality: (ids: number[]) => run("check_audio_quality", { track_ids: ids, only_unchecked: true }),
+  checkAudioQuality: (ids: number[]) =>
+    run<{ files: { track_id?: number; cutoff_hz?: number }[] }>("check_audio_quality", {
+      track_ids: ids,
+      only_unchecked: true,
+    }),
   listTrackIssues: () => run<TrackIssueData>("list_track_issues"),
   dismissTrackIssues: (ids: number[], issues: string[], restore: boolean) =>
     run("dismiss_track_issues", { track_ids: ids, issues, restore }),

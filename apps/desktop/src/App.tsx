@@ -946,10 +946,49 @@ export default function App() {
     if (typeof picked !== "string") return;
     const r = await attempt(api.replaceTrackFile(id, picked));
     if (!r) return;
+    // Check the new copy now, so it's clear whether it's any better.
+    const before = issueData.quality.get(id);
+    const check = await api.checkAudioQuality([id]).catch(() => null);
+    const after = check?.files[0]?.cutoff_hz;
     tried.current.delete(id);
     await load();
     await loadIssues().catch(() => {});
-    toast(onDevice ? "File replaced · the stick gets it when you next export to it" : "File replaced · cues and playlists kept");
+    const kHz = (hz: number) => `${Math.round(hz / 1000)} kHz`;
+    const verdict =
+      after === undefined
+        ? "cues and playlists kept"
+        : after > 16000
+          ? `good copy, sound goes up to ${kHz(after)}`
+          : before !== undefined && before !== null && after <= before
+            ? `but it's no better: the sound still stops at ${kHz(after)}`
+            : `but it's low quality too: the sound stops at ${kHz(after)}`;
+    toast(`File replaced · ${verdict}${onDevice ? " · the stick gets it at its next export" : ""}`);
+  };
+  // Dismiss (or bring back) the warnings on every selected track.
+  const setIssuesDismissed = async (rows: TrackRow[], restore: boolean) => {
+    if (restore) {
+      const all = [...new Set(rows.flatMap((r) => issuesFor(r).dismissed.map((i) => i.id)))];
+      await api
+        .dismissTrackIssues(
+          rows.map((r) => r.id),
+          all,
+          true,
+        )
+        .catch((e) => setError(`Couldn't bring the warnings back: ${e}`));
+    } else {
+      // Only each track's own warnings, so a problem it doesn't have yet still shows up later.
+      const groups = new Map<string, number[]>();
+      for (const r of rows) {
+        const key = issuesFor(r)
+          .active.map((i) => i.id)
+          .join(",");
+        if (key) groups.set(key, [...(groups.get(key) ?? []), r.id]);
+      }
+      for (const [key, ids] of groups) {
+        await api.dismissTrackIssues(ids, key.split(","), false).catch((e) => setError(`Couldn't dismiss the warnings: ${e}`));
+      }
+    }
+    await loadIssues().catch(() => {});
   };
   const trackMenuItems = (): MenuItem[] => {
     const chosen = base.filter((item) => selectedKeys.has(itemKey(item))).map((item) => item.row.id);
@@ -989,6 +1028,16 @@ export default function App() {
       { label: "Load to Deck B", onSelect: () => loadTrack(2, chosen[0]) },
     ];
     if (chosen.length === 1) items.push({ label: "Replace file…", onSelect: () => replaceFile(chosen[0]) });
+    const rows = base.filter((item) => selectedKeys.has(itemKey(item))).map((item) => item.row);
+    const warned = rows.filter((r) => issuesFor(r).active.length > 0);
+    const quiet = rows.filter((r) => issuesFor(r).dismissed.length > 0);
+    const count = (n: number) => (chosen.length > 1 ? ` (${n})` : "");
+    if (warned.length) {
+      items.push({ label: `Dismiss warnings${count(warned.length)}`, onSelect: () => setIssuesDismissed(warned, false) });
+    }
+    if (quiet.length) {
+      items.push({ label: `Bring back warnings${count(quiet.length)}`, onSelect: () => setIssuesDismissed(quiet, true) });
+    }
     if (onDevice) {
       items.push({ label: `Add to playlist${plural}`, onSelect: () => {}, submenu: targets });
       if (stickPlaylist) {
