@@ -724,6 +724,8 @@ feature = "Active loop (auto-engage loop on load/reach)"
 rekordbox = "ActiveLoopBehavior; modifyCueOptionActiveLoop"
 priority = "P2"
 commands = ["set_active_loop"]
+tests = ["active_loops_engage_when_reached", "active_loops_are_flagged_on_decks_and_undo"]
+notes = "Schema 17: cue.active_loop, imported from djmdCue.ActiveLoop (1 = active). A memory loop flagged active engages when forward playback crosses its start; seeking or a hot cue landing inside it doesn't, and EXIT plays on past it. The MEMORY list's ⟳ toggles it (red when on). Always on: there's no Active Loop Playback preference yet, and nothing happens on load. Not written to USB exports."
 
 [[item]]
 id = "C06"

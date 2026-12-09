@@ -64,6 +64,7 @@ CREATE TABLE cue (
     end_us      INTEGER,            -- loop end; NULL for cue points
     color       INTEGER,
     comment     TEXT,
+    active_loop INTEGER NOT NULL DEFAULT 0, -- memory loop that engages when reached
     source_kind INTEGER             -- raw kind from the import source, if any
 );
 

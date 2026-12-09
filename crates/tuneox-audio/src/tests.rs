@@ -135,6 +135,7 @@ fn hot_cue(slot: u8, start: f64, end: Option<f64>) -> Cue {
         end_us: end.map(|e| (e * 1e6) as i64),
         color: None,
         comment: None,
+        active_loop: false,
     }
 }
 
@@ -771,6 +772,43 @@ fn memory_loop(start: f64, end: f64) -> Cue {
         hot_cue: None,
         ..hot_cue(0, start, Some(end))
     }
+}
+
+#[test]
+fn active_loops_engage_when_reached() {
+    let engine = Engine::offline(RATE);
+    let active = Cue {
+        active_loop: true,
+        ..memory_loop(2.0, 3.0)
+    };
+    click_deck(&engine, 1, 120.0, 0.0, vec![memory_loop(1.0, 1.5), active]);
+    let state = engine.deck(1).unwrap();
+    assert_eq!(
+        state
+            .memory_cues
+            .iter()
+            .map(|c| c.active_loop)
+            .collect::<Vec<_>>(),
+        [false, true]
+    );
+    // Plays through the plain memory loop, then loops the active one.
+    engine.play(1).unwrap();
+    render(&engine, 3.5);
+    let state = engine.deck(1).unwrap();
+    let lp = state.active_loop.expect("engaged at 2 s");
+    assert_eq!((lp.start_us, lp.end_us), (2_000_000, 3_000_000));
+    assert_near(state.position_us, 2_500_000, 0.5, "looping");
+    // EXIT plays on past it; landing inside it doesn't engage it.
+    engine.loop_exit(1).unwrap();
+    render(&engine, 1.0);
+    assert!(engine.deck(1).unwrap().active_loop.is_none());
+    engine.seek(1, 2_200_000).unwrap();
+    render(&engine, 1.0);
+    assert!(engine.deck(1).unwrap().active_loop.is_none());
+    // Reaching its start again engages it again.
+    engine.seek(1, 1_800_000).unwrap();
+    render(&engine, 0.5);
+    assert!(engine.deck(1).unwrap().active_loop.is_some());
 }
 
 #[test]

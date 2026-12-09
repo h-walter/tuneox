@@ -218,7 +218,7 @@ impl MasterDb {
 
     fn cues(&self) -> Result<Vec<RbCue>> {
         let mut stmt = self.conn.prepare(
-            "SELECT ContentID, Kind, InMsec, OutMsec, ColorTableIndex, Comment FROM djmdCue
+            "SELECT ContentID, Kind, InMsec, OutMsec, ColorTableIndex, Comment, ActiveLoop FROM djmdCue
              WHERE rb_local_deleted = 0
              ORDER BY ContentID, InMsec",
         )?;
@@ -232,6 +232,7 @@ impl MasterDb {
                     end_us: int(r, 3).filter(|&ms| ms > 0).map(|ms| ms * 1000),
                     color: int(r, 4).filter(|&c| c > 0).map(|c| c as u8),
                     comment: text(r, 5),
+                    active_loop: int(r, 6) == Some(1),
                 },
                 kind,
             })

@@ -10,7 +10,7 @@ use tuneox_core::{
 };
 
 const SCHEMA: &str = include_str!("schema.sql");
-const SCHEMA_VERSION: i64 = 16;
+const SCHEMA_VERSION: i64 = 17;
 
 /// Upgrades from each older schema version: `MIGRATIONS[n]` takes a library
 /// from version n + 1 to n + 2. New libraries get `schema.sql` directly.
@@ -127,6 +127,8 @@ const MIGRATIONS: &[&str] = &[
          input         TEXT NOT NULL,   -- JSON
          PRIMARY KEY (change_set_id, position)
      );",
+    // 16 → 17: active loops.
+    "ALTER TABLE cue ADD COLUMN active_loop INTEGER NOT NULL DEFAULT 0;",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -338,18 +340,10 @@ impl Library {
 
     pub fn cues(&self, track: TrackId) -> Result<Vec<Cue>> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT hot_cue, start_us, end_us, color, comment FROM cue
+            "SELECT hot_cue, start_us, end_us, color, comment, active_loop FROM cue
              WHERE track_id = ?1 ORDER BY hot_cue IS NOT NULL, hot_cue, start_us",
         )?;
-        let rows = stmt.query_map([track], |r| {
-            Ok(Cue {
-                hot_cue: r.get(0)?,
-                start_us: r.get(1)?,
-                end_us: r.get(2)?,
-                color: r.get(3)?,
-                comment: r.get(4)?,
-            })
-        })?;
+        let rows = stmt.query_map([track], cue_from_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -502,8 +496,8 @@ impl Library {
                 .execute(params![track, slot])?;
         }
         tx.prepare_cached(
-            "INSERT INTO cue (track_id, hot_cue, start_us, end_us, color, comment, source_kind)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL)",
+            "INSERT INTO cue (track_id, hot_cue, start_us, end_us, color, comment, source_kind, active_loop)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, ?7)",
         )?
         .execute(params![
             track,
@@ -511,14 +505,15 @@ impl Library {
             cue.start_us,
             cue.end_us,
             cue.color,
-            cue.comment
+            cue.comment,
+            cue.active_loop
         ])?;
         tx.commit()?;
         Ok(())
     }
 
-    /// Changes a cue's colour (`Some(None)`: the slot's default) and/or
-    /// comment (`Some(None)`: none). `hot_cue` picks a hot cue; without it,
+    /// Changes a cue's colour (`Some(None)`: the slot's default), comment
+    /// (`Some(None)`: none) and/or active-loop flag. `hot_cue` picks a hot cue; without it,
     /// the memory cues and loops starting at `start_us`. Returns the cues as
     /// they were, empty if there was no such cue.
     pub fn edit_cue(
@@ -528,29 +523,23 @@ impl Library {
         start_us: i64,
         color: Option<Option<u8>>,
         comment: Option<Option<&str>>,
+        active_loop: Option<bool>,
     ) -> Result<Vec<Cue>> {
         let tx = self.conn.unchecked_transaction()?;
         touch(&tx, track)?;
         let matches = "track_id = ?1 AND (hot_cue = ?2 OR (?2 IS NULL AND hot_cue IS NULL AND start_us = ?3))";
         let before: Vec<Cue> = tx
             .prepare(&format!(
-                "SELECT hot_cue, start_us, end_us, color, comment FROM cue WHERE {matches}"
+                "SELECT hot_cue, start_us, end_us, color, comment, active_loop FROM cue WHERE {matches}"
             ))?
-            .query_map(params![track, hot_cue, start_us], |r| {
-                Ok(Cue {
-                    hot_cue: r.get(0)?,
-                    start_us: r.get(1)?,
-                    end_us: r.get(2)?,
-                    color: r.get(3)?,
-                    comment: r.get(4)?,
-                })
-            })?
+            .query_map(params![track, hot_cue, start_us], cue_from_row)?
             .collect::<rusqlite::Result<_>>()?;
         if !before.is_empty() {
             tx.execute(
                 &format!(
                     "UPDATE cue SET color = CASE WHEN ?4 THEN ?5 ELSE color END,
-                         comment = CASE WHEN ?6 THEN ?7 ELSE comment END
+                         comment = CASE WHEN ?6 THEN ?7 ELSE comment END,
+                         active_loop = coalesce(?8, active_loop)
                      WHERE {matches}"
                 ),
                 params![
@@ -561,6 +550,7 @@ impl Library {
                     color.flatten(),
                     comment.is_some(),
                     comment.flatten().filter(|c| !c.is_empty()),
+                    active_loop,
                 ],
             )?;
             mark_cues_edited(&tx, track)?;
@@ -857,8 +847,8 @@ impl Import<'_> {
             .prepare_cached("DELETE FROM cue WHERE track_id = ?1")?
             .execute([track])?;
         let mut insert = self.tx.prepare_cached(
-            "INSERT INTO cue (track_id, hot_cue, start_us, end_us, color, comment, source_kind)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO cue (track_id, hot_cue, start_us, end_us, color, comment, source_kind, active_loop)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         )?;
         for (cue, source_kind) in cues {
             insert.execute(params![
@@ -868,7 +858,8 @@ impl Import<'_> {
                 cue.end_us,
                 cue.color,
                 cue.comment,
-                source_kind
+                source_kind,
+                cue.active_loop
             ])?;
         }
         Ok(true)
@@ -1075,6 +1066,17 @@ fn touch(tx: &Transaction, track: TrackId) -> Result<()> {
         return Err(Error::NoTrack(track));
     }
     Ok(())
+}
+
+fn cue_from_row(r: &rusqlite::Row) -> rusqlite::Result<Cue> {
+    Ok(Cue {
+        hot_cue: r.get(0)?,
+        start_us: r.get(1)?,
+        end_us: r.get(2)?,
+        color: r.get(3)?,
+        comment: r.get(4)?,
+        active_loop: r.get(5)?,
+    })
 }
 
 fn mark_cues_edited(tx: &Transaction, track: TrackId) -> Result<()> {

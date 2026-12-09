@@ -13,6 +13,10 @@ pub struct Cue {
     /// Index into the hot cue color palette. `None` for the default color.
     pub color: Option<u8>,
     pub comment: Option<String>,
+    /// A memory loop that engages by itself when playback reaches it
+    /// (rekordbox's active loop).
+    #[serde(default)]
+    pub active_loop: bool,
 }
 
 impl Cue {

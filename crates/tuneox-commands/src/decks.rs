@@ -244,6 +244,7 @@ impl Command for DeckHotCue {
                 end_us: stored.end_us,
                 color: stored.color,
                 comment: stored.comment.clone(),
+                active_loop: false,
             };
             ctx.save(Save::AddCue { track, cue })?;
         }
@@ -1076,6 +1077,7 @@ mod tests {
             end_us: None,
             color: None,
             comment: None,
+            active_loop: false,
         };
         import
             .replace_cues(
@@ -1123,6 +1125,64 @@ mod tests {
             .iter()
             .map(|c| c["slot"].as_u64().unwrap())
             .collect()
+    }
+
+    #[test]
+    fn active_loops_are_flagged_on_decks_and_undo() {
+        let Fixture {
+            _dir,
+            mut ctx,
+            engine,
+            track,
+            ..
+        } = fixture();
+        let ctx = &mut ctx;
+        let memory_loop = Cue {
+            hot_cue: None,
+            start_us: 4_000_000,
+            end_us: Some(5_000_000),
+            color: None,
+            comment: None,
+            active_loop: false,
+        };
+        ctx.library.add_cue(track, &memory_loop).unwrap();
+        run(ctx, "deck_load", json!({ "deck": 1, "track_id": track }));
+        engine
+            .wait_until_loaded(1, Duration::from_secs(10))
+            .unwrap();
+        let flag = json!({ "track_id": track, "start_us": 4_000_000, "active": true });
+        let out = run(ctx, "set_active_loop", flag);
+        assert_eq!(out["decks"], json!([1]));
+        let on_deck = |engine: &Engine| {
+            let state = engine.deck(1).unwrap();
+            state
+                .memory_cues
+                .iter()
+                .find(|c| c.start_us == 4_000_000)
+                .unwrap()
+                .active_loop
+        };
+        assert!(on_deck(&engine));
+        assert!(
+            ctx.library
+                .cues(track)
+                .unwrap()
+                .iter()
+                .any(|c| c.active_loop)
+        );
+
+        // A memory cue point can't be an active loop.
+        let point = json!({ "track_id": track, "start_us": 1_000_000, "active": true });
+        assert!(run_json(ctx, "set_active_loop", point).is_err());
+
+        run(ctx, "undo", json!({}));
+        assert!(
+            !ctx.library
+                .cues(track)
+                .unwrap()
+                .iter()
+                .any(|c| c.active_loop)
+        );
     }
 
     #[test]

@@ -299,6 +299,7 @@ impl Shared {
                     end_us: cue.end.map(us),
                     color,
                     comment,
+                    active_loop: cue.active,
                 }
             })
             .collect();
@@ -363,10 +364,12 @@ fn cue_tables(
             comment: c.comment.clone(),
         });
         let start = c.start_us.max(0) as f64 / 1e6;
+        let end = c.end_us.map(|e| e as f64 / 1e6).filter(|&e| e > start);
         HotCue {
             start,
-            end: c.end_us.map(|e| e as f64 / 1e6).filter(|&e| e > start),
+            end,
             tag: meta.len() as u32,
+            active: c.active_loop && c.hot_cue.is_none() && end.is_some(),
         }
     };
     let mut hot_cues = [None; HOT_CUES];
@@ -425,6 +428,7 @@ fn library_cue(cue: &HotCue, hot_cue: Option<u8>) -> Cue {
         end_us: cue.end.map(us),
         color: None,
         comment: None,
+        active_loop: false,
     }
 }
 
