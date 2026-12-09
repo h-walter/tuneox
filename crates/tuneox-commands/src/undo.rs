@@ -13,6 +13,8 @@ pub(crate) const UNRECORDED: &[&str] = &[
     Undo::NAME,
     Redo::NAME,
     crate::analysis::AnalyzeTracks::NAME,
+    // A measurement, not an edit.
+    crate::CheckAudioQuality::NAME,
     // Staging isn't a library edit; applying records itself as one.
     crate::StageChanges::NAME,
     crate::DiscardChangeSet::NAME,

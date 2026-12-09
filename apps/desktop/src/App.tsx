@@ -12,7 +12,21 @@ import {
   type Progress,
   type UsbLibrary,
 } from "./api";
-import { formatLength, itemKey, matcher, reorderTarget, sortItems, toRow, type ColumnId, type Item, type Sort, type TrackRow } from "./model";
+import {
+  ISSUE_COMMANDS,
+  formatLength,
+  itemKey,
+  matcher,
+  reorderTarget,
+  sortItems,
+  toRow,
+  trackIssues,
+  type ColumnId,
+  type Issue,
+  type Item,
+  type Sort,
+  type TrackRow,
+} from "./model";
 import { EditTracks, type TrackChanges } from "./components/EditTracks";
 import { Sidebar, historyName, type DeviceEdits, type PlaylistEdits, type View } from "./components/Sidebar";
 import { TrackTable } from "./components/TrackTable";
@@ -133,11 +147,49 @@ export default function App() {
     };
   }, []);
 
+  // Track warnings: measured quality and dismissed warnings, by track.
+  const [issueData, setIssueData] = useState({
+    quality: new Map<number, number | null>(),
+    dismissed: new Map<number, Set<string>>(),
+  });
+  const loadIssues = useCallback(async () => {
+    const r = await api.listTrackIssues();
+    const dismissed = new Map<number, Set<string>>();
+    for (const d of r.dismissed) dismissed.set(d.track_id, (dismissed.get(d.track_id) ?? new Set()).add(d.issue));
+    setIssueData({ quality: new Map(r.quality.map((q) => [q.track_id, q.cutoff_hz ?? null])), dismissed });
+  }, []);
+  useEffect(() => {
+    loadIssues().catch(() => {});
+  }, [loadIssues]);
+  const issuesFor = useCallback(
+    (row: TrackRow): { active: Issue[]; dismissed: Issue[] } => {
+      const all = trackIssues(row, issueData.quality.get(row.id));
+      const gone = issueData.dismissed.get(row.id);
+      return { active: all.filter((i) => !gone?.has(i.id)), dismissed: all.filter((i) => gone?.has(i.id)) };
+    },
+    [issueData],
+  );
+  const toggleIssues = useCallback(
+    async (row: TrackRow) => {
+      const { active, dismissed } = issuesFor(row);
+      const restore = active.length === 0;
+      await api
+        .dismissTrackIssues([row.id], (restore ? dismissed : active).map((i) => i.id), restore)
+        .catch((e) => setError(`Couldn't change the warning: ${e}`));
+      await loadIssues().catch(() => {});
+    },
+    [issuesFor, loadIssues],
+  );
+
   // An agent or the CLI changed the library through this app: reload it and
   // the open playlist, once the burst of changes settles.
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const unlisten = onLibraryChanged((command) => {
+      if (ISSUE_COMMANDS.has(command)) {
+        loadIssues().catch(() => {});
+        return;
+      }
       clearTimeout(timer);
       timer = setTimeout(async () => {
         load();
@@ -609,6 +661,30 @@ export default function App() {
       .sort((a, b) => (b.date_added ?? "").localeCompare(a.date_added ?? "") || b.id - a.id)
       .map((row, i) => ({ row, position: i + 1 }));
   }, [view, playlistIds, tracks, usb, usbRows, trash]);
+
+  // Measure the audio quality of tracks in view that haven't been checked,
+  // a few at a time so other edits never wait long. Once per file: results
+  // are kept, and files that can't be read aren't tried again this session.
+  const checking = useRef(false);
+  const tried = useRef(new Set<number>());
+  const [checkRound, setCheckRound] = useState(0);
+  useEffect(() => {
+    if (checking.current) return;
+    const todo = base.map((i) => i.row.id).filter((id) => !issueData.quality.has(id) && !tried.current.has(id));
+    if (todo.length === 0) return;
+    checking.current = true;
+    (async () => {
+      for (let i = 0; i < todo.length; i += 4) {
+        const batch = todo.slice(i, i + 4);
+        batch.forEach((id) => tried.current.add(id));
+        await api.checkAudioQuality(batch).catch((e) => console.warn("quality check:", e));
+        await loadIssues().catch(() => {});
+      }
+    })().finally(() => {
+      checking.current = false;
+      setCheckRound((n) => n + 1); // the view may have changed meanwhile
+    });
+  }, [base, issueData, loadIssues, checkRound]);
 
   const items = useMemo<Item[]>(() => {
     const matches = matcher(deferredQuery);
@@ -1163,6 +1239,8 @@ export default function App() {
               </div>
               <TrackTable
                 items={items}
+                issues={issuesFor}
+                onToggleIssues={toggleIssues}
                 selectedId={selectedId}
                 selectedKeys={selectedKeys}
                 onSelect={(id, keys) => {

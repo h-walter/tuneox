@@ -8,8 +8,10 @@ import {
   type ColumnId,
   clickSelection,
   itemKey,
+  type Issue,
   type Item,
   type Sort,
+  type TrackRow,
 } from "../model";
 import { Artwork } from "./Artwork";
 import { PreviewCell } from "./PreviewCell";
@@ -37,6 +39,10 @@ interface Props {
   dropRows?: boolean;
   onRowDoubleClick?: (id: number) => void;
   onRowContextMenu?: (id: number, x: number, y: number) => void;
+  /** What's wrong with a track: shown as a warning icon with a tooltip. */
+  issues?: (row: TrackRow) => { active: Issue[]; dismissed: Issue[] };
+  /** The warning icon was clicked: dismiss its warnings, or bring them back. */
+  onToggleIssues?: (row: TrackRow) => void;
 }
 
 export function TrackTable({
@@ -51,7 +57,10 @@ export function TrackTable({
   dropRows,
   onRowDoubleClick,
   onRowContextMenu,
+  issues,
+  onToggleIssues,
 }: Props) {
+  const [tip, setTip] = useState<{ x: number; y: number; active: Issue[]; dismissed: Issue[] } | null>(null);
   const tableRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
@@ -68,7 +77,7 @@ export function TrackTable({
   }, []);
 
   const columns = useMemo(() => fitColumns(width), [width]);
-  const template = `10px ${columns.map((c) => c.width).join(" ")}`;
+  const template = `10px 14px ${columns.map((c) => c.width).join(" ")}`;
 
   const virtualizer = useVirtualizer({
     count: items.length,
@@ -123,9 +132,50 @@ export function TrackTable({
     onSelect(next, new Set([itemKey(items[anchor.current])]));
   };
 
+  const warning = (row: TrackRow) => {
+    const found = issues?.(row);
+    if (!found || found.active.length + found.dismissed.length === 0) return <span />;
+    const quiet = found.active.length === 0;
+    return (
+      <button
+        className={`issue-icon${quiet ? " dismissed" : ""}`}
+        aria-label={quiet ? "Dismissed warnings" : "Warnings"}
+        onMouseDown={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          setTip(null);
+          onToggleIssues?.(row);
+        }}
+        onMouseEnter={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          setTip({ x: r.right + 6, y: r.top, ...found });
+        }}
+        onMouseLeave={() => setTip(null)}
+      >
+        ⚠
+      </button>
+    );
+  };
+
   return (
     <div className="table" ref={tableRef}>
+      {tip && (
+        <div className="issue-tip" style={{ left: tip.x, top: tip.y }}>
+          {tip.active.map((i) => (
+            <div key={i.id}>⚠ {i.text}</div>
+          ))}
+          {tip.dismissed.length > 0 && <div className="issue-tip-head">Dismissed</div>}
+          {tip.dismissed.map((i) => (
+            <div key={i.id} className="muted">
+              {i.text}
+            </div>
+          ))}
+          <div className="issue-tip-hint">{tip.active.length ? "Click to dismiss" : "Click to bring back"}</div>
+        </div>
+      )}
       <div className="table-head" style={{ gridTemplateColumns: template }}>
+        <span />
         <span />
         {columns.map((column) =>
           column.sortable === false ? (
@@ -192,6 +242,7 @@ export function TrackTable({
                   }}
                 >
                   <span className="color-dot" style={{ background: row.color ? TRACK_COLORS[row.color] : "transparent" }} />
+                  {warning(row)}
                   {columns.map((column) => cell(column, item))}
                 </div>
               );

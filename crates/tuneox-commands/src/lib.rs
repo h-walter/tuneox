@@ -111,7 +111,9 @@ pub use playlists::{
     SetPlaylistTracksInput,
 };
 pub use quality::{
-    CheckAudioQuality, CheckAudioQualityInput, CheckAudioQualityOutput, FileQuality, Quality,
+    CheckAudioQuality, CheckAudioQualityInput, CheckAudioQualityOutput, DismissTrackIssues,
+    DismissTrackIssuesInput, DismissedIssue, FileQuality, ListTrackIssues, ListTrackIssuesOutput,
+    Quality, TrackQuality,
 };
 pub use saves::{Save, SaveFailure, Saver};
 pub use trash::{
@@ -447,6 +449,8 @@ registry![
     FindTracksWithoutArtwork,
     SetArtwork,
     CheckAudioQuality,
+    ListTrackIssues,
+    DismissTrackIssues,
     StageChanges,
     GetChangeSet,
     ListChangeSets,

@@ -1102,10 +1102,10 @@ area = "AI"
 feature = "Audio quality check: find files made from lossy streams (a 128 kbps SoundCloud rip saved as WAV) by where their sound stops"
 rekordbox = "n/a (rekordbox shows the file's format and bitrate, which a rip saved as WAV fakes)"
 priority = "P1"
-commands = ["check_audio_quality"]
-tests = ["finds_where_the_sound_stops", "checks_folders_and_reports_unreadable_files"]
+commands = ["check_audio_quality", "list_track_issues", "dismiss_track_issues"]
+tests = ["finds_where_the_sound_stops", "checks_folders_and_reports_unreadable_files", "dismissed_warnings_are_kept_and_can_be_restored_or_undone", "track warnings name what's wrong"]
 manual = ["`tuneox run check_audio_quality '{\"paths\":[\"/Volumes/<stick>/Contents\"]}'` on a stick of SoundCloud downloads flags the rips as low"]
-notes = "Added 2026-12-09 for the WALTER clean-up. Measures 1 kHz bands from 11 kHz up over 60 s from the middle of the track; the cut-off is the last band before one 30 dB under the 11 kHz band or 12 dB under the one before. low <= 16 kHz, medium 17-19 kHz, full >= 20 kHz. On WALTER (148 files) it agreed with an ffmpeg band check on 147, and was right on the other. Takes about 3.5 minutes on a stick: it decodes whole files; seeking to the middle would make it faster."
+notes = "Added 2026-12-09 for the WALTER clean-up. Measures 1 kHz bands from 11 kHz up over 60 s from the middle of the track; the cut-off is the last band before one 30 dB under the 11 kHz band or 12 dB under the one before. low <= 16 kHz, medium 17-19 kHz, full >= 20 kHz. On WALTER (148 files) it agreed with an ffmpeg band check on 147, and was right on the other. Takes about 3.5 minutes on a stick: it decodes whole files; seeking to the middle would make it faster. Track list warnings: an amber ⚠ next to tracks with problems (low quality, no artist, artist repeated in the title, Premiere / Free DL text in the title, no genre, characters players may not show); hover for the list, click to dismiss, which keeps a faint ⚠ whose tooltip lists what was dismissed (click again to bring it back; undoable). The app checks the quality of tracks in view in the background, 4 at a time, once per file (results kept in track_check, keyed by file size)."
 
 [[item]]
 id = "AI04"

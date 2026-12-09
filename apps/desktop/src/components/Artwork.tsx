@@ -4,6 +4,7 @@
 
 import { useEffect, useState } from "react";
 import { onLibraryChanged, run } from "../api";
+import { ISSUE_COMMANDS } from "../model";
 
 // ponytail: keeps the last 400 tracks' images (full size, as data URLs);
 // downscale in the backend if memory shows up while scrolling big libraries.
@@ -12,7 +13,8 @@ const CACHED = 400;
 
 // An agent may have set artwork (or undone it): fetch again.
 const shown = new Set<() => void>();
-onLibraryChanged(() => {
+onLibraryChanged((command) => {
+  if (ISSUE_COMMANDS.has(command)) return;
   cache.clear();
   shown.forEach((refresh) => refresh());
 });

@@ -266,3 +266,43 @@ export function formatLength(secs: number): string {
   const minutes = Math.round(secs / 60);
   return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
+
+/** Something wrong with a track, for the warning in the track list. */
+export interface Issue {
+  /** Stable id, kept when the user dismisses it. */
+  id: string;
+  text: string;
+}
+
+/** Commands that only change track warnings: no need to reload the library. */
+export const ISSUE_COMMANDS = new Set(["check_audio_quality", "dismiss_track_issues"]);
+
+/**
+ * What's wrong with a track. `cutoffHz` is where its sound stops, from
+ * check_audio_quality: undefined when it hasn't been checked, null when
+ * there was nothing to judge by.
+ */
+export function trackIssues(track: Track, cutoffHz: number | null | undefined): Issue[] {
+  const issues: Issue[] = [];
+  const title = track.title ?? "";
+  if (cutoffHz != null && cutoffHz <= 16000)
+    issues.push({
+      id: "low_quality",
+      text: `Low quality: the sound stops at ${cutoffHz / 1000} kHz, like a 128 kbps stream. Find a better copy.`,
+    });
+  const artist = track.artist?.trim() ?? "";
+  if (!artist) {
+    issues.push({ id: "no_artist", text: / [-–] /.test(title) ? "No artist (it's in the title)" : "No artist" });
+  } else {
+    const first = artist.split(/\s*(?:,|，|&| x | feat\.? | ft\.? )\s*/i)[0].toLowerCase();
+    const lower = title.toLowerCase();
+    if (first && lower.startsWith(first) && /^\s*[-–]/.test(lower.slice(first.length)))
+      issues.push({ id: "artist_in_title", text: "The title repeats the artist" });
+  }
+  if (/premiere\s*[:：|｜-]|free\s*(dl|download)|\(official[^)]*\)/i.test(title))
+    issues.push({ id: "title_junk", text: "Upload text in the title (Premiere, Free DL, Official…)" });
+  if (!track.genre?.trim()) issues.push({ id: "no_genre", text: "No genre" });
+  if ([...title + artist].some((c) => c.codePointAt(0)! > 0xffff || /[＀-￯]/.test(c)))
+    issues.push({ id: "odd_characters", text: "Characters players may not show (fancy letters, full-width punctuation)" });
+  return issues;
+}

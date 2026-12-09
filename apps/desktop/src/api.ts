@@ -218,7 +218,17 @@ export interface AddFilesReport {
   not_audio: number;
 }
 
+export interface TrackIssueData {
+  quality: { track_id: number; quality: "low" | "medium" | "full" | "unclear"; cutoff_hz?: number }[];
+  dismissed: { track_id: number; issue: string }[];
+}
+
 export const api = {
+  /** Measures where tracks' sound stops and keeps the result; skips files already checked. */
+  checkAudioQuality: (ids: number[]) => run("check_audio_quality", { track_ids: ids, only_unchecked: true }),
+  listTrackIssues: () => run<TrackIssueData>("list_track_issues"),
+  dismissTrackIssues: (ids: number[], issues: string[], restore: boolean) =>
+    run("dismiss_track_issues", { track_ids: ids, issues, restore }),
   removeTracks: (ids: number[]) => run<{ count: number }>("remove_tracks", { ids }),
   listHistory: () => run<{ sessions: HistorySession[] }>("list_history").then((r) => r.sessions),
   /** Collection track IDs in play order; plays of tracks not in the collection are left out. */

@@ -217,3 +217,15 @@ CREATE TRIGGER track_search_update AFTER UPDATE ON track BEGIN
     INSERT INTO track_search (rowid, title, artist, album, genre, label, remixer, comment)
     VALUES (new.id, new.title, new.artist, new.album, new.genre, new.label, new.remixer, new.comment);
 END;
+
+CREATE TABLE track_check (
+    track_id   INTEGER PRIMARY KEY REFERENCES track (id) ON DELETE CASCADE,
+    cutoff_hz  INTEGER,   -- where the sound stops; NULL: nothing above 11 kHz
+    file_size  INTEGER,   -- the file measured; another size is checked again
+    checked_at INTEGER NOT NULL
+);
+CREATE TABLE track_issue_dismissed (
+    track_id INTEGER NOT NULL REFERENCES track (id) ON DELETE CASCADE,
+    issue    TEXT NOT NULL,
+    PRIMARY KEY (track_id, issue)
+);
