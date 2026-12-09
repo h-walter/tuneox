@@ -26,6 +26,7 @@ mod playlists;
 mod quality;
 mod saves;
 mod stick_cues;
+mod stick_home;
 mod stick_manifest;
 mod trash;
 mod undo;
@@ -122,6 +123,7 @@ pub use quality::{
 };
 pub use saves::{Save, SaveFailure, Saver};
 pub use stick_cues::{ImportUsbCues, ImportUsbCuesOutput};
+pub use stick_home::{Home, ImportUsbChanges};
 pub use trash::{
     CountOutput, EmptyTrash, EmptyTrashInput, ListTrash, ListTrashOutput, RemoveTracks,
     RestoreFromTrash, TrackIdsInput, TrashedTrack,
@@ -439,6 +441,7 @@ registry![
     CopyUsbTracks,
     ExportUsb,
     SyncUsbSticks,
+    ImportUsbChanges,
     CreateDevicePlaylist,
     RenameDevicePlaylist,
     MoveDevicePlaylist,

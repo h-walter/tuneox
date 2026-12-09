@@ -397,7 +397,7 @@ pub struct CopyUsbTracksInput {
     pub path: String,
     /// Library IDs of tracks on that stick (from `import_usb_tracks`).
     pub track_ids: Vec<TrackId>,
-    /// Where the copies go; default `~/Music/TuneOx/Imported from <stick>`.
+    /// Where the copies go; default `Imported from <stick>` in TuneOx's music folder (`~/Music/TuneOx`).
     #[serde(default)]
     pub folder: Option<String>,
 }
@@ -421,7 +421,8 @@ impl Command for CopyUsbTracks {
             .folder
             .map(PathBuf::from)
             .or_else(|| {
-                dirs::audio_dir().map(|d| d.join("TuneOx").join(format!("Imported from {name}")))
+                let music = ctx.music_folder.as_ref()?;
+                Some(music.join(format!("Imported from {name}")))
             })
             .ok_or_else(|| Error::InvalidInput("there's no Music folder to copy to".into()))?;
         let mut copies = Vec::new();
