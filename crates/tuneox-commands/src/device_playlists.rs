@@ -360,7 +360,10 @@ impl Command for AddToDevicePlaylist {
                 let analysis = ctx
                     .library
                     .analysis_dir(*id)?
-                    .and_then(|dir| copy_analysis(Path::new(&dir), root, &dest).transpose())
+                    .and_then(|dir| {
+                        copy_analysis(Path::new(&dir), root, &dest, None, &mut Vec::new())
+                            .transpose()
+                    })
                     .transpose()?;
                 let stick_id = lib.tracks.iter().map(|t| t.id).max().unwrap_or(0) + 1;
                 remove_apple_double(root, &dest);

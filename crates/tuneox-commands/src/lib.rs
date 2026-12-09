@@ -84,7 +84,10 @@ pub use devices::{
     UsbPlaylist,
 };
 pub use edit_tracks::{UpdateTracks, UpdateTracksInput, UpdateTracksOutput};
-pub use export_usb::{ExportUsb, ExportUsbInput, ExportUsbOutput};
+pub use export_usb::{
+    ExportUsb, ExportUsbInput, ExportUsbOutput, SyncUsbSticks, SyncUsbSticksInput,
+    SyncUsbSticksOutput, SyncedStick,
+};
 pub use file_tags::{
     Field, FileChange, FileFailure, ReadFileTags, ReadFileTagsInput, ReadFileTagsOutput, Values,
     WriteFileTags, WriteFileTagsInput, WriteFileTagsOutput,
@@ -433,6 +436,7 @@ registry![
     ImportUsbTracks,
     CopyUsbTracks,
     ExportUsb,
+    SyncUsbSticks,
     CreateDevicePlaylist,
     RenameDevicePlaylist,
     MoveDevicePlaylist,

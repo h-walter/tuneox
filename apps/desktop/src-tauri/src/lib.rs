@@ -1,5 +1,6 @@
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
@@ -28,25 +29,74 @@ pub(crate) struct Contexts {
     /// Deck and mixer commands, on their own library connection and sharing
     /// the audio engine, so a long import never holds up a deck.
     player: Shared,
+    /// Long jobs that write to USB sticks, on a third library connection,
+    /// so an export doesn't hold up browsing, waveforms or loading decks.
+    background: Shared,
     /// Names of the commands that go to `player`: every deck, mixer and
     /// preview command, including the ones that also save to the library.
     player_commands: Arc<HashSet<&'static str>>,
     /// Commands that only read, so an outside caller running them doesn't
     /// make the window reload.
     reads: Arc<HashSet<&'static str>>,
+    /// Commands that change the library, after which sticks are synced.
+    edits: Arc<HashSet<&'static str>>,
 }
+
+/// Commands that run on [`Contexts::background`].
+const BACKGROUND: [&str; 3] = ["export_usb", "sync_usb_sticks", "consolidate_tracks"];
+
+/// How long after the last edit sticks are synced: edits made together
+/// (a batch of tags, a run of cue changes) go to the stick in one go.
+const SYNC_AFTER: Duration = Duration::from_secs(3);
+
+/// Wakes the stick sync (see [`start_stick_sync`]).
+static SYNC: OnceLock<mpsc::Sender<()>> = OnceLock::new();
 
 impl Contexts {
     /// Runs a command on the context it belongs to, blocking until done.
-    fn run(&self, name: &str, input: Value, progress: ProgressFn) -> Result<Value, String> {
-        let ctx = if self.player_commands.contains(name) {
+    fn run(&self, name: &str, input: Value, mut progress: ProgressFn) -> Result<Value, String> {
+        let background = BACKGROUND.contains(&name);
+        let ctx = if background {
+            &self.background
+        } else if self.player_commands.contains(name) {
             &self.player
         } else {
             &self.library
         };
-        ctx.lock()
-            .map_err(|_| "the library is unavailable after an earlier crash".to_string())?
-            .run(name, input, progress)
+        // While a stick is being written, the window shows it and says why
+        // loading from that stick is slow.
+        let stick = input
+            .get("path")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        if background {
+            let command = name.to_string();
+            let path = stick.clone();
+            let mut report = progress;
+            progress = Box::new(move |p| {
+                busy(
+                    json!({ "command": command, "path": path, "stage": p.stage, "done": p.done, "total": p.total }),
+                );
+                report(p);
+            });
+            busy(
+                json!({ "command": name, "path": stick, "stage": "starting", "done": 0, "total": 0 }),
+            );
+        }
+        let out = ctx
+            .lock()
+            .map_err(|_| "the library is unavailable after an earlier crash".to_string())
+            .and_then(|mut ctx| ctx.run(name, input, progress));
+        if background {
+            busy(Value::Null);
+        }
+        if out.is_ok()
+            && self.edits.contains(name)
+            && let Some(sync) = SYNC.get()
+        {
+            let _ = sync.send(());
+        }
+        out
     }
 }
 
@@ -111,6 +161,7 @@ fn open_contexts() -> Result<Contexts, String> {
     player = player.with_saver(saver);
     // TuneOx's own analysis runs on background threads, off the command lock.
     library = library.with_analyzer(Analyzer::start(&path).map_err(|e| e.to_string())?);
+    let background = Context::new(open()?, Some(path.clone()));
     let catalog = tuneox_commands::catalog();
     let names = |keep: fn(&tuneox_commands::CommandInfo) -> bool| {
         Arc::new(catalog.iter().filter(|c| keep(c)).map(|c| c.name).collect())
@@ -118,9 +169,14 @@ fn open_contexts() -> Result<Contexts, String> {
     let contexts = Contexts {
         library: Arc::new(Mutex::new(library)),
         player: Arc::new(Mutex::new(player)),
+        background: Arc::new(Mutex::new(background)),
         player_commands: names(|c| c.player),
         reads: names(|c| c.effect == Effect::Read),
+        edits: names(|c| {
+            matches!(c.effect, Effect::Edit | Effect::Destructive) && !BACKGROUND.contains(&c.name)
+        }),
     };
+    start_stick_sync(&contexts);
     serve_library(&path, &contexts);
     Ok(contexts)
 }
@@ -158,6 +214,52 @@ pub(crate) fn run_and_announce(
         let _ = app.emit("tuneox://library-changed", json!({ "command": name }));
     }
     out
+}
+
+/// Tells the window what a background job is doing (`null` when it's done).
+fn busy(state: Value) {
+    if let Some(app) = APP.get() {
+        let _ = app.emit("tuneox://busy", state);
+    }
+}
+
+/// Keeps sticks TuneOx exported to up to date: a few seconds after the last
+/// edit, each plugged-in stick this library exported to is exported to
+/// again, which rewrites its library and copies only new audio. Sticks it
+/// didn't write, or that another library wrote, are left alone.
+fn start_stick_sync(contexts: &Contexts) {
+    let (tx, rx) = mpsc::channel::<()>();
+    if SYNC.set(tx).is_err() {
+        return;
+    }
+    let contexts = contexts.clone();
+    std::thread::spawn(move || {
+        while rx.recv().is_ok() {
+            // Wait for the edits to stop.
+            while rx.recv_timeout(SYNC_AFTER).is_ok() {}
+            let devices = contexts.run("list_devices", json!({}), Box::new(|_| {}));
+            let sticks = devices
+                .ok()
+                .and_then(|d| d.get("devices").cloned())
+                .and_then(|d| serde_json::from_value::<Vec<Value>>(d).ok())
+                .unwrap_or_default();
+            for stick in sticks.iter().filter(|d| d["tuneox"] == true) {
+                let Some(path) = stick["path"].as_str() else {
+                    continue;
+                };
+                match contexts.run("sync_usb_sticks", json!({ "path": path }), Box::new(|_| {})) {
+                    Ok(out) => {
+                        if let Some(app) = APP.get()
+                            && out["sticks"][0]["export"].is_object()
+                        {
+                            let _ = app.emit("tuneox://stick-synced", json!({ "path": path }));
+                        }
+                    }
+                    Err(e) => eprintln!("couldn't sync {path}: {e}"),
+                }
+            }
+        }
+    });
 }
 
 /// Forwards engine events to the window.

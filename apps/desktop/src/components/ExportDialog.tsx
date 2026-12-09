@@ -185,8 +185,12 @@ export function ExportDialog({
               </div>
             )}
             <div className="dialog-buttons">
-              <button className="link-inline" onClick={onClose} disabled={running !== null}>
-                Cancel
+              <button
+                className="link-inline"
+                onClick={onClose}
+                title={running ? "The export carries on; the toolbar shows how it's going" : undefined}
+              >
+                {running ? "Keep working" : "Cancel"}
               </button>
               <button
                 className="primary"

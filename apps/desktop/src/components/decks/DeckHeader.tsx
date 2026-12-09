@@ -9,6 +9,7 @@ import { useDeck, useSettings, useTrackData } from "../../decks/hooks";
 import { animator } from "../../decks/render/animator";
 import { deckLetter, type DeckId, type DeckState } from "../../decks/types";
 import { camelot } from "../../model";
+import { busyStickFor, useBusy } from "../../busy";
 import { DeckButton, HoldButton } from "./controls";
 
 export function DeckHeader({ deck }: { deck: DeckId }) {
@@ -32,6 +33,8 @@ function InfoRow({ deck, state }: { deck: DeckId; state: DeckState }) {
   const data = useTrackData(state.track_id);
   const track = data?.details?.track.id === state.track_id ? data.details.track : null;
   const loaded = state.track_id != null;
+  // Loading from a stick that's being written to is slow: say so.
+  const slowStick = busyStickFor(useBusy(), track?.path);
   const bpm = state.bpm ?? track?.bpm ?? null;
   const syncTitle =
     state.sync_mode === "bpm"
@@ -51,7 +54,11 @@ function InfoRow({ deck, state }: { deck: DeckId; state: DeckState }) {
             </div>
             <div className="artist" title={track?.artist ?? undefined}>
               {state.error ? <span className="deck-error">{state.error}</span> : (track?.artist ?? "")}
-              {state.loading && !state.error && <span className="deck-loading">Loading audio…</span>}
+              {state.loading && !state.error && (
+                <span className="deck-loading">
+                  {slowStick ? `Loading audio… slow while TuneOx writes to ${slowStick}` : "Loading audio…"}
+                </span>
+              )}
             </div>
           </>
         ) : (
