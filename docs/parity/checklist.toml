@@ -733,7 +733,10 @@ area = "Cues"
 feature = "Smart Cue (show/load the next cue state)"
 rekordbox = "SmartCueStatusPresenter"
 priority = "P3"
+commands = ["player_set_smart_cue"]
+tests = ["smart_cue_moves_the_cue_point_to_the_pad", "deck_commands_drive_the_engine"]
 manual = ["Spec Smart Cue from a controlled reference test before building"]
+notes = "Built from the manual's description (research/rekordbox-decks.md §2.3): with Smart Cue on (off by default), pressing a stored hot cue also moves the cue point there, and the cue marker and CUE button take that pad's colour (DeckState.cue_hot_cue); setting the cue any other way clears it. Header toggle, persisted. Still to check against rekordbox itself: hot loops, Gate Cue, and pads pressed while playing."
 
 [[item]]
 id = "C07"

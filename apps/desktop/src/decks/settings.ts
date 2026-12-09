@@ -34,6 +34,8 @@ export interface Settings {
   quantizeBeats: QuantizeValue;
   syncPhase: SyncPhase;
   masterTempo: [boolean, boolean];
+  /** rekordbox's Smart Cue (off by default). */
+  smartCue: boolean;
 }
 
 const STORAGE_KEY = "tuneox.decks.v1";
@@ -49,6 +51,7 @@ const PERSISTED: (keyof Settings)[] = [
   "quantizeBeats",
   "syncPhase",
   "masterTempo",
+  "smartCue",
 ];
 
 const defaults: Settings = {
@@ -66,6 +69,7 @@ const defaults: Settings = {
   quantizeBeats: 1,
   syncPhase: "beat",
   masterTempo: [false, false],
+  smartCue: false,
 };
 
 function valid(s: Settings): Settings {
@@ -86,6 +90,7 @@ function valid(s: Settings): Settings {
     quantizeBeats: QUANTIZE_VALUES.includes(s.quantizeBeats) ? s.quantizeBeats : 1,
     syncPhase: s.syncPhase === "bar" ? "bar" : "beat",
     masterTempo: pair(s.masterTempo, (v) => typeof v === "boolean", defaults.masterTempo),
+    smartCue: s.smartCue === true,
   };
 }
 

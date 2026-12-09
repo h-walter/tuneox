@@ -689,6 +689,41 @@ fn hot_cues_i_to_p_set_and_call() {
 }
 
 #[test]
+fn smart_cue_moves_the_cue_point_to_the_pad() {
+    let engine = Engine::offline(RATE);
+    click_deck(
+        &engine,
+        1,
+        120.0,
+        0.0,
+        vec![hot_cue(0, 4.0, None), hot_cue(1, 8.0, Some(10.0))],
+    );
+    // Off (rekordbox's default): the cue point stays put.
+    assert!(!engine.status().smart_cue);
+    let state = engine.hot_cue(1, 0, true).unwrap();
+    assert_eq!((state.cue_us, state.cue_hot_cue), (None, None));
+    engine.hot_cue(1, 0, false).unwrap();
+
+    assert!(engine.set_smart_cue(true).unwrap().smart_cue);
+    let state = engine.hot_cue(1, 1, true).unwrap();
+    assert_eq!(
+        (state.cue_us, state.cue_hot_cue),
+        (Some(8_000_000), Some(1))
+    );
+    engine.hot_cue(1, 1, false).unwrap();
+    // An empty pad stores the position; the cue point stays.
+    let state = engine.hot_cue(1, 5, true).unwrap();
+    assert_eq!(state.cue_hot_cue, Some(1));
+    engine.hot_cue(1, 5, false).unwrap();
+    // CUE back there and then setting a new cue clears the pad's colour.
+    engine.pause(1).unwrap();
+    engine.seek(1, 2_000_000).unwrap();
+    engine.cue(1, true).unwrap();
+    let state = engine.cue(1, false).unwrap();
+    assert_eq!((state.cue_us, state.cue_hot_cue), (Some(2_000_000), None));
+}
+
+#[test]
 fn hot_cues_jump_and_play() {
     let engine = Engine::offline(RATE);
     click_deck(
@@ -2398,6 +2433,7 @@ fn render_path_does_not_allocate() {
     let controls = vec![
         Control::Play(0),
         Control::KeyLock { deck: 0, on: true },
+        Control::SmartCue(true),
         Control::QuantizeBeats(0.25),
         Control::SyncBars(true),
         Control::Sync {

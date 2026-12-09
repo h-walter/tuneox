@@ -241,7 +241,7 @@ Each rule is one small function in `crates/tuneox-audio` (named in the right col
 | Rule | Where |
 | --- | --- |
 | **CUE** paused away from the cue → set it here (snapped with Q) and move there. Playing → back to the cue (the start if none) and pause. Paused at the cue, held → plays while held, returns and pauses on release; **PLAY while held keeps playing**. | `Deck::cue_press_while_*`, `Deck::play` |
-| **Hot cue**, stored slot → **jump and play, also from pause**; while playing with Q the landing keeps the beat phase (immediate, not next beat); a hot loop jumps in and loops. Empty slot → store the position (snapped with Q) or the playing loop as a hot loop. Gate mode (`player_set_hot_cue_gate`, off by default): from pause, play only while held; not for hot loops. Smart Cue (off in rekordbox) isn't implemented. | `Deck::hot_cue_*` |
+| **Hot cue**, stored slot → **jump and play, also from pause**; while playing with Q the landing keeps the beat phase (immediate, not next beat); a hot loop jumps in and loops. Empty slot → store the position (snapped with Q) or the playing loop as a hot loop. Gate mode (`player_set_hot_cue_gate`, off by default): from pause, play only while held; not for hot loops. Smart Cue (`player_set_smart_cue`, off by default): a stored pad also moves the cue point there, and the deck reports the pad (`cue_hot_cue`) so the cue marker and CUE take its colour. | `Deck::hot_cue_*` |
 | **Memory cue call** → jump and pause; it becomes the cue point; a memory loop is armed so PLAY loops it. `next`/`prev` are relative to the playhead. | `Deck::memory_cue_call` |
 | **Load** → park at 0:00 with no cue and no loop (EXPORT mode doesn't jump to a memory cue). Tempo, range, sync and quantize carry over. Loading onto a playing deck stops it. | `Deck::load` |
 | **Beat jump** → exact beats on the grid, phase kept; during a loop the loop moves too. Clamped at 0 s. | `Deck::beat_jump` |
@@ -274,7 +274,7 @@ Each rule is one small function in `crates/tuneox-audio` (named in the right col
 | 11 | **Scrub feel**: follow 40 ms / smoothing 10 ms / max 32× / level ramp 0.01–0.25× are tuned by ear-free tests, not against rekordbox's drag. | `deck::SCRUB_*` |
 | 12 | **Quantize resolution is global** (rekordbox EXPORT has one preference); PERFORMANCE's separate hot cue / loop values aren't modelled, nor its rule that fractional values disable BEAT SYNC (research §2.5; whether EXPORT does the same is unknown, so TuneOx keeps sync on). The default (1 beat) matches the research's reading of `getCurrentDeckQuantize`. | `Core::apply` (`QuantizeBeats`) |
 
-Not built yet (later tasks): "Fine" beat jump (5 ms; the UI uses `deck_seek`), key lock / master tempo (rekordbox defaults it off), Smart Cue, editing cue colours and comments (the library carries them; there's no command yet).
+Not built yet (later tasks): "Fine" beat jump (5 ms; the UI uses `deck_seek`), key lock / master tempo (rekordbox defaults it off), editing cue colours and comments (the library carries them; there's no command yet).
 
 ## D. Deck UI (after A–C)
 
@@ -350,6 +350,6 @@ Status: **built** (UI agent, 2026-10-12; follow-ups the same day: cue editing, s
 
 - Key lock / master tempo (time-stretching; candidates: Rubber Band (GPL), Signalsmith Stretch (MIT)).
 - Keeping cue and A-GAIN edits made in TuneOx through a re-import from rekordbox (today the import replaces them), and a write-behind queue so a deck edit never waits on an import's write lock.
-- Smart Cue, preview keys and cue markers on the preview thumbnails.
+- Preview keys and cue markers on the preview thumbnails.
 - Headphone cue on a second output, effects, recording, controllers.
 - Own waveform generation for tracks without rekordbox analysis.

@@ -67,8 +67,8 @@ pub use decks::{
     DeckSetTempoRangeInput, DeckSync, DeckSyncInput, DeckTempoReset, GetPlayerStatus, LoopFactor,
     MemoryCueAction, MemoryCueStep, MemoryCueTargetInput, MixerSet, MixerSetInput,
     PlayerSetHotCueGate, PlayerSetHotCueGateInput, PlayerSetQuantizeValue,
-    PlayerSetQuantizeValueInput, PlayerSetSyncPhase, PlayerSetSyncPhaseInput, PreviewPlay,
-    PreviewPlayInput, PreviewStop, ScrubActionInput, SyncType,
+    PlayerSetQuantizeValueInput, PlayerSetSmartCue, PlayerSetSyncPhase, PlayerSetSyncPhaseInput,
+    PreviewPlay, PreviewPlayInput, PreviewStop, ScrubActionInput, SyncType,
 };
 pub use device_playlists::*;
 pub use devices::{
@@ -465,6 +465,7 @@ registry![
     DeckSetQuantize,
     DeckSetMasterTempo,
     PlayerSetHotCueGate,
+    PlayerSetSmartCue,
     PlayerSetQuantizeValue,
     PlayerSetSyncPhase,
     MixerSet,

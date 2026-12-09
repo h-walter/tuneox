@@ -2,6 +2,7 @@
 // PLAY/PAUSE per deck, and DUAL CONTROL between the decks.
 
 import * as act from "../../decks/actions";
+import { cuePointColor } from "../../decks/cues";
 import { JUMP_SIZES, type JumpSizeId } from "../../decks/grid";
 import { useDeck, useSettings } from "../../decks/hooks";
 import { settings as settingsStore } from "../../decks/settings";
@@ -43,6 +44,8 @@ export function OperationPanel({ deck }: { deck: DeckId }) {
         className={`round cue${atCue ? " lit" : ""}`}
         disabled={!loaded}
         title={`CUE (${shift}C)`}
+        // Smart Cue: CUE takes the colour of the pad that set the cue point.
+        style={state.cue_hot_cue != null ? ({ "--d-cue": cuePointColor(state) } as React.CSSProperties) : undefined}
         onPress={() => act.cuePress(deck)}
         onRelease={() => act.cueRelease(deck)}
       >

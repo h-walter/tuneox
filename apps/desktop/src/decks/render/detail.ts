@@ -8,7 +8,7 @@
 
 import { tempoFactor } from "../clock";
 import { UI } from "../colors";
-import type { ShownCue } from "../cues";
+import { cuePointColor, type ShownCue } from "../cues";
 import { formatBars, lowerBound, type BeatGrid } from "../grid";
 import type { DeckState } from "../types";
 import type { Waveform } from "../waveform";
@@ -224,7 +224,7 @@ export class DetailView {
 
     // Current cue: orange triangle on the baseline.
     if (state.cue_us != null && inView(state.cue_us, state.cue_us)) {
-      ctx.fillStyle = UI.currentCue;
+      ctx.fillStyle = cuePointColor(state);
       const baseline = i === 0 ? bottom : top;
       triangle(ctx, xAt(state.cue_us), baseline - (i === 0 ? Math.round(8 * u) : -Math.round(8 * u)), Math.round(11 * u), i === 0 ? -Math.round(8 * u) : Math.round(8 * u));
     }

@@ -4,7 +4,7 @@
 // dimmed, and the playhead (light while playing, red when paused).
 
 import { UI } from "../colors";
-import type { ShownCue } from "../cues";
+import { cuePointColor, type ShownCue } from "../cues";
 import type { DeckState, WaveformStyle } from "../types";
 import { paintOverview, type Waveform } from "../waveform";
 import { triangle } from "./detail";
@@ -116,7 +116,7 @@ export class OverviewView {
 
     // Current cue below.
     if (state.cue_us != null) {
-      ctx.fillStyle = UI.currentCue;
+      ctx.fillStyle = cuePointColor(state);
       triangle(ctx, xAt(state.cue_us), h - this.bottom, Math.round(9 * u), -this.bottom);
     }
 

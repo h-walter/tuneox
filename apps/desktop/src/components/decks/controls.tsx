@@ -36,10 +36,11 @@ export function DeckButton({ className = "", title, disabled, active, children, 
 interface HoldProps extends Omit<ButtonProps, "onClick"> {
   onPress: () => void;
   onRelease?: () => void;
+  style?: React.CSSProperties;
 }
 
 /** A button with press/release semantics (CUE, hot cues, pitch bend, tempo −/+). */
-export function HoldButton({ className = "", title, disabled, active, children, onPress, onRelease }: HoldProps) {
+export function HoldButton({ className = "", title, disabled, active, children, onPress, onRelease, style }: HoldProps) {
   const [held, setHeld] = useState(false);
   return (
     <button
@@ -48,6 +49,7 @@ export function HoldButton({ className = "", title, disabled, active, children, 
       className={`dbtn ${className}${active ? " on" : ""}${held ? " held" : ""}`}
       title={title}
       disabled={disabled}
+      style={style}
       onMouseDown={noFocus}
       onPointerDown={(e) => {
         if (e.button !== 0) return;
