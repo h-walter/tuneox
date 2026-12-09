@@ -297,6 +297,7 @@ mod tests {
         write_wav(&b);
         let db = dir.path().join("library.db");
         let mut ctx = Context::new(Library::open(&db).unwrap(), Some(db.clone()));
+        ctx.music_folder = Some(dir.path().join("Music"));
         run(&mut ctx, "add_files", json!({ "paths": [a] }));
         let waveform = json!({ "track_id": 1, "style": "three_band", "resolution": "detail" });
         assert!(run_json(&mut ctx, "get_waveform", waveform.clone()).is_err());
@@ -316,6 +317,7 @@ mod tests {
         // With an analyzer: queued, then finished in the background.
         let mut ctx = Context::new(Library::open(&db).unwrap(), Some(db.clone()))
             .with_analyzer(Analyzer::start(&db).unwrap());
+        ctx.music_folder = Some(dir.path().join("Music"));
         run(&mut ctx, "add_files", json!({ "paths": [b] }));
         assert_eq!(run(&mut ctx, "analyze_tracks", json!({}))["count"], 1);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);

@@ -421,8 +421,7 @@ impl Command for CopyUsbTracks {
                 .map_err(|_| Error::InvalidInput(format!("{} isn't on {name}", t.info.path)))?;
             let dest = folder.join(rel);
             if !dest.is_file() {
-                std::fs::create_dir_all(dest.parent().unwrap_or(&folder))?;
-                std::fs::copy(&t.info.path, &dest)?;
+                crate::add_files::copy_atomic(Path::new(&t.info.path), &dest)?;
             }
             copies.push((t, dest, ctx.library.cues(id)?, ctx.library.beat_grid(id)?));
         }

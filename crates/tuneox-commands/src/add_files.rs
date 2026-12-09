@@ -45,7 +45,7 @@ pub struct AddFilesInput {
 
 impl Command for AddFiles {
     const NAME: &'static str = "add_files";
-    const DESCRIPTION: &'static str = "Adds audio files to the collection, reading title, artist, album, genre, key, BPM and so on from their tags. Folders are searched with their subfolders. Files already in the library are left as they are.";
+    const DESCRIPTION: &'static str = "Adds audio files to the collection, reading title, artist, album, genre, key, BPM and so on from their tags. Each file is copied into ~/Music/TuneOx/Collection (a clashing name gets \" (2)\" and so on) and the track points at the copy, so the original can be moved or deleted; files already under ~/Music/TuneOx are used where they are. Folders are searched with their subfolders. Files already in the library, or added and copied before, are left as they are.";
     const EFFECT: Effect = Effect::Edit;
     type Input = AddFilesInput;
     type Output = AddFilesOutput;
@@ -86,48 +86,110 @@ fn add(ctx: &mut Context, paths: Vec<PathBuf>) -> Result<AddFilesOutput> {
     let total = files.len() as u64;
 
     let Context {
-        library, progress, ..
+        library,
+        progress,
+        music_folder,
+        ..
     } = ctx;
+    let copies = music_folder.as_ref().map(|m| m.join("Collection"));
     let import = library.import("files", "local")?;
     let today = import.today()?;
     for (i, file) in files.iter().enumerate() {
-        if i % 50 == 0 {
-            progress(&Progress {
-                stage: "adding files",
-                done: i as u64,
-                total,
-            });
-        }
+        progress(&Progress {
+            stage: "adding files",
+            done: i as u64,
+            total,
+        });
         let text = file.to_string_lossy();
-        if let Some(existing) = import.track_at(&text)? {
-            // Also brings a track that was only on a USB stick, or was
-            // removed to the trash, back into the collection.
+        // A file added before (where it is, or copied into the TuneOx folder
+        // while the copy is still there) is left as it is. This also brings a
+        // track that was only on a USB stick, or was removed to the trash,
+        // back into the collection.
+        let existing = match import.track_at(&text)? {
+            Some(id) => Some(id),
+            None => import
+                .track_for_source(&text)?
+                .filter(|(_, path)| Path::new(path).is_file())
+                .map(|(id, _)| id),
+        };
+        if let Some(existing) = existing {
             import.link_source(&text, existing)?;
             import.untrash(existing)?;
             out.already_in_library += 1;
             out.track_ids.push(existing);
             continue;
         }
-        match tuneox_audio::read_tags(file) {
-            Some(mut info) => {
-                info.date_added = Some(today.clone());
-                let id = import.upsert_track(&text, &info, None)?.id;
-                out.added.push(id);
-                out.track_ids.push(id);
+        let failed = |out: &mut AddFilesOutput, error: String| {
+            out.failed_count += 1;
+            if out.failed.len() < MAX_LISTED_FAILURES {
+                out.failed.push(AddFailure {
+                    path: text.to_string(),
+                    error,
+                });
             }
-            None => {
-                out.failed_count += 1;
-                if out.failed.len() < MAX_LISTED_FAILURES {
-                    out.failed.push(AddFailure {
-                        path: text.into_owned(),
-                        error: "not readable as audio (damaged, or an unsupported codec)".into(),
-                    });
+        };
+        let Some(mut info) = tuneox_audio::read_tags(file) else {
+            failed(
+                &mut out,
+                "not readable as audio (damaged, or an unsupported codec)".into(),
+            );
+            continue;
+        };
+        // Files already in the TuneOx folder (copied before, or from a USB
+        // stick) are used where they are.
+        let inside = music_folder.as_ref().is_some_and(|m| file.starts_with(m));
+        if let Some(dir) = copies.as_ref().filter(|_| !inside) {
+            match copy_into(file, dir) {
+                Ok(copy) => info.path = copy.to_string_lossy().into_owned(),
+                Err(e) => {
+                    failed(
+                        &mut out,
+                        format!("couldn't copy it into {}: {e}", dir.display()),
+                    );
+                    continue;
                 }
             }
         }
+        info.date_added = Some(today.clone());
+        let id = import.upsert_track(&text, &info, None)?.id;
+        out.added.push(id);
+        out.track_ids.push(id);
     }
     import.commit()?;
     Ok(out)
+}
+
+/// Copies `file` into `dir` under its own name, or `name (2).ext` and so on
+/// if that's taken: never over another file. The copy is written to a hidden
+/// temporary file first and renamed, so a failed copy leaves nothing behind.
+pub(crate) fn copy_into(file: &Path, dir: &Path) -> std::io::Result<PathBuf> {
+    let stem = file.file_stem().unwrap_or_default().to_string_lossy();
+    let ext = file
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+    let dest = (1..)
+        .map(|n| match n {
+            1 => dir.join(format!("{stem}{ext}")),
+            n => dir.join(format!("{stem} ({n}){ext}")),
+        })
+        .find(|p| !p.exists())
+        .expect("some name is free");
+    copy_atomic(file, &dest)?;
+    Ok(dest)
+}
+
+/// Copies `from` to `to` through a hidden temporary file beside it.
+pub(crate) fn copy_atomic(from: &Path, to: &Path) -> std::io::Result<()> {
+    let dir = to.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(dir)?;
+    let name = to.file_name().unwrap_or_default().to_string_lossy();
+    let part = dir.join(format!(".{name}.part"));
+    let copied = std::fs::copy(from, &part).and_then(|_| std::fs::rename(&part, to));
+    if copied.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    copied
 }
 
 /// Audio files at `path` (a file, or a folder searched recursively), in name
@@ -251,5 +313,81 @@ mod tests {
             2,
             "no duplicates"
         );
+    }
+
+    #[test]
+    fn added_files_are_copied_into_the_tuneox_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let music = dir.path().join("TuneOx");
+        let copies = music.join("Collection");
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        write_wav(&a.join("song.wav"));
+        write_wav(&b.join("song.wav"));
+        std::fs::write(a.join("broken.mp3"), b"not really an mp3").unwrap();
+        let mut ctx = Context::new(Library::open_in_memory().unwrap(), None);
+        ctx.music_folder = Some(music.clone());
+        let path_of = |ctx: &mut Context, id: &Value| {
+            run(ctx, "get_track", json!({ "id": id }))["track"]["path"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+
+        // Two files with one name: the second gets a new name, nothing is
+        // overwritten, and the unreadable file isn't copied.
+        let out = run(&mut ctx, "add_files", json!({ "paths": [a, b] }));
+        assert_eq!(out["added"].as_array().unwrap().len(), 2, "{out}");
+        assert_eq!(out["failed_count"], 1);
+        let first = path_of(&mut ctx, &out["added"][0]);
+        assert_eq!(first, copies.join("song.wav").display().to_string());
+        let second = path_of(&mut ctx, &out["added"][1]);
+        assert_eq!(second, copies.join("song (2).wav").display().to_string());
+        let mut names: Vec<_> = std::fs::read_dir(&copies)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            ["song (2).wav", "song.wav"],
+            "no temporary files left"
+        );
+
+        // The original can go: the track still plays from the copy.
+        std::fs::remove_file(a.join("song.wav")).unwrap();
+        assert!(Path::new(&first).is_file());
+
+        // The same file again isn't copied twice; if its copy is gone, it is.
+        let again = run(
+            &mut ctx,
+            "add_files",
+            json!({ "paths": [b.join("song.wav")] }),
+        );
+        assert_eq!(again["already_in_library"], 1, "{again}");
+        std::fs::remove_file(&second).unwrap();
+        let again = run(
+            &mut ctx,
+            "add_files",
+            json!({ "paths": [b.join("song.wav")] }),
+        );
+        assert_eq!(again["added"][0], out["added"][1], "same track");
+        assert!(Path::new(&path_of(&mut ctx, &again["added"][0])).is_file());
+
+        // Files already in the TuneOx folder are used where they are.
+        let stick = music.join("Imported from STICK");
+        std::fs::create_dir_all(&stick).unwrap();
+        write_wav(&stick.join("kept.wav"));
+        let kept = run(
+            &mut ctx,
+            "add_files",
+            json!({ "paths": [stick.join("kept.wav")] }),
+        );
+        assert_eq!(
+            path_of(&mut ctx, &kept["added"][0]),
+            stick.join("kept.wav").display().to_string()
+        );
+        assert_eq!(run(&mut ctx, "library_summary", json!({}))["tracks"], 3);
     }
 }

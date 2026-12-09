@@ -59,6 +59,8 @@ cargo run -p tuneox-cli -- --library .re/test-library.db import-rekordbox --dry-
 cd apps/desktop && TUNEOX_LIBRARY=$PWD/../../.re/test-library.db bun run tauri dev
 ```
 
+Music added to an on-disk library (Add music…, drops) is copied into `$TUNEOX_MUSIC_DIR/Collection`, default `~/Music/TuneOx/Collection`; set `TUNEOX_MUSIC_DIR` to a folder under `.re/` alongside a scratch `TUNEOX_LIBRARY` so test copies don't land in the real Music folder.
+
 Set `TUNEOX_MUTED=1` when launching the desktop app for testing: it starts with the master volume at 0, so pressing play makes no sound.
 
 Research tools:
