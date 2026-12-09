@@ -622,6 +622,7 @@ mod tests {
         let cover = |p: &Path| read(p, &[Field::Artwork]).unwrap()[&Field::Artwork].clone();
         let library = dir.path().join("library.db");
         let mut ctx = Context::new(Library::open(&library).unwrap(), Some(library));
+        ctx.music_folder = None; // tags are checked in the original file
         let id = run(&mut ctx, "add_files", json!({ "paths": [path] }))["added"][0].clone();
 
         let found = run(&mut ctx, "find_tracks_without_artwork", json!({}));

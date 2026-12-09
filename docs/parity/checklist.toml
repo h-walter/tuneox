@@ -227,7 +227,7 @@ manual = ["Scroll a 10k and a 100k collection at 60 fps"]
 [[item]]
 id = "L02"
 area = "Collection"
-feature = "Add files and folders (drag-drop or picker); read tags; deduplicate by path/content"
+feature = "Add files and folders (drag-drop or picker); read tags; deduplicate by path/content; copy into the TuneOx music folder"
 rekordbox = "File > Import > Track/Folder; drag from Finder"
 priority = "P1"
 commands = ["add_files", "add_folder"]

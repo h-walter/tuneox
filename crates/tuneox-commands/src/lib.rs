@@ -164,6 +164,11 @@ pub struct Context {
     pub library: Library,
     /// Where the library lives on disk, if it isn't in memory.
     pub library_path: Option<PathBuf>,
+    /// The folder TuneOx keeps its own copies of music in: added files go to
+    /// its `Collection` subfolder. `~/Music/TuneOx` (or `TUNEOX_MUSIC_DIR`)
+    /// for a library on disk; `None` for one in memory, which adds files
+    /// where they are.
+    pub music_folder: Option<PathBuf>,
     progress: Box<dyn FnMut(&Progress) + Send>,
     /// The audio engine, once a deck command has started it.
     engine: Option<Engine>,
@@ -178,9 +183,15 @@ pub struct Context {
 
 impl Context {
     pub fn new(library: Library, library_path: Option<PathBuf>) -> Self {
+        let music_folder = library_path.as_ref().and_then(|_| {
+            std::env::var_os("TUNEOX_MUSIC_DIR")
+                .map(PathBuf::from)
+                .or_else(|| dirs::audio_dir().map(|d| d.join("TuneOx")))
+        });
         Self {
             library,
             library_path,
+            music_folder,
             progress: Box::new(|_| {}),
             engine: None,
             saver: None,

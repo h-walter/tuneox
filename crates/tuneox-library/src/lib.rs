@@ -663,6 +663,21 @@ impl Import<'_> {
             .optional()?)
     }
 
+    /// The track this import's `source_id` was last recorded for, with its
+    /// file path, if any.
+    pub fn track_for_source(&self, source_id: &str) -> Result<Option<(TrackId, String)>> {
+        Ok(self
+            .tx
+            .prepare_cached(
+                "SELECT s.track_id, t.path FROM track_source s JOIN track t ON t.id = s.track_id
+                 WHERE s.source = ?1 AND s.source_library = ?2 AND s.source_id = ?3",
+            )?
+            .query_row(params![self.source, self.source_library, source_id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .optional()?)
+    }
+
     /// Brings a track back into the collection, whether it's in the trash or
     /// the trash was emptied (used when its file is added again).
     pub fn untrash(&self, id: TrackId) -> Result<()> {
@@ -688,16 +703,7 @@ impl Import<'_> {
         info: &TrackInfo,
         analysis_dir: Option<&str>,
     ) -> Result<Upserted> {
-        let by_source: Option<TrackId> = self
-            .tx
-            .prepare_cached(
-                "SELECT track_id FROM track_source
-                 WHERE source = ?1 AND source_library = ?2 AND source_id = ?3",
-            )?
-            .query_row(params![self.source, self.source_library, source_id], |r| {
-                r.get(0)
-            })
-            .optional()?;
+        let by_source = self.track_for_source(source_id)?.map(|(id, _)| id);
         let by_path: Option<TrackId> = self
             .tx
             .prepare_cached("SELECT id FROM track WHERE path = ?1")?
