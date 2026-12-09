@@ -19,6 +19,7 @@ import { TrackTable } from "./components/TrackTable";
 import { TrackDetail } from "./components/TrackDetail";
 import { DualPlayer } from "./components/decks/DualPlayer";
 import { ExportDialog } from "./components/ExportDialog";
+import { AiPanel } from "./components/AiPanel";
 import { ReviewDialog } from "./components/ReviewDialog";
 import { Splitter } from "./components/Splitter";
 import { ContextMenu, Dialog, Toasts, type MenuItem } from "./components/decks/Overlays";
@@ -83,6 +84,7 @@ export default function App() {
   // Change sets an agent staged for review.
   const [staged, setStaged] = useState(0);
   const [reviewing, setReviewing] = useState(false);
+  const [aiOpen, setAiOpen] = useState(() => localStorage.getItem("ai-open") === "1");
   const refreshStaged = useCallback(async () => {
     const { change_sets } = await run<{ change_sets: unknown[] }>("list_change_sets", { status: "staged" });
     setStaged(change_sets.length);
@@ -848,6 +850,15 @@ export default function App() {
               })()
             : "Collection";
   const empty = loading === null && tracks.size === 0 && view.kind === "collection";
+  // What the AI panel's agent is told the user is looking at.
+  const aiContext = () => {
+    const where = openPlaylist !== null ? `the playlist "${title}" (id ${openPlaylist})` : `"${title}"`;
+    const ids = view.kind === "device" ? [] : selectedRows().map((t) => t.id);
+    const chosen = ids.length
+      ? `; selected track ids: ${ids.slice(0, 200).join(", ")}${ids.length > 200 ? ` and ${ids.length - 200} more` : ""}`
+      : "; no tracks selected";
+    return `The user is looking at ${where}${chosen}`;
+  };
 
   // Right-click on tracks: acts on the whole selection, in view order.
   const trackMenuItems = (): MenuItem[] => {
@@ -957,6 +968,18 @@ export default function App() {
               : "Loading…"
             : `${items.length.toLocaleString()} ${items.length === 1 ? "track" : "tracks"}`}
         </div>
+        <button
+          className={`toolbar-ai${aiOpen ? " on" : ""}`}
+          onClick={() =>
+            setAiOpen((open) => {
+              localStorage.setItem("ai-open", open ? "0" : "1");
+              return !open;
+            })
+          }
+          title="The assistant: ask Claude to do things in TuneOx"
+        >
+          ✦ Assistant
+        </button>
         <div className="toolbar-decks">
           <div className="segmented" role="radiogroup" aria-label="Waveform colour">
             {STYLES.map(([style, label]) => (
@@ -1178,6 +1201,8 @@ export default function App() {
             />
           </>
         )}
+        {aiOpen && <Splitter name="ai-w" axis="x" resizes="after" min={280} max={720} />}
+        <AiPanel hidden={!aiOpen} context={aiContext} onReview={() => setReviewing(true)} />
       </div>
       {menu && <ContextMenu x={menu.x} y={menu.y} items={trackMenuItems()} onClose={closeMenu} />}
       {emptyAsk && (

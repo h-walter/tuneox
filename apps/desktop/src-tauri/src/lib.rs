@@ -8,6 +8,8 @@ use tuneox_commands::host::{self, ProgressFn, Runner};
 use tuneox_commands::{Analyzer, Context, Effect, Saver};
 use tuneox_library::Library;
 
+mod agent;
+
 type Shared = Arc<Mutex<Context>>;
 
 /// The window's app handle, for events from background threads.
@@ -17,10 +19,10 @@ static APP: OnceLock<AppHandle> = OnceLock::new();
 static SERVING: OnceLock<std::path::PathBuf> = OnceLock::new();
 
 /// The command contexts, or why the library couldn't be opened.
-struct Core(Result<Contexts, String>);
+pub(crate) struct Core(Result<Contexts, String>);
 
 #[derive(Clone)]
-struct Contexts {
+pub(crate) struct Contexts {
     /// Library work: imports, searches, edits.
     library: Shared,
     /// Deck and mixer commands, on their own library connection and sharing
@@ -130,16 +132,7 @@ fn serve_library(path: &std::path::Path, contexts: &Contexts) {
     let contexts = contexts.clone();
     let served = host::serve(
         path,
-        Arc::new(move |name, input, progress| {
-            let out = contexts.run(name, input, progress);
-            if out.is_ok()
-                && !contexts.reads.contains(name)
-                && let Some(app) = APP.get()
-            {
-                let _ = app.emit("tuneox://library-changed", json!({ "command": name }));
-            }
-            out
-        }),
+        Arc::new(move |name, input, progress| run_and_announce(&contexts, name, input, progress)),
     );
     match served {
         Ok(()) => {
@@ -147,6 +140,24 @@ fn serve_library(path: &std::path::Path, contexts: &Contexts) {
         }
         Err(e) => eprintln!("not serving the library to the CLI and MCP server: {e}"),
     }
+}
+
+/// Runs a command for someone other than the window (the CLI, an MCP
+/// client, the AI panel) and tells the window when it changed something.
+pub(crate) fn run_and_announce(
+    contexts: &Contexts,
+    name: &str,
+    input: Value,
+    progress: ProgressFn,
+) -> Result<Value, String> {
+    let out = contexts.run(name, input, progress);
+    if out.is_ok()
+        && !contexts.reads.contains(name)
+        && let Some(app) = APP.get()
+    {
+        let _ = app.emit("tuneox://library-changed", json!({ "command": name }));
+    }
+    out
 }
 
 /// Forwards engine events to the window.
@@ -174,6 +185,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Core(contexts))
+        .manage(Arc::new(agent::Panel::default()))
         .setup(move |app| {
             let _ = APP.set(app.handle().clone());
             if let Some(engine) = &engine {
@@ -189,7 +201,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![run_command])
+        .invoke_handler(tauri::generate_handler![run_command, agent::agent])
         .build(tauri::generate_context!())
         .expect("error while building TuneOx")
         .run(|app, event| {

@@ -16,7 +16,7 @@ The list below is long on purpose. Mark each item **yes / later / no**, and the 
 - ❌ **No library-wide undo** (I11). Stick edits can be undone, library edits can't. An agent that edits 500 tracks has to be undoable in one step.
 - ❌ **TuneOx can't write into audio files.** `update_tracks` changes the library only. Artwork can be read (`get_artwork`) but not set, and USB export doesn't write artwork yet (`artwork_path: None`), so players show none.
 - **TuneOx stays offline** (decided 2026-12-09, decision 6). An agent outside TuneOx (Claude Desktop, Claude Code) does the looking up and downloading, and hands TuneOx files on disk. TuneOx only goes online for the AI panel: Claude's API, and images the panel's agent found.
-- 🟡 **The AI panel's agent runs in the core** (`crates/tuneox-agent`, checklist AI04): every command is a tool, plus web search and fetch and `download_image`. `tuneox agent "…"` runs it from the command line; the panel in the app comes next.
+- 🟡 **The AI panel's agent runs in the core** (`crates/tuneox-agent`, checklist AI04): every command is a tool, plus web search and fetch and `download_image`. `tuneox agent "…"` runs it from the command line, and the ✦ Assistant panel runs it in the app.
 
 ## Three ways in
 
@@ -241,7 +241,7 @@ A rekordbox MCP server is already installed here (reklawdbox). Several of its to
 ## Keeping the MCP complete as TuneOx grows
 
 1. **One list, generated everywhere.** The command registry stays the only definition. MCP tools, the AI panel's tools and the CLI all come from it, so a new command shows up everywhere with no extra work. (True today for MCP and the CLI.)
-2. **No UI-only features.** The UI calls only `run_command`. A review check fails a change that adds a Tauri command outside the registry.
+2. **No UI-only features.** The UI calls only `run_command`. A review check fails a change that adds a Tauri command outside the registry. The one exception is `agent`, the AI panel's own chat plumbing (send a message, save the key, answer a question), which isn't a library feature an agent could use.
 3. **Tests over the catalog**, in CI:
    - every command appears in `tools/list` with a schema, a description and its effect hints;
    - every description passes a short lint (says what it returns, names its units, mentions `dry_run` where there is one);
