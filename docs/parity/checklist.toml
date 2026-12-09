@@ -1241,9 +1241,9 @@ area = "USB"
 feature = "Incremental export (only changed tracks/playlists), dry run, cancel, space check, unplug recovery"
 rekordbox = "isEnoughDeviceAvailSize; Sync Manager"
 priority = "P1"
-commands = ["export_usb"]
-tests = ["export_is_incremental", "export_dry_run_writes_nothing"]
-notes = "Incremental audio copy and cleanup are built (stick.json lists what each export wrote): unchanged audio isn't copied again, a changed file is even at the same size, and files only an earlier export needed are removed. Databases and analysis files are still rewritten each time. No dry run, cancel, space check or unplug recovery yet."
+commands = ["export_usb", "sync_usb_sticks"]
+tests = ["export_is_incremental", "audio_already_on_a_stick_is_used_not_copied_again", "export_dry_run_writes_nothing"]
+notes = "Incremental audio copy and cleanup are built (stick.json lists what each export wrote): unchanged audio isn't copied again, a changed file is even at the same size, and files only an earlier export needed are removed. Audio already on the stick is reused: kept in place when the artist or album changes, not copied again when only its tags or cover changed, and found on a rekordbox stick by its audio. Analysis files are only rewritten when they changed; the databases each time. sync_usb_sticks re-exports what the last export chose; the app runs it a few seconds after edits. No dry run, cancel, space check or unplug recovery yet."
 
 [[item]]
 id = "U06"

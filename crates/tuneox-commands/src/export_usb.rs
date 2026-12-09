@@ -183,6 +183,17 @@ impl Command for ExportUsb {
         let mut used_paths = HashSet::new();
         let mut covers = HashMap::new();
         let mut playlists = Vec::new();
+        let before_files = before.as_ref();
+        // Where each file went last time, to keep it there (a renamed artist
+        // doesn't move the file), and the audio already on the stick, read
+        // when a track needs a new place: a copy rekordbox or an earlier
+        // export put there is used instead of copying it again.
+        let placed: HashMap<&str, &str> = before
+            .iter()
+            .flat_map(|m| &m.files)
+            .filter_map(|(stored, w)| Some((w.from.as_ref()?.path.as_str(), stored.as_str())))
+            .collect();
+        let mut on_stick_audio = None;
         let playlist_ids: HashMap<PlaylistId, u32> = all
             .iter()
             .filter(|p| chosen.contains(&p.id))
@@ -217,7 +228,34 @@ impl Command for ExportUsb {
                         continue;
                     }
                     let stick_id = tracks.len() as u32 + 1;
-                    let dest = stick_path(&track, &mut used_paths);
+                    let source = Path::new(&track.info.path);
+                    let free = |s: &&str, used: &HashSet<String>| {
+                        !used.contains(&s.to_lowercase()) && on_stick(&root, s).is_file()
+                    };
+                    let found = placed
+                        .get(track.info.path.as_str())
+                        .filter(|s| free(s, &used_paths))
+                        .map(|s| s.to_string())
+                        .or_else(|| {
+                            let len = stick_manifest::audio_len(source)?;
+                            let index = on_stick_audio
+                                .get_or_insert_with(|| stick_manifest::audio_on_stick(&root));
+                            let copies: &Vec<String> = index.get(&len)?;
+                            copies
+                                .iter()
+                                .find(|s| {
+                                    free(&s.as_str(), &used_paths)
+                                        && stick_manifest::same_audio(source, &on_stick(&root, s))
+                                })
+                                .cloned()
+                        });
+                    let dest = match found {
+                        Some(found) => {
+                            used_paths.insert(found.to_lowercase());
+                            found
+                        }
+                        None => stick_path(&track, &mut used_paths),
+                    };
                     let (copied, record) = stick_manifest::copy_audio(
                         Path::new(&track.info.path),
                         &root,
@@ -229,26 +267,27 @@ impl Command for ExportUsb {
                         out.audio_copied += 1;
                         out.bytes_copied += bytes;
                     }
-                    let analysis = ctx
-                        .library
-                        .analysis_dir(id)?
-                        .and_then(|dir| copy_analysis(Path::new(&dir), &root, &dest).transpose())
-                        .transpose()?;
+                    let mut written = Vec::new();
+                    let analysis = match ctx.library.analysis_dir(id)? {
+                        Some(dir) => copy_analysis(
+                            Path::new(&dir),
+                            &root,
+                            &dest,
+                            before.as_ref(),
+                            &mut written,
+                        )?,
+                        None => None,
+                    };
                     out.analysed += analysis.is_some() as usize;
-                    for ext in ["DAT", "EXT", "2EX"] {
-                        let stored = analysis
-                            .as_ref()
-                            .map(|dat| dat.replace(".DAT", &format!(".{ext}")));
-                        if let Some(w) = stored
-                            .as_deref()
-                            .and_then(|s| stick_manifest::written(&root, s))
-                        {
-                            files.insert(stored.unwrap(), w);
-                        }
-                    }
+                    files.extend(written);
                     let mut row = pdb_track(stick_id, &track, dest, analysis);
-                    row.artwork_path =
-                        stick_artwork(&root, Path::new(&track.info.path), &mut covers, &mut files);
+                    row.artwork_path = stick_artwork(
+                        &root,
+                        Path::new(&track.info.path),
+                        &mut covers,
+                        &mut files,
+                        before_files,
+                    );
                     out.with_artwork += row.artwork_path.is_some() as usize;
                     tracks.push(row);
                     stick_ids.insert(id, stick_id);
@@ -335,6 +374,11 @@ impl Command for ExportUsb {
                 .unwrap_or_else(|| uuid::Uuid::now_v7().to_string()),
             files,
             playlists: written_playlists,
+            sync: Some(stick_manifest::Selection {
+                library: library_id(ctx),
+                playlist_ids: input.playlist_ids.clone(),
+                newer_players: newer,
+            }),
         };
         stick_manifest::write(&root, &manifest)?;
         // The databases no longer list them, so a pulled stick is fine.
@@ -381,6 +425,7 @@ fn stick_artwork(
     audio: &Path,
     covers: &mut HashMap<u64, Option<String>>,
     files: &mut BTreeMap<String, stick_manifest::Written>,
+    before: Option<&stick_manifest::Manifest>,
 ) -> Option<String> {
     use std::hash::{Hash, Hasher};
     let (_, data) = tuneox_audio::embedded_artwork(audio)?;
@@ -399,20 +444,9 @@ fn stick_artwork(
             (small.clone(), 80),
         ] {
             let jpeg = crate::artwork::square_jpeg(&image, px)?;
-            let file = crate::devices::on_stick(root, &path);
-            // Unchanged since the last export: leave it.
-            if std::fs::read(&file).ok().as_deref() != Some(&jpeg[..]) {
-                std::fs::create_dir_all(file.parent()?).ok()?;
-                std::fs::write(&file, &jpeg).ok()?;
-            }
+            let written = stick_manifest::write_small(root, &path, &jpeg, before).ok()?;
             remove_apple_double(root, &path);
-            files.insert(
-                path,
-                stick_manifest::Written {
-                    size: jpeg.len() as u64,
-                    from: None,
-                },
-            );
+            files.insert(path, written);
         }
         Some(small)
     })();
@@ -494,8 +528,15 @@ pub(crate) fn copy_if_changed(from: &Path, to: &Path) -> Result<Option<u64>> {
 
 /// Copies a track's analysis files to the stick with their audio path
 /// rewritten, returning the `.DAT` path as stored on the stick. `None` when
-/// the track has no readable `.DAT`.
-pub(crate) fn copy_analysis(dir: &Path, root: &Path, audio: &str) -> Result<Option<String>> {
+/// the track has no readable `.DAT`. Files the last export (`before`) wrote
+/// with the same bytes are left alone; each file's record goes in `written`.
+pub(crate) fn copy_analysis(
+    dir: &Path,
+    root: &Path,
+    audio: &str,
+    before: Option<&stick_manifest::Manifest>,
+    written: &mut Vec<(String, stick_manifest::Written)>,
+) -> Result<Option<String>> {
     let dat = dir.join("ANLZ0000.DAT");
     let Ok(bytes) = std::fs::read(&dat) else {
         return Ok(None);
@@ -504,15 +545,19 @@ pub(crate) fn copy_analysis(dir: &Path, root: &Path, audio: &str) -> Result<Opti
         return Ok(None);
     };
     let stored_dir = analysis_dir(audio);
-    let target = on_stick(root, &stored_dir);
-    std::fs::create_dir_all(&target)?;
-    write_atomic(&target.join("ANLZ0000.DAT"), &file.with_path(audio))?;
+    let mut put = |ext: &str, f: &AnlzFile| -> Result<()> {
+        let stored = format!("{stored_dir}/ANLZ0000.{ext}");
+        let w = stick_manifest::write_small(root, &stored, &f.with_path(audio), before)?;
+        written.push((stored, w));
+        Ok(())
+    };
+    put("DAT", &file)?;
     for ext in ["EXT", "2EX"] {
         if let Some(f) = std::fs::read(dir.join(format!("ANLZ0000.{ext}")))
             .ok()
             .and_then(|b| AnlzFile::parse(b).ok())
         {
-            write_atomic(&target.join(format!("ANLZ0000.{ext}")), &f.with_path(audio))?;
+            put(ext, &f)?;
         }
     }
     Ok(Some(format!("{stored_dir}/ANLZ0000.DAT")))
@@ -586,6 +631,102 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     drop(f);
     std::fs::rename(&tmp, path)?;
     Ok(())
+}
+
+/// Which library exported, as stick.json records it.
+/// ponytail: the library file's path, so two Macs with the same user and
+/// path look alike; give libraries an ID if a stick moves between them.
+fn library_id(ctx: &Context) -> String {
+    ctx.library_path
+        .as_ref()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default()
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SyncUsbSticksInput {
+    /// Only this stick (its mount path); omit for every stick plugged in.
+    #[serde(default)]
+    pub path: Option<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SyncedStick {
+    pub path: String,
+    /// What the export did, if the stick was synced.
+    pub export: Option<ExportUsbOutput>,
+    /// Why it wasn't, if it wasn't.
+    pub skipped: Option<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SyncUsbSticksOutput {
+    pub sticks: Vec<SyncedStick>,
+}
+
+pub struct SyncUsbSticks;
+
+impl Command for SyncUsbSticks {
+    const NAME: &'static str = "sync_usb_sticks";
+    const DESCRIPTION: &'static str = "Brings USB sticks up to date with the library: each stick this library exported to is exported to again, with the same playlists and players as last time, which rewrites its library and copies only audio it doesn't have yet. Sticks TuneOx didn't write, or another library exported to, are left alone. The app runs this by itself a few seconds after each edit.";
+    const EFFECT: Effect = Effect::Edit;
+    type Input = SyncUsbSticksInput;
+    type Output = SyncUsbSticksOutput;
+
+    fn run(ctx: &mut Context, input: SyncUsbSticksInput) -> Result<SyncUsbSticksOutput> {
+        let one = input.path.is_some();
+        let roots = match input.path {
+            Some(p) => vec![PathBuf::from(p)],
+            None => crate::devices::mount_points(),
+        };
+        let mut sticks = Vec::new();
+        for root in roots {
+            let path = root.display().to_string();
+            let selection = match stick_manifest::read(&root).and_then(|m| m.sync) {
+                Some(s) if s.library == library_id(ctx) => s,
+                other => {
+                    // Asked about one stick: say why. Otherwise it's just
+                    // not one of ours.
+                    if one {
+                        let why = if other.is_some() {
+                            "another TuneOx library exported to it"
+                        } else {
+                            "this library hasn't exported to it yet (or not since TuneOx learned to sync sticks): export to it once"
+                        };
+                        sticks.push(SyncedStick {
+                            path,
+                            export: None,
+                            skipped: Some(why.into()),
+                        });
+                    }
+                    continue;
+                }
+            };
+            let export = ExportUsb::run(
+                ctx,
+                ExportUsbInput {
+                    path: path.clone(),
+                    playlist_ids: selection.playlist_ids,
+                    replace_existing: false,
+                    newer_players: Some(selection.newer_players && onelibrary_writable()),
+                },
+            );
+            sticks.push(match export {
+                Ok(out) => SyncedStick {
+                    path,
+                    export: Some(out),
+                    skipped: None,
+                },
+                Err(e) => SyncedStick {
+                    path,
+                    export: None,
+                    skipped: Some(e.to_string()),
+                },
+            });
+        }
+        Ok(SyncUsbSticksOutput { sticks })
+    }
 }
 
 fn timestamp() -> String {
@@ -883,6 +1024,10 @@ pub(crate) mod tests {
         assert!(!m.stick_id.is_empty());
         assert_eq!(m.files[a].size, 4);
         assert!(m.files.keys().any(|f| f.ends_with("ANLZ0000.DAT")));
+        assert!(
+            m.files.iter().any(|(f, w)| f.ends_with("ANLZ0000.DAT") && w.hash.is_some()),
+            "analysis is recorded by hash, so it needn't be read back"
+        );
         assert_eq!(
             m.playlists.values().collect::<Vec<_>>(),
             ["Gigs", "Friday", "Saturday"]
@@ -1001,5 +1146,128 @@ pub(crate) mod tests {
         assert_eq!((out.tracks, out.playlists), (1, 2));
         let lib = pdb::read(stick.join("PIONEER/rekordbox/export.pdb")).unwrap();
         assert_eq!(lib.playlists[1].parent_id, lib.playlists[0].id);
+    }
+
+    /// A WAV with `samples` as its audio and, if given, an ID3 chunk after it.
+    fn wav(samples: &[u8], id3: Option<&[u8]>) -> Vec<u8> {
+        let mut body = b"WAVEfmt ".to_vec();
+        body.extend(16u32.to_le_bytes());
+        body.extend([1, 0, 1, 0, 0x44, 0xac, 0, 0, 0x88, 0x58, 1, 0, 2, 0, 16, 0]);
+        body.extend(b"data");
+        body.extend((samples.len() as u32).to_le_bytes());
+        body.extend(samples);
+        if let Some(tag) = id3 {
+            body.extend(b"id3 ");
+            body.extend((tag.len() as u32).to_le_bytes());
+            body.extend(tag);
+        }
+        let mut out = b"RIFF".to_vec();
+        out.extend((body.len() as u32).to_le_bytes());
+        out.extend(body);
+        out
+    }
+
+    #[test]
+    fn audio_already_on_a_stick_is_used_not_copied_again() {
+        use serde_json::json;
+        let tmp = tempfile::tempdir().unwrap();
+        let (music, stick) = (tmp.path().join("music"), tmp.path().join("STICK"));
+        std::fs::create_dir_all(&music).unwrap();
+        let samples: Vec<u8> = (0..300_000u32).map(|n| (n * 7 % 251) as u8).collect();
+        let other: Vec<u8> = samples.iter().map(|b| b ^ 1).collect();
+        // rekordbox put the plain file on the stick; the Mac's copy has
+        // since had its tags and cover written into it.
+        let old = stick.join("Contents/UnknownArtist/UnknownAlbum/Song.wav");
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, wav(&samples, None)).unwrap();
+        std::fs::create_dir_all(stick.join("PIONEER/rekordbox")).unwrap();
+        std::fs::write(stick.join("PIONEER/rekordbox/export.pdb"), "rekordbox").unwrap();
+        let song = music.join("Song.wav");
+        std::fs::write(&song, wav(&samples, Some(&[7; 5000]))).unwrap();
+        // Same length, different audio: copied.
+        let new = music.join("New.wav");
+        std::fs::write(&new, wav(&other, None)).unwrap();
+        std::fs::write(
+            stick.join("Contents/UnknownArtist/UnknownAlbum/Look-alike.wav"),
+            wav(&samples[..299_999], None),
+        )
+        .unwrap();
+
+        let mut ctx = Context::new(Library::open_in_memory().unwrap(), None);
+        let run = |ctx: &mut Context, name: &str, input: serde_json::Value| {
+            crate::run_json(ctx, name, input).unwrap_or_else(|e| panic!("{name}: {e}"))
+        };
+        let ids = run(&mut ctx, "add_files", json!({ "paths": [song, new] }))["added"].clone();
+        let list = run(&mut ctx, "create_playlist", json!({ "name": "Set" }))["id"].clone();
+        run(
+            &mut ctx,
+            "add_to_playlist",
+            json!({ "id": list, "track_ids": ids }),
+        );
+        run(
+            &mut ctx,
+            "update_tracks",
+            json!({ "ids": [ids[0]], "artist": "Someone" }),
+        );
+        let export = |ctx: &mut Context| {
+            run(
+                ctx,
+                "export_usb",
+                json!({ "path": stick, "replace_existing": true, "newer_players": false }),
+            )
+        };
+        let out = export(&mut ctx);
+        assert_eq!(out["audio_copied"], 1, "only New.wav: {out}");
+        let paths = || -> Vec<String> {
+            pdb::read(stick.join("PIONEER/rekordbox/export.pdb"))
+                .unwrap()
+                .tracks
+                .into_iter()
+                .map(|t| t.path)
+                .collect()
+        };
+        assert_eq!(paths()[0], "/Contents/UnknownArtist/UnknownAlbum/Song.wav");
+        assert_eq!(paths()[1], "/Contents/UnknownArtist/UnknownAlbum/New.wav");
+
+        // Renaming the artist, or writing tags into the Mac's file, moves
+        // and copies nothing.
+        run(
+            &mut ctx,
+            "update_tracks",
+            json!({ "ids": [ids[1]], "artist": "Else" }),
+        );
+        std::fs::write(&song, wav(&samples, Some(&[9; 7000]))).unwrap();
+        assert_eq!(export(&mut ctx)["audio_copied"], 0);
+        assert_eq!(paths()[1], "/Contents/UnknownArtist/UnknownAlbum/New.wav");
+
+        // A new recording at the same place is copied.
+        std::fs::write(&new, wav(&samples[1..], None)).unwrap();
+        assert_eq!(export(&mut ctx)["audio_copied"], 1);
+
+        // Syncing exports the same playlists again; a stick nobody synced
+        // is left alone and says why.
+        run(
+            &mut ctx,
+            "update_tracks",
+            json!({ "ids": [ids[0]], "title": "Renamed" }),
+        );
+        let synced = run(&mut ctx, "sync_usb_sticks", json!({ "path": stick }));
+        assert_eq!(synced["sticks"][0]["export"]["audio_copied"], 0, "{synced}");
+        let titles: Vec<_> = pdb::read(stick.join("PIONEER/rekordbox/export.pdb"))
+            .unwrap()
+            .tracks
+            .into_iter()
+            .map(|t| t.title)
+            .collect();
+        assert_eq!(titles[0], "Renamed");
+        let blank = tmp.path().join("BLANK");
+        std::fs::create_dir_all(&blank).unwrap();
+        let skipped = run(&mut ctx, "sync_usb_sticks", json!({ "path": blank }));
+        assert!(
+            skipped["sticks"][0]["skipped"]
+                .as_str()
+                .unwrap()
+                .contains("export to it once")
+        );
     }
 }

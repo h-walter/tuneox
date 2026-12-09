@@ -73,7 +73,7 @@ impl Command for ListDevices {
 }
 
 /// Where removable drives get mounted.
-fn mount_points() -> Vec<PathBuf> {
+pub(crate) fn mount_points() -> Vec<PathBuf> {
     let roots: Vec<PathBuf> = if cfg!(target_os = "macos") {
         vec!["/Volumes".into()]
     } else if cfg!(windows) {

@@ -7,11 +7,14 @@
 //! ponytail: files are identified by size and the source's modification
 //! time, not a content hash; hash them if two Macs ever share a stick.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
+use tuneox_core::PlaylistId;
 use tuneox_pioneer::pdb;
 
 use crate::Result;
@@ -32,6 +35,19 @@ pub(crate) struct Manifest {
     /// Playlists and folders written, by their ID on the stick.
     #[serde(default)]
     pub playlists: BTreeMap<u32, String>,
+    /// What was exported, so `sync_usb_sticks` can export it again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync: Option<Selection>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Selection {
+    /// The library it came from: a stick another library exported to isn't
+    /// synced from this one.
+    pub library: String,
+    /// The library's playlists that were exported; `None` for all of them.
+    pub playlist_ids: Option<Vec<PlaylistId>>,
+    pub newer_players: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -40,6 +56,11 @@ pub(crate) struct Written {
     /// For audio: the file on this computer it's a copy of.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<Source>,
+    /// For analysis and artwork: a hash of the bytes written, so the next
+    /// export knows they're unchanged without reading them back (a cold
+    /// stick reads slowly).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hash: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -66,9 +87,10 @@ pub(crate) fn write(root: &Path, manifest: &Manifest) -> Result<()> {
 }
 
 /// Copies audio to `dest` on the stick unless what's there is already a copy
-/// of it: the same source, unchanged, per the last export's record; or, for
-/// a file that record doesn't list, a file of the same size. Returns the
-/// bytes copied (none if skipped) and the record for the new manifest.
+/// of it: the same source, unchanged, per the last export's record; or the
+/// same audio, whatever its tags say (players read tags from the stick's
+/// library, not the file). Returns the bytes copied (none if skipped) and
+/// the record for the new manifest.
 pub(crate) fn copy_audio(
     from: &Path,
     root: &Path,
@@ -87,30 +109,191 @@ pub(crate) fn copy_audio(
     };
     let to = on_stick(root, dest);
     let on_stick_size = std::fs::metadata(&to).ok().map(|m| m.len());
-    let current = match before {
-        Some(w) => w.from.as_ref() == Some(&source) && on_stick_size == Some(w.size),
-        None => on_stick_size == Some(source.size),
+    let current = match (before, on_stick_size) {
+        (Some(w), Some(size)) if w.from.as_ref() == Some(&source) && size == w.size => true,
+        (_, Some(_)) => same_audio(from, &to),
+        (_, None) => false,
     };
-    let copied = if current {
-        None
-    } else {
-        std::fs::create_dir_all(to.parent().unwrap())?;
-        let tmp = to.with_extension("tuneox-partial");
-        std::fs::copy(from, &tmp)?;
-        std::fs::rename(&tmp, &to)?;
-        Some(source.size)
+    let (copied, size) = match on_stick_size.filter(|_| current) {
+        Some(size) => (None, size),
+        None => {
+            std::fs::create_dir_all(to.parent().unwrap())?;
+            let tmp = to.with_extension("tuneox-partial");
+            std::fs::copy(from, &tmp)?;
+            std::fs::rename(&tmp, &to)?;
+            (Some(source.size), source.size)
+        }
     };
     let written = Written {
-        size: source.size,
+        size,
         from: Some(source),
+        hash: None,
     };
     Ok((copied, written))
 }
 
-/// The record for a file just written to the stick, if it's there.
-pub(crate) fn written(root: &Path, stored: &str) -> Option<Written> {
-    let size = std::fs::metadata(on_stick(root, stored)).ok()?.len();
-    Some(Written { size, from: None })
+/// Where a file's audio is, as (offset, length): what's left with tags and
+/// other metadata set aside, so a copy whose tags or cover were edited is
+/// still the same audio. A format this doesn't know is all audio.
+fn audio_range(path: &Path) -> Option<(u64, u64)> {
+    let mut f = File::open(path).ok()?;
+    let len = f.metadata().ok()?.len();
+    let mut head = [0u8; 12];
+    f.read_exact(&mut head).ok()?;
+    // RIFF and AIFF: the one chunk that holds the samples.
+    let chunk = |f: &mut File, big_endian: bool, want: &[u8; 4]| {
+        let mut at = 12;
+        while at + 8 <= len {
+            let mut h = [0u8; 8];
+            f.seek(SeekFrom::Start(at)).ok()?;
+            f.read_exact(&mut h).ok()?;
+            let size = [h[4], h[5], h[6], h[7]];
+            let size = if big_endian {
+                u32::from_be_bytes(size)
+            } else {
+                u32::from_le_bytes(size)
+            } as u64;
+            if &h[..4] == want {
+                return Some((at + 8, size.min(len - at - 8)));
+            }
+            at += 8 + size + (size & 1);
+        }
+        None
+    };
+    match (&head[..4], &head[8..]) {
+        (b"RIFF" | b"RF64", b"WAVE") => chunk(&mut f, false, b"data"),
+        (b"FORM", b"AIFF" | b"AIFC") => chunk(&mut f, true, b"SSND"),
+        _ => {
+            // MP3, FLAC and the rest: an ID3v2 tag in front, FLAC's
+            // metadata blocks (where its cover is), an ID3v1 tag at the end.
+            let mut start = 0;
+            if &head[..3] == b"ID3" {
+                let size = head[6..10]
+                    .iter()
+                    .fold(0u64, |n, &b| n << 7 | (b & 0x7f) as u64);
+                start = 10 + size + if head[5] & 0x10 != 0 { 10 } else { 0 };
+            }
+            let mut block = [0u8; 4];
+            f.seek(SeekFrom::Start(start)).ok()?;
+            if f.read_exact(&mut block).is_ok() && &block == b"fLaC" {
+                start += 4;
+                loop {
+                    f.seek(SeekFrom::Start(start)).ok()?;
+                    f.read_exact(&mut block).ok()?;
+                    start += 4 + u32::from_be_bytes([0, block[1], block[2], block[3]]) as u64;
+                    if block[0] & 0x80 != 0 {
+                        break;
+                    }
+                }
+            }
+            let mut end = len;
+            let mut tag = [0u8; 3];
+            if len >= 128
+                && f.seek(SeekFrom::Start(len - 128)).is_ok()
+                && f.read_exact(&mut tag).is_ok()
+                && &tag == b"TAG"
+            {
+                end -= 128;
+            }
+            (start <= end).then(|| (start, end - start))
+        }
+    }
+}
+
+/// The length of a file's audio, tags aside.
+pub(crate) fn audio_len(path: &Path) -> Option<u64> {
+    audio_range(path).map(|(_, len)| len)
+}
+
+/// Whether two files hold the same audio, tags aside: the same length, and
+/// the same bytes at nine places through it.
+///
+/// ponytail: sampled rather than hashed, so a slow stick isn't read end to
+/// end; two different recordings of exactly the same length and the same
+/// bytes at all nine places would pass. Hash in full if that ever happens.
+pub(crate) fn same_audio(a: &Path, b: &Path) -> bool {
+    const BLOCK: u64 = 64 * 1024;
+    let (Some((at_a, len)), Some((at_b, len_b))) = (audio_range(a), audio_range(b)) else {
+        return false;
+    };
+    let (Ok(mut fa), Ok(mut fb)) = (File::open(a), File::open(b)) else {
+        return false;
+    };
+    let n = BLOCK.min(len) as usize;
+    let (mut ba, mut bb) = (vec![0; n], vec![0; n]);
+    len == len_b
+        && (0..=8).all(|i| {
+            let off = (len - n as u64) * i / 8;
+            fa.seek(SeekFrom::Start(at_a + off)).is_ok()
+                && fb.seek(SeekFrom::Start(at_b + off)).is_ok()
+                && fa.read_exact(&mut ba).is_ok()
+                && fb.read_exact(&mut bb).is_ok()
+                && ba == bb
+        })
+}
+
+/// The audio files under a stick's `/Contents`, by the length of their
+/// audio, as paths stored on the stick: where to look for a copy before
+/// copying a track there.
+pub(crate) fn audio_on_stick(root: &Path) -> HashMap<u64, Vec<String>> {
+    fn walk(dir: &Path, root: &Path, found: &mut HashMap<u64, Vec<String>>) {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with("._") || name.ends_with(".tuneox-partial") {
+                continue;
+            }
+            if path.is_dir() {
+                walk(&path, root, found);
+            } else if let (Some(len), Ok(rel)) = (audio_len(&path), path.strip_prefix(root)) {
+                let parts: Vec<_> = rel.iter().map(|p| p.to_string_lossy()).collect();
+                found
+                    .entry(len)
+                    .or_default()
+                    .push(format!("/{}", parts.join("/")));
+            }
+        }
+    }
+    let mut found = HashMap::new();
+    walk(&root.join("Contents"), root, &mut found);
+    found
+}
+
+/// Writes a small file (analysis, artwork) to the stick unless it already
+/// holds these bytes: per the last export's record when there is one, else
+/// by reading it. Returns the record for the new manifest.
+pub(crate) fn write_small(
+    root: &Path,
+    stored: &str,
+    bytes: &[u8],
+    before: Option<&Manifest>,
+) -> Result<Written> {
+    let path = on_stick(root, stored);
+    let size = bytes.len() as u64;
+    let hash = fnv(bytes);
+    let on_stick_size = std::fs::metadata(&path).ok().map(|m| m.len());
+    let same = match before.and_then(|m| m.files.get(stored)) {
+        Some(w) if w.hash.is_some() => {
+            w.hash == Some(hash) && w.size == size && on_stick_size == Some(size)
+        }
+        _ => on_stick_size == Some(size) && std::fs::read(&path).is_ok_and(|b| b == bytes),
+    };
+    if !same {
+        std::fs::create_dir_all(path.parent().unwrap())?;
+        write_atomic(&path, bytes)?;
+    }
+    Ok(Written {
+        size,
+        from: None,
+        hash: Some(hash),
+    })
+}
+
+/// 64-bit FNV-1a: stable across builds, unlike std's hasher.
+fn fnv(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf29ce484222325, |h, &b| {
+        (h ^ b as u64).wrapping_mul(0x100000001b3)
+    })
 }
 
 /// Removes files an earlier export wrote that this one doesn't list, as long

@@ -3,6 +3,7 @@ import {
   api,
   loadAllTracks,
   onLibraryChanged,
+  onStickSynced,
   onProgress,
   run,
   type Device,
@@ -33,6 +34,7 @@ import { TrackTable } from "./components/TrackTable";
 import { TrackDetail } from "./components/TrackDetail";
 import { DualPlayer } from "./components/decks/DualPlayer";
 import { ExportDialog } from "./components/ExportDialog";
+import { describeBusy, stickName, useBusy } from "./busy";
 import { AiPanel } from "./components/AiPanel";
 import { ReviewDialog } from "./components/ReviewDialog";
 import { Splitter } from "./components/Splitter";
@@ -108,6 +110,14 @@ export default function App() {
   }, [refreshStaged]);
   // Bumped after an export so an open stick is read again.
   const [stickVersion, setStickVersion] = useState(0);
+  const busy = useBusy();
+  // The app updated a stick after an edit: show the stick as it is now.
+  useEffect(() => {
+    const off = onStickSynced(() => setStickVersion((v) => v + 1));
+    return () => {
+      off.then((f) => f());
+    };
+  }, []);
   const decks = useSettings();
   useDeckEngine();
   useDeckKeys();
@@ -1108,6 +1118,11 @@ export default function App() {
               : "Loading…"
             : `${items.length.toLocaleString()} ${items.length === 1 ? "track" : "tracks"}`}
         </div>
+        {busy && (
+          <div className="toolbar-busy" title="TuneOx carries on while this runs. Loading tracks from that stick is slow until it's done.">
+            <span className="spinner" aria-hidden /> {describeBusy(busy)}
+          </div>
+        )}
         <button
           className={`toolbar-ai${aiOpen ? " on" : ""}`}
           onClick={() =>
@@ -1431,8 +1446,9 @@ export default function App() {
           playlists={playlists}
           initialPath={view.kind === "device" ? view.path : null}
           onClose={() => setExporting(false)}
-          onDone={(_, report) => {
+          onDone={(path, report) => {
             setStickVersion((v) => v + 1);
+            toast(`Exported to ${stickName(path)} · ${report.tracks.toLocaleString()} tracks`);
             if (report.history_plays > 0) load(); // new history, play counts
           }}
         />

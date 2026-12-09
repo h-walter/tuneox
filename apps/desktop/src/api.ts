@@ -335,6 +335,26 @@ export function onProgress(
   );
 }
 
+/** A background job writing to a stick (an export, a sync). */
+export interface Busy {
+  command: string;
+  /** The stick's mount path, when the job is for one stick. */
+  path: string | null;
+  stage: string;
+  done: number;
+  total: number;
+}
+
+/** A background job started or moved on (`null`: it finished). */
+export function onBusy(handler: (busy: Busy | null) => void): Promise<UnlistenFn> {
+  return listen<Busy | null>("tuneox://busy", (event) => handler(event.payload));
+}
+
+/** The app brought a stick up to date with the library after an edit. */
+export function onStickSynced(handler: (path: string) => void): Promise<UnlistenFn> {
+  return listen<{ path: string }>("tuneox://stick-synced", (event) => handler(event.payload.path));
+}
+
 /** A command from the CLI or an MCP client changed the library. */
 export function onLibraryChanged(handler: (command: string) => void): Promise<UnlistenFn> {
   return listen<{ command: string }>("tuneox://library-changed", (event) => handler(event.payload.command));
