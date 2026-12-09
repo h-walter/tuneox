@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- No App Nap: in the background TuneOx still plays audio and keeps
+	     plugged-in sticks in sync after edits, and App Nap delayed those
+	     syncs by a minute or more. -->
+	<key>NSAppSleepDisabled</key>
+	<true/>
+</dict>
+</plist>
