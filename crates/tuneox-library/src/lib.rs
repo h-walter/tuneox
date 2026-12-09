@@ -416,7 +416,11 @@ impl Library {
 
     pub fn search(&self, query: &SearchQuery) -> Result<Vec<Track>> {
         let mut from = "track".to_string();
-        let mut conditions: Vec<String> = vec!["track.trashed_at IS NULL".to_string()];
+        // The collection only: not trashed, and not a stick track kept just
+        // so a deck can load it.
+        let mut conditions = vec![format!(
+            "track.id IN (SELECT id FROM track WHERE {IN_COLLECTION})"
+        )];
         let mut args: Vec<Box<dyn ToSql>> = Vec::new();
         let mut order = "track.artist COLLATE NOCASE, track.title COLLATE NOCASE";
 
