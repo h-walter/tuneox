@@ -15,6 +15,7 @@ path = "src/main.rs"
 [dependencies]
 clap.workspace = true
 serde_json.workspace = true
+tuneox-agent.workspace = true
 tuneox-commands.workspace = true
 tuneox-library.workspace = true
 tuneox-mcp.workspace = true

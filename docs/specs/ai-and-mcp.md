@@ -15,7 +15,8 @@ The list below is long on purpose. Mark each item **yes / later / no**, and the 
 - ❌ **The app and the agent don't share a live library.** The desktop and `tuneox mcp` each open the database file. Changes an agent makes don't show in the app until it reopens, and two writers can collide. `docs/architecture.md` already plans for the app to own the library and serve commands on a local socket (checklist I12). Most of what follows depends on this.
 - ❌ **No library-wide undo** (I11). Stick edits can be undone, library edits can't. An agent that edits 500 tracks has to be undoable in one step.
 - ❌ **TuneOx can't write into audio files.** `update_tracks` changes the library only. Artwork can be read (`get_artwork`) but not set, and USB export doesn't write artwork yet (`artwork_path: None`), so players show none.
-- **TuneOx stays offline** (decided 2026-12-09, decision 6). An agent outside TuneOx (Claude Desktop, Claude Code) does the looking up and downloading, and hands TuneOx files on disk. TuneOx only needs internet access for the AI panel, decided when the panel is built.
+- **TuneOx stays offline** (decided 2026-12-09, decision 6). An agent outside TuneOx (Claude Desktop, Claude Code) does the looking up and downloading, and hands TuneOx files on disk. TuneOx only goes online for the AI panel: Claude's API, and images the panel's agent found.
+- 🟡 **The AI panel's agent runs in the core** (`crates/tuneox-agent`, checklist AI04): every command is a tool, plus web search and fetch and `download_image`. `tuneox agent "…"` runs it from the command line; the panel in the app comes next.
 
 ## Three ways in
 
@@ -44,7 +45,7 @@ Settings gets a **Connect to Claude** section: one button each for Claude Deskto
 - It knows what you're looking at: the open playlist or stick and the selected tracks go in with each message, so "fix the artwork on these" works.
 - Recipe buttons for common jobs: *Find missing artwork*, *Clean up tags*, *Find duplicates*, *Prep a gig*, *What did I play last weekend?*
 - Results can land in the track list. "Show me tracks over 128 BPM I haven't played this year" opens a temporary view the agent filled, which you can keep as a playlist.
-- A running cost line for the chat (tokens and dollars), with a budget per job.
+- A running cost line for the chat (tokens and dollars). No budget (decision 8).
 
 **How changes are approved** (this follows the commands' effects)
 
@@ -54,7 +55,7 @@ Settings gets a **Connect to Claude** section: one button each for Claude Deskto
 | Edit (library) | Collected into a **change set**: a table of before and after (tags, artwork thumbnails, playlist changes). Apply all, apply some, or discard. Applying is one undo step. An "apply without asking" switch per chat for trusted jobs. |
 | Writes to audio files (tags, artwork) | Decided: allowed. Always in a change set, with a backup of each file's old tags and artwork kept for undo. Only the tag section changes, never the audio. |
 | Destructive, device writes (empty trash, export to a stick) | Always asks, every time. |
-| Downloads | Only from the agent's searches and sites on an allow list (decision 6). Images are checked before they're kept. |
+| Downloads | The agent's download tool fetches images it found (any site, decision 6); they're checked before they're kept. |
 | Playback | Allowed only when you've switched on "agent may control the decks". |
 
 Every applied change set goes in an **agent log** (what, when, which chat), and each one can be undone.
@@ -260,12 +261,12 @@ A rekordbox MCP server is already installed here (reklawdbox). Several of its to
 ## Decisions to make
 
 1. **Which items above:** mark each yes, later or no.
-2. **AI provider:** Claude only (Opus 5.5 by default), or also other providers and local models (Ollama)? Claude only is far less to build and test.
+2. **AI provider:** **Decided (2026-12-09):** Claude now (Opus 5.5 by default, Sonnet and Haiku in a picker), with the agent loop kept behind one interface so another provider can be added later.
 3. **Writing into audio files:** **Decided:** yes. Tags and artwork go into the files themselves (the tag section only; the audio is never touched), so every app sees them. Each file's old tags and artwork are backed up first, and undo puts them back (AI01). Needs a tag-writing library (for example `lofty`).
-4. **Approvals:** **Decided:** undo and a backup for every agent change (AI01). **Still open:** should the panel always show a change set before applying, or may you switch on "apply without asking" for a chat? With undo in place, either is safe.
-5. **Who runs the agent:** in the app's core (recommended: key in the Keychain, the same agent from the CLI), or in the web view with Anthropic's TypeScript SDK (quicker to start, but the key lives in the UI)?
-6. **Downloads:** **Decided:** TuneOx doesn't download. An outside agent fetches images and hands TuneOx files on disk. Whether the AI panel may fetch is decided when the panel is built.
+4. **Approvals:** **Decided:** undo and a backup for every agent change (AI01). **Decided (2026-12-09):** edits are staged for review by default, and a chat can switch on "apply without asking". Destructive and stick writes still always ask.
+5. **Who runs the agent:** **Decided (2026-12-09):** the app's core, with the key in the Keychain; `tuneox agent` runs the same agent from the CLI.
+6. **Downloads:** **Decided:** TuneOx doesn't download. An outside agent fetches images and hands TuneOx files on disk. In the panel (decided 2026-12-09) the agent finds an image and asks for it by URL; since the panel's agent runs inside TuneOx, its download tool fetches that URL (any site), checks the image and hands it to `set_artwork`.
 7. **HTTP MCP:** build it, and off or on by default?
-8. **Costs:** a default budget per job, and a monthly warning?
+8. **Costs:** **Decided (2026-12-09):** a running cost line per chat, no budget or limit.
 9. **Agent evals:** run them in CI with the API key secret (costs a little per run), or only by hand?
 10. **What first:** **Decided:** the foundations first, then the artwork job (AI02).

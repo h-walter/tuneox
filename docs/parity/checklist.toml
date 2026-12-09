@@ -1096,6 +1096,16 @@ tests = ["artwork_goes_into_the_file_and_undo_puts_the_old_one_back", "covers_go
 manual = ["On a copy of a library, an agent adds artwork to tracks without any; low-confidence matches are flagged; undo removes it all", "After export, the artwork shows on an XDJ-RX3"]
 notes = "Decided 2026-12-09: after the foundations (I11, I12, AI01, AI03, L07). TuneOx stays offline: the agent downloads images and hands TuneOx files (decided 2026-12-09). Artwork is written into the audio files (decided 2026-12-09), backed up first. Done: find_tracks_without_artwork (grouped by album), set_artwork (stageable for review), the app refreshes shown artwork. USB export writes each distinct cover once as rekordbox does (PIONEER/Artwork/00001/aN.jpg 80 px, aN_m.jpg 240 px) and links it in export.pdb (table 13, track 0x1c) and OneLibrary (image table); tracks added by stick playlist edits get none yet. Review screen done: a 'Review changes' button and toast when an agent stages a set; each step with its note and a 'not sure' flag, proposed artwork next to each track's current one, untick steps or tracks, Apply (one undo) or Discard. Still needs a check on an XDJ-RX3. Steps in docs/specs/ai-and-mcp.md, Example job."
 
+[[item]]
+id = "AI04"
+area = "AI"
+feature = "AI panel: chat with Claude inside TuneOx, using every command as a tool, with edits reviewed as change sets"
+rekordbox = "n/a (TuneOx automation requirement)"
+priority = "P1"
+tests = ["reads_run_edits_are_staged_and_risky_commands_ask", "apply_without_asking_runs_edits"]
+manual = ["`tuneox agent --set-key`, then `tuneox agent \"find tracks without artwork and add covers\"` on a copy of a library: covers are staged, the Review screen shows them, Apply writes them"]
+notes = "Decided 2026-12-09: Claude now (Opus 5.5 default), other providers later behind the same loop; edits staged for review unless a chat switches on apply without asking; stick writes and empty_trash always ask; the agent may download images it finds (download_image, any site, JPEG/PNG up to 20 MB); a cost line, no budget. Done: the agent loop in crates/tuneox-agent (streaming Messages API, web search and fetch, prompt caching, key in the Keychain) and `tuneox agent`. Next: the panel in the app (chat, tool lines, cost line, recipes, what you're looking at sent along)."
+
 # ───────────────────────── Controllers and DVS ─────────────────────────
 
 [[item]]

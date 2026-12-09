@@ -1,0 +1,17 @@
+[package]
+name = "tuneox-agent"
+description = "TuneOx's AI agent: Claude with the command registry as its tools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish = false
+
+[dependencies]
+serde_json.workspace = true
+tuneox-commands.workspace = true
+ureq = { version = "3", features = ["json"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"

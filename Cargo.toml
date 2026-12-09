@@ -15,6 +15,7 @@ tuneox-pioneer = { path = "crates/tuneox-pioneer" }
 tuneox-library = { path = "crates/tuneox-library" }
 tuneox-commands = { path = "crates/tuneox-commands" }
 tuneox-mcp = { path = "crates/tuneox-mcp" }
+tuneox-agent = { path = "crates/tuneox-agent" }
 tuneox-audio = { path = "crates/tuneox-audio" }
 
 base64 = "0.22"
