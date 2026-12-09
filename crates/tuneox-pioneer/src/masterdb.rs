@@ -262,20 +262,21 @@ impl MasterDb {
 }
 
 /// `djmdCue.Kind` to a hot cue slot (0 = A). 0 is a memory cue; hot cues
-/// A–C are 1–3 and D–H are 5–9. Kind 4 is a loop without a hot cue slot,
+/// A–C are 1–3 and D–P are 5–17. Kind 4 is a loop without a hot cue slot,
 /// which rekordbox exports as a memory loop (see
-/// `research/rekordbox-masterdb.md`).
+/// `research/rekordbox-masterdb.md`; I–P from rekordbox 7.3's index→kind
+/// conversion in `research/rekordbox-7.3-cue-audit.md`).
 pub fn hot_cue_slot(kind: i64) -> Option<u8> {
     match kind {
         1..=3 => Some(kind as u8 - 1),
-        5..=9 => Some(kind as u8 - 2),
+        5..=17 => Some(kind as u8 - 2),
         _ => None,
     }
 }
 
 /// Whether TuneOx knows what a `djmdCue.Kind` value means.
 pub fn is_known_cue_kind(kind: i64) -> bool {
-    (0..=9).contains(&kind)
+    (0..=17).contains(&kind)
 }
 
 /// `djmdMixerParam.GainHigh`/`GainLow` hold the two 16-bit halves of a
@@ -330,26 +331,17 @@ mod tests {
 
     #[test]
     fn maps_cue_kinds_to_slots() {
-        let slots: Vec<_> = (0..=10).map(hot_cue_slot).collect();
-        assert_eq!(
-            slots,
-            [
-                None,
-                Some(0),
-                Some(1),
-                Some(2),
-                None,
-                Some(3),
-                Some(4),
-                Some(5),
-                Some(6),
-                Some(7),
-                None
-            ]
-        );
+        let slots: Vec<_> = (0..=18).map(hot_cue_slot).collect();
+        let expected: Vec<Option<u8>> = [None, Some(0), Some(1), Some(2), None]
+            .into_iter()
+            .chain((3..=15).map(Some))
+            .chain([None])
+            .collect();
+        assert_eq!(slots, expected, "A–C = 1–3, D–P = 5–17");
         assert!(is_known_cue_kind(4));
-        assert!(is_known_cue_kind(9));
-        assert!(!is_known_cue_kind(10));
+        assert!(is_known_cue_kind(17));
+        assert!(!is_known_cue_kind(18));
+        assert!(!is_known_cue_kind(101));
     }
 
     #[test]

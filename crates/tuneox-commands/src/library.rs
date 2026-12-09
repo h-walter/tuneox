@@ -136,7 +136,7 @@ pub struct GetTrackInput {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct GetTrackOutput {
     pub track: Track,
-    /// Memory cues first, then hot cues A–H.
+    /// Memory cues first, then hot cues A–P.
     pub cues: Vec<Cue>,
     pub beat_grid: Option<GridSummary>,
 }

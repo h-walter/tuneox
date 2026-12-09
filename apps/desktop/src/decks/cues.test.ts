@@ -12,6 +12,7 @@ function deck(): DeckState {
       { slot: 0, start_us: 1_000_000, end_us: null, color: 22, comment: "drop" },
       { slot: 2, start_us: 3_000_000, end_us: 4_000_000, color: null, comment: null },
       { slot: 3, start_us: 5_000_000, end_us: null, color: null, comment: "" },
+      { slot: 15, start_us: 7_000_000, end_us: null, color: null, comment: "out" },
     ],
     memory_cues: [
       { index: 0, start_us: 2_000_000, end_us: null, color: null, comment: null },
@@ -24,12 +25,16 @@ function deck(): DeckState {
 describe("cues from the deck state", () => {
   test("hot cues take their own colour, else the slot or hot loop default", () => {
     const slots = hotCues(deck());
-    expect(slots.length).toBe(8);
+    expect(slots.length).toBe(16);
+    expect(String.fromCharCode(65 + slots.length - 1)).toBe("P"); // pads A–P
     expect(slots[0]).toEqual({ id: 0, start_us: 1_000_000, end_us: null, color: HOT_CUE_PALETTE[22], comment: "drop" });
     expect(slots[1]).toBeNull();
     expect(slots[2]?.color).toBe("#FF8C00"); // COLORFUL hot loop
     expect(slots[3]?.color).toBe("#AA72FF"); // COLORFUL slot D
     expect(slots[3]?.comment).toBeNull();
+    // Pads I–P repeat A–H's default colours (rekordbox 7.3).
+    expect(slots[15]?.color).toBe("#C3AF04"); // as slot H
+    expect(slots[15]?.comment).toBe("out");
   });
 
   test("memory cues: palette colour or red", () => {
@@ -46,7 +51,7 @@ describe("cues from the deck state", () => {
   });
 
   test("optimistic deletes", () => {
-    expect(withoutHotCue(deck(), 2).hot_cues.map((c) => c.slot)).toEqual([0, 3]);
+    expect(withoutHotCue(deck(), 2).hot_cues.map((c) => c.slot)).toEqual([0, 3, 15]);
     const { memory_cues } = withoutMemoryCue(deck(), 0);
     expect(memory_cues.map((c) => [c.index, c.start_us])).toEqual([
       [0, 6_000_000],

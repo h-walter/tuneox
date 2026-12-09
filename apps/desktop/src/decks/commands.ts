@@ -36,6 +36,15 @@ export interface MixerInput {
 
 const deck = (name: string) => (d: DeckId) => run<DeckState>(name, { deck: d });
 
+/** Which cue an edit is for: a hot cue's slot, or a memory cue's start. */
+export type CueTarget = { hot_cue: number } | { start_us: number };
+
+/** A cue edit's result: the cue(s) as they were, for undo. */
+export interface CueEdit {
+  previous: { color: number | null; comment: string | null }[];
+  decks: number[];
+}
+
 /** A beat grid edit's result: the grid now and the one it replaced (for undo). */
 export interface GridEdit {
   track_id: number;
@@ -95,6 +104,10 @@ export const commands = {
   gridDouble: (d: DeckId) => run<GridEdit>("grid_double", { deck: d }),
   gridHalve: (d: DeckId) => run<GridEdit>("grid_halve", { deck: d }),
   setBeatGrid: (trackId: number, beats: Beat[]) => run<{ decks: number[] }>("set_beat_grid", { track_id: trackId, beats }),
+  setCueColor: (trackId: number, target: CueTarget, color: number | null) =>
+    run<CueEdit>("set_cue_color", { track_id: trackId, ...target, color }),
+  setCueComment: (trackId: number, target: CueTarget, comment: string | null) =>
+    run<CueEdit>("set_cue_comment", { track_id: trackId, ...target, comment }),
 };
 
 export function onDeckEvent(handler: (event: DeckEvent) => void): Promise<UnlistenFn> {

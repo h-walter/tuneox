@@ -4,7 +4,7 @@
 // show as toasts; nothing waits on the engine.
 
 import { positionAt, tempoFactor } from "./clock";
-import { commands, type GridEdit, type MixerInput } from "./commands";
+import { commands, type CueTarget, type GridEdit, type MixerInput } from "./commands";
 import { memoryCueAt, withoutHotCue, withoutMemoryCue } from "./cues";
 import { FINE_JUMP_US, LOOP_SIZES, TAP_RESET_MS, jumpBeats, tapBpm } from "./grid";
 import { settings, ZOOM_SPANS, DEFAULT_ZOOM, type QuantizeValue, type SyncPhase } from "./settings";
@@ -383,6 +383,37 @@ export function applyPlayerSettings(status: { quantize_beats: number; sync_phase
   });
   if (status.quantize_beats !== s.quantizeBeats) commands.quantizeValue(s.quantizeBeats).catch(toast);
   if (status.sync_phase !== s.syncPhase) commands.syncPhase(s.syncPhase).catch(toast);
+}
+
+// ── Cue colours and names ───────────────────────────────────────────────────
+
+/** Sets the colour (palette index, null = the slot's default) of a cue on
+ *  `deck`'s track; Undo puts the old one back. */
+export function cueColor(deck: DeckId, target: CueTarget, color: number | null): void {
+  const track = store.deck(deck).track_id;
+  if (track == null) return;
+  commands
+    .setCueColor(track, target, color)
+    .then((r) => {
+      refreshDecks();
+      const old = r.previous[0]?.color ?? null;
+      pushUndo("Cue colour changed", () => commands.setCueColor(track, target, old).then(refreshDecks));
+    })
+    .catch(toast);
+}
+
+/** Names a cue on `deck`'s track (empty removes the name); Undo restores it. */
+export function cueComment(deck: DeckId, target: CueTarget, comment: string): void {
+  const track = store.deck(deck).track_id;
+  if (track == null) return;
+  commands
+    .setCueComment(track, target, comment.trim() || null)
+    .then((r) => {
+      refreshDecks();
+      const old = r.previous[0]?.comment ?? null;
+      pushUndo("Cue renamed", () => commands.setCueComment(track, target, old).then(refreshDecks));
+    })
+    .catch(toast);
 }
 
 // ── Beat grid edits ─────────────────────────────────────────────────────────

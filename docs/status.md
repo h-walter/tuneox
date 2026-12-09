@@ -111,7 +111,7 @@ Shipping: [releasing.md](releasing.md) covers updating your installed app from t
 - A cue edit on one deck (hot cue store/delete, MEMORY set/delete) now also goes to the other deck when it holds the same track (I04). Audit findings: Cyclic playlist parents and stale analysis need explicit handling. See the audit for evidence and reproduction criteria.
 - Import now copies `master.db` together with `master.db-wal` (retrying if a checkpoint rewrites the main file mid-copy), so changes rekordbox committed but hasn't checkpointed are imported (`import_sees_committed_wal_changes`). Not yet checked against a live rekordbox 7.3 library.
 - A rejected mixer command puts the engine's last reported value back on screen, keeping any newer queued changes (I06). Deck commands already undo their optimistic patch on failure.
-- rekordbox 7.3's Performance UI exposes hot cues A–P; TuneOx engine/UI are limited to A–H. Static index conversion supports candidate I–P kinds 10–17, which the importer currently exposes as memory cues with raw kind retained. Disposable DB/export verification and public-import runtime tests remain open.
+- Hot cues A–P (C02/M02): the engine and cue panel have 16 pads; rekordbox kinds 10–17 import as I–P, and schema 15 converts cues already imported as memory cues. Cue colours and names can be edited (C04, `set_cue_color`/`set_cue_comment`). Still open: checking I–P against a library where rekordbox set them.
 
 ## Decision log
 

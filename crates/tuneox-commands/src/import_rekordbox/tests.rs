@@ -84,6 +84,8 @@ fn rekordbox_dir(root: &Path) -> std::path::PathBuf {
            ('1', 4, 280000, 287619, 0, NULL, 0),
            ('1', 0, 16, -1, 0, NULL, 0),
            ('1', 2, 15263, -1, 0, NULL, 1),
+           ('1', 10, 60000, -1, 0, 'Build', 0),
+           ('1', 17, 90000, 94000, 0, NULL, 0),
            ('4', 1, 999, -1, 0, NULL, 0);
          -- Track 1's Auto Gain: 0.5 as float32 (0x3F000000) split in halves.
          INSERT INTO djmdMixerParam VALUES ('1', 16128, 0, 0);"
@@ -133,7 +135,7 @@ fn imports_a_rekordbox_library() {
     assert_eq!(report.beat_grids, 1);
     assert_eq!(
         report.cues,
-        3 + 1,
+        5 + 1,
         "deleted cues skipped; the duplicate's cue dropped"
     );
     assert!(
@@ -202,7 +204,14 @@ fn imports_a_rekordbox_library() {
             (None, 280_000, Some(287_619)),
             (Some('A'), 24, None),
             (Some('D'), 45_739, None),
+            (Some('I'), 60_000, None),
+            (Some('P'), 90_000, Some(94_000)),
         ]
+    );
+    assert_eq!(
+        cues[4].comment.as_deref(),
+        Some("Build"),
+        "rekordbox 7.3's I–P"
     );
     assert_eq!(cues[3].comment.as_deref(), Some("Drop"));
     assert_eq!(cues[3].color, Some(3));
@@ -238,7 +247,7 @@ fn reimport_updates_and_dry_run_changes_nothing() {
     assert_eq!((again.tracks.created, again.tracks.updated), (0, 2));
     assert_eq!((again.playlists.created, again.playlists.updated), (0, 3));
     let summary = ctx.library.summary().unwrap();
-    assert_eq!((summary.tracks, summary.cues), (2, 4));
+    assert_eq!((summary.tracks, summary.cues), (2, 6));
 }
 
 #[test]
@@ -382,4 +391,29 @@ fn reimport_without_analysis_marks_grid_stale() {
     std::fs::write(&anlz, anlz_with_grid(&[(1, 14000, 24), (2, 14000, 452)])).unwrap();
     assert_eq!(run(&mut ctx, root.path(), &master, false).beat_grids, 1);
     assert_eq!(grid(&mut ctx), (2, false));
+}
+
+#[test]
+fn imports_hot_cues_i_to_p() {
+    let root = tempfile::tempdir().unwrap();
+    let master = rekordbox_dir(root.path());
+    let mut ctx = Context::new(Library::open_in_memory().unwrap(), None);
+    let report = run(&mut ctx, root.path(), &master, false);
+    assert!(report.cues_with_unmapped_kind.is_empty());
+    let id = ctx
+        .library
+        .tracks(0, 10)
+        .unwrap()
+        .into_iter()
+        .find(|t| t.info.title == "Bulletproof")
+        .unwrap()
+        .id;
+    let pads: Vec<_> = ctx
+        .library
+        .cues(id)
+        .unwrap()
+        .iter()
+        .filter_map(|c| c.hot_cue)
+        .collect();
+    assert_eq!(pads, [0, 3, 8, 15], "kinds 10 and 17 are pads I and P");
 }

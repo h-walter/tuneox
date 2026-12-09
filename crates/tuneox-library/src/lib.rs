@@ -10,7 +10,7 @@ use tuneox_core::{
 };
 
 const SCHEMA: &str = include_str!("schema.sql");
-const SCHEMA_VERSION: i64 = 14;
+const SCHEMA_VERSION: i64 = 15;
 
 /// Upgrades from each older schema version: `MIGRATIONS[n]` takes a library
 /// from version n + 1 to n + 2. New libraries get `schema.sql` directly.
@@ -107,6 +107,10 @@ const MIGRATIONS: &[&str] = &[
          after    TEXT NOT NULL    -- JSON: the values it wrote
      );
      CREATE INDEX file_write_edit ON file_write (edit_id);",
+    // 14 → 15: rekordbox hot cues I–P (kinds 10–17) were imported as memory
+    // cues; they become hot cues I–P.
+    "UPDATE cue SET hot_cue = source_kind - 2
+     WHERE hot_cue IS NULL AND source_kind BETWEEN 10 AND 17;",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -497,7 +501,59 @@ impl Library {
         Ok(())
     }
 
-    /// Deletes a track's hot cue in `slot` (0 = A … 7 = H). Returns whether
+    /// Changes a cue's colour (`Some(None)`: the slot's default) and/or
+    /// comment (`Some(None)`: none). `hot_cue` picks a hot cue; without it,
+    /// the memory cues and loops starting at `start_us`. Returns the cues as
+    /// they were, empty if there was no such cue.
+    pub fn edit_cue(
+        &self,
+        track: TrackId,
+        hot_cue: Option<u8>,
+        start_us: i64,
+        color: Option<Option<u8>>,
+        comment: Option<Option<&str>>,
+    ) -> Result<Vec<Cue>> {
+        let tx = self.conn.unchecked_transaction()?;
+        touch(&tx, track)?;
+        let matches = "track_id = ?1 AND (hot_cue = ?2 OR (?2 IS NULL AND hot_cue IS NULL AND start_us = ?3))";
+        let before: Vec<Cue> = tx
+            .prepare(&format!(
+                "SELECT hot_cue, start_us, end_us, color, comment FROM cue WHERE {matches}"
+            ))?
+            .query_map(params![track, hot_cue, start_us], |r| {
+                Ok(Cue {
+                    hot_cue: r.get(0)?,
+                    start_us: r.get(1)?,
+                    end_us: r.get(2)?,
+                    color: r.get(3)?,
+                    comment: r.get(4)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        if !before.is_empty() {
+            tx.execute(
+                &format!(
+                    "UPDATE cue SET color = CASE WHEN ?4 THEN ?5 ELSE color END,
+                         comment = CASE WHEN ?6 THEN ?7 ELSE comment END
+                     WHERE {matches}"
+                ),
+                params![
+                    track,
+                    hot_cue,
+                    start_us,
+                    color.is_some(),
+                    color.flatten(),
+                    comment.is_some(),
+                    comment.flatten().filter(|c| !c.is_empty()),
+                ],
+            )?;
+            mark_cues_edited(&tx, track)?;
+        }
+        tx.commit()?;
+        Ok(before)
+    }
+
+    /// Deletes a track's hot cue in `slot` (0 = A … 15 = P). Returns whether
     /// there was one.
     pub fn delete_hot_cue(&self, track: TrackId, slot: u8) -> Result<bool> {
         let tx = self.conn.unchecked_transaction()?;

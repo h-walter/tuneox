@@ -1,13 +1,16 @@
-// The sub-information panel (research §1.3): HOT CUE A–H (click a stored pad
+// The sub-information panel (research §1.3): HOT CUE A–P (click a stored pad
 // to jump and play, an empty one to store the position) and MEMORY (click to
-// jump and pause). Hovering a row shows ✕, which deletes the cue from the
-// deck and the track. Colours and comments come with the engine's cues.
+// jump and pause). Hovering a row shows ✎ (name and colour) and ✕, which
+// deletes the cue from the deck and the track. Colours and comments come with
+// the engine's cues.
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import * as act from "../../decks/actions";
 import { formatClock } from "../../decks/render/animator";
 import { hotCues, memoryCues } from "../../decks/cues";
 import { useDeck, useSettings } from "../../decks/hooks";
+import { HOT_CUE_PALETTE } from "../../decks/colors";
+import type { CueTarget } from "../../decks/commands";
 import { settings as settingsStore } from "../../decks/settings";
 import type { DeckId } from "../../decks/types";
 
@@ -30,6 +33,64 @@ function DeleteButton({ title, onDelete }: { title: string; onDelete: () => void
   );
 }
 
+function EditButton({ title, onEdit }: { title: string; onEdit: () => void }) {
+  return (
+    <button
+      type="button"
+      tabIndex={-1}
+      className="cue-delete cue-edit-btn"
+      title={title}
+      aria-label={title}
+      onMouseDown={noFocus}
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={onEdit}
+    >
+      ✎
+    </button>
+  );
+}
+
+/** Rekordbox's 62 hot cue colours (palette 1–62), without black and white. */
+const SWATCHES = HOT_CUE_PALETTE.slice(1, 63);
+
+/** Names a cue and picks its colour; Enter or a swatch saves, Esc closes. */
+function CueEditor({ deck, target, comment, onClose }: { deck: DeckId; target: CueTarget; comment: string | null; onClose: () => void }) {
+  const [name, setName] = useState(comment ?? "");
+  const saveName = () => {
+    if (name.trim() !== (comment ?? "")) act.cueComment(deck, target, name);
+  };
+  return (
+    <div className="cue-editor">
+      <input
+        className="cue-name"
+        autoFocus
+        value={name}
+        placeholder="Name"
+        maxLength={64}
+        onChange={(e) => setName(e.target.value)}
+        onBlur={() => {
+          saveName();
+          onClose();
+        }}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === "Enter") e.currentTarget.blur();
+          if (e.key === "Escape") {
+            setName(comment ?? "");
+            onClose();
+          }
+        }}
+      />
+      <div className="swatches" onMouseDown={noFocus}>
+        <button type="button" tabIndex={-1} className="swatch default" title="The pad's default colour" onClick={() => act.cueColor(deck, target, null)} />
+        {SWATCHES.map((color, i) => (
+          <button key={color} type="button" tabIndex={-1} className="swatch" style={{ background: color }} title={`Colour ${i + 1}`} onClick={() => act.cueColor(deck, target, i + 1)} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function CuePanel({ deck }: { deck: DeckId }) {
   const { state } = useDeck(deck);
   const settings = useSettings();
@@ -38,6 +99,8 @@ export function CuePanel({ deck }: { deck: DeckId }) {
   const tab = settings.cueTab[deck - 1];
   const loaded = state.track_id != null;
   const shift = deck === 2 ? "⇧" : "";
+  // The cue being named/coloured: "h<slot>" or "m<start_us>".
+  const [editing, setEditing] = useState<string | null>(null);
   const tabButton = (id: "memory" | "hot", label: string, count: number) => (
     <button type="button" tabIndex={-1} className={tab === id ? "on" : ""} onMouseDown={noFocus} onClick={() => settingsStore.updateDeck("cueTab", deck, id)}>
       {label}
@@ -54,6 +117,13 @@ export function CuePanel({ deck }: { deck: DeckId }) {
         <ul className="cue-list hot">
           {hot.map((cue, slot) => {
             const letter = String.fromCharCode(65 + slot);
+            if (cue && editing === `h${slot}`) {
+              return (
+                <li key={slot} className="cue-item editing">
+                  <CueEditor deck={deck} target={{ hot_cue: slot }} comment={cue.comment} onClose={() => setEditing(null)} />
+                </li>
+              );
+            }
             return (
               <li key={slot} className="cue-item">
                 <button
@@ -83,10 +153,13 @@ export function CuePanel({ deck }: { deck: DeckId }) {
                   )}
                 </button>
                 {cue && (
-                  <DeleteButton
-                    title={`Delete hot cue ${letter}${slot < 3 ? ` (${shift}⌘${slot + 1})` : ""}`}
-                    onDelete={() => act.hotCueDelete(deck, slot)}
-                  />
+                  <>
+                    <EditButton title={`Name or colour hot cue ${letter}`} onEdit={() => setEditing(`h${slot}`)} />
+                    <DeleteButton
+                      title={`Delete hot cue ${letter}${slot < 3 ? ` (${shift}⌘${slot + 1})` : ""}`}
+                      onDelete={() => act.hotCueDelete(deck, slot)}
+                    />
+                  </>
                 )}
               </li>
             );
@@ -95,7 +168,12 @@ export function CuePanel({ deck }: { deck: DeckId }) {
       ) : (
         <ul className="cue-list memory">
           {memory.length === 0 && <li className="cue-empty">{loaded ? `No memory cues. MEMORY (${shift}M) saves one.` : ""}</li>}
-          {memory.map((cue) => (
+          {memory.map((cue) =>
+            editing === `m${cue.start_us}` ? (
+              <li key={cue.id} className="cue-item editing">
+                <CueEditor deck={deck} target={{ start_us: cue.start_us }} comment={cue.comment} onClose={() => setEditing(null)} />
+              </li>
+            ) : (
             <li key={cue.id} className="cue-item">
               <button
                 type="button"
@@ -109,9 +187,11 @@ export function CuePanel({ deck }: { deck: DeckId }) {
                 <span className="cue-time">{formatClock(cue.start_us)}</span>
                 <span className="cue-note">{cue.comment ?? (cue.end_us != null ? loopLabel(cue.start_us, cue.end_us, state.original_bpm) : "")}</span>
               </button>
+              <EditButton title={`Name or colour this memory ${cue.end_us != null ? "loop" : "cue"}`} onEdit={() => setEditing(`m${cue.start_us}`)} />
               <DeleteButton title={`Delete this memory ${cue.end_us != null ? "loop" : "cue"}`} onDelete={() => act.memoryCueDelete(deck, cue.id)} />
             </li>
-          ))}
+            ),
+          )}
         </ul>
       )}
     </div>

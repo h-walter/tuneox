@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 /// of the track.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Cue {
-    /// Hot cue slot, 0 = A … 7 = H. `None` for memory cues.
+    /// Hot cue slot, 0 = A … 15 = P. `None` for memory cues.
     pub hot_cue: Option<u8>,
     pub start_us: i64,
     /// End of the loop in microseconds. `None` for a plain cue point.
@@ -20,7 +20,7 @@ impl Cue {
         self.end_us.is_some()
     }
 
-    /// `A`–`H` for hot cues.
+    /// `A`–`P` for hot cues.
     pub fn hot_cue_letter(&self) -> Option<char> {
         self.hot_cue.map(|slot| (b'A' + slot) as char)
     }

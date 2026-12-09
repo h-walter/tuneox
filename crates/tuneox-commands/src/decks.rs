@@ -144,7 +144,7 @@ fn track_file(ctx: &Context, id: TrackId) -> Result<(TrackInfo, PathBuf)> {
 
 impl Command for DeckLoad {
     const NAME: &'static str = "deck_load";
-    const DESCRIPTION: &'static str = "Loads a library track onto deck 1 or 2 with its beat grid, hot cues (pads A–H) and memory cues. The deck parks at 0:00, paused, with no cue point and no loop; if it was sync master, master passes to the other deck. Returns at once while the file decodes in the background (`loading`); it can play as soon as audio is ready.";
+    const DESCRIPTION: &'static str = "Loads a library track onto deck 1 or 2 with its beat grid, hot cues (pads A–P) and memory cues. The deck parks at 0:00, paused, with no cue point and no loop; if it was sync master, master passes to the other deck. Returns at once while the file decodes in the background (`loading`); it can play as soon as audio is ready.";
     const EFFECT: Effect = Effect::Playback;
     const PLAYER: bool = true;
     type Input = DeckLoadInput;
@@ -218,7 +218,7 @@ pub struct DeckHotCueInput {
 
 impl Command for DeckHotCue {
     const NAME: &'static str = "deck_hot_cue";
-    const DESCRIPTION: &'static str = "A hot cue pad (slot 0 = A … 7 = H). A stored pad jumps there and plays, also from pause (with quantize while playing, keeping the beat phase); a hot loop starts looping. An empty pad stores the current position (snapped with quantize), or the playing loop as a hot loop, and saves it to the track in the library (as rekordbox does). With player_set_hot_cue_gate on, a pad pressed while paused plays only until released.";
+    const DESCRIPTION: &'static str = "A hot cue pad (slot 0 = A … 15 = P). A stored pad jumps there and plays, also from pause (with quantize while playing, keeping the beat phase); a hot loop starts looping. An empty pad stores the current position (snapped with quantize), or the playing loop as a hot loop, and saves it to the track in the library (as rekordbox does). With player_set_hot_cue_gate on, a pad pressed while paused plays only until released.";
     // Pressing an empty pad saves a hot cue to the library.
     const EFFECT: Effect = Effect::Edit;
     const PLAYER: bool = true;
@@ -264,7 +264,7 @@ pub struct DeckHotCueDeleteInput {
 
 impl Command for DeckHotCueDelete {
     const NAME: &'static str = "deck_hot_cue_delete";
-    const DESCRIPTION: &'static str = "Clears a hot cue pad (slot 0 = A … 7 = H) on a deck and deletes that hot cue from the track in the library. An empty pad is left alone.";
+    const DESCRIPTION: &'static str = "Clears a hot cue pad (slot 0 = A … 15 = P) on a deck and deletes that hot cue from the track in the library. An empty pad is left alone.";
     const EFFECT: Effect = Effect::Edit;
     const PLAYER: bool = true;
     type Input = DeckHotCueDeleteInput;
@@ -1123,6 +1123,114 @@ mod tests {
             .iter()
             .map(|c| c["slot"].as_u64().unwrap())
             .collect()
+    }
+
+    #[test]
+    fn cue_colours_and_names_reach_decks_and_undo() {
+        let Fixture {
+            _dir,
+            mut ctx,
+            engine,
+            track,
+            ..
+        } = fixture();
+        let ctx = &mut ctx;
+        for deck in [1, 2] {
+            run(ctx, "deck_load", json!({ "deck": deck, "track_id": track }));
+            engine
+                .wait_until_loaded(deck, Duration::from_secs(10))
+                .unwrap();
+        }
+        let out = run(
+            ctx,
+            "set_cue_color",
+            json!({ "track_id": track, "hot_cue": 0, "color": 5 }),
+        );
+        assert_eq!(out["previous"][0]["color"], Value::Null);
+        assert_eq!(out["decks"], json!([1, 2]));
+        run(
+            ctx,
+            "set_cue_comment",
+            json!({ "track_id": track, "start_us": 1_000_000, "comment": " Intro " }),
+        );
+        for deck in [1, 2] {
+            let state = engine.deck(deck).unwrap();
+            assert_eq!(state.hot_cues[0].color, Some(5), "deck {deck}");
+            let intro = state
+                .memory_cues
+                .iter()
+                .find(|c| c.start_us == 1_000_000)
+                .unwrap();
+            assert_eq!(intro.comment.as_deref(), Some("Intro"));
+        }
+        let cues = ctx.library.cues(track).unwrap();
+        let a = cues.iter().find(|c| c.hot_cue == Some(0)).unwrap();
+        assert_eq!(a.color, Some(5));
+
+        // Library undo, newest first: Intro, then the colour.
+        for _ in 0..2 {
+            assert!(run(ctx, "undo", json!({}))["edit"].is_object());
+        }
+        let cues = ctx.library.cues(track).unwrap();
+        assert_eq!(
+            cues.iter().find(|c| c.hot_cue == Some(0)).unwrap().color,
+            None
+        );
+
+        // A hot cue just stored on a deck can be named at once.
+        run(
+            ctx,
+            "deck_seek",
+            json!({ "deck": 1, "position_us": 8_000_000 }),
+        );
+        run(
+            ctx,
+            "deck_hot_cue",
+            json!({ "deck": 1, "slot": 15, "action": "press" }),
+        );
+        run(
+            ctx,
+            "deck_hot_cue",
+            json!({ "deck": 1, "slot": 15, "action": "release" }),
+        );
+        run(
+            ctx,
+            "set_cue_comment",
+            json!({ "track_id": track, "hot_cue": 15, "comment": "Out" }),
+        );
+        let p = engine
+            .deck(2)
+            .unwrap()
+            .hot_cues
+            .into_iter()
+            .find(|c| c.slot == 15)
+            .unwrap();
+        assert_eq!(p.comment.as_deref(), Some("Out"));
+
+        assert!(
+            run_json(
+                ctx,
+                "set_cue_color",
+                json!({ "track_id": track, "hot_cue": 3, "color": 5 })
+            )
+            .is_err()
+        );
+        assert!(
+            run_json(
+                ctx,
+                "set_cue_color",
+                json!({ "track_id": track, "hot_cue": 0, "color": 63 })
+            )
+            .is_err()
+        );
+        assert!(
+            run_json(
+                ctx,
+                "set_cue_comment",
+                json!({ "track_id": track, "comment": "x" })
+            )
+            .is_err()
+        );
     }
 
     #[test]
