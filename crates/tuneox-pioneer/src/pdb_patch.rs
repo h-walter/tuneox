@@ -94,6 +94,9 @@ fn add_tracks(file: &mut File, tracks: &[&PdbTrack]) -> Result<()> {
             label: labels.id(t.label.as_deref(), id_name),
             remixer: artists.id(t.remixer.as_deref(), artist_row),
             key: keys.id(t.key.as_deref(), key_row),
+            // ponytail: tracks added by stick edits get no artwork; patch
+            // table 13 too if that's wanted.
+            artwork: 0,
         };
         track_rows.push(track_row(t, &refs));
     }

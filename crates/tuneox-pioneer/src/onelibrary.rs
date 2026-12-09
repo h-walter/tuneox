@@ -9,7 +9,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
 use crate::keys::{self, MissingKey};
 use crate::pdb::{DeviceLibrary, PdbPlaylist, PdbTrack};
@@ -474,10 +474,19 @@ fn name_id(conn: &Connection, table: &str, name: Option<&str>) -> Result<i64> {
 
 fn insert_track(conn: &Connection, id: i64, t: &PdbTrack) -> Result<()> {
     let image = match &t.artwork_path {
-        Some(p) => {
-            conn.execute("INSERT INTO image (path) VALUES (?1)", [p])?;
-            conn.last_insert_rowid()
-        }
+        // One row per image, shared by its tracks, as rekordbox writes it.
+        Some(p) => match conn
+            .query_row("SELECT image_id FROM image WHERE path = ?1", [p], |r| {
+                r.get(0)
+            })
+            .optional()?
+        {
+            Some(id) => id,
+            None => {
+                conn.execute("INSERT INTO image (path) VALUES (?1)", [p])?;
+                conn.last_insert_rowid()
+            }
+        },
         None => 0,
     };
     let file_name = t.path.rsplit('/').next().unwrap_or_default();

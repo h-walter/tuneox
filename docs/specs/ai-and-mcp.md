@@ -85,10 +85,10 @@ You say *"Lots of my tracks have no artwork. Find it and put it in properly."* T
 3. **Stages them:** the agent downloads each image to a file, then stages `set_artwork(track_ids, image_path)` steps in a change set. TuneOx checks each image is a real JPEG or PNG, at least 500 px and roughly square. No audio file is touched yet.
 4. **You review a grid:** each track's current art (empty) next to the proposed one, with the source and how sure the agent is. Low-confidence matches are flagged. You untick any that are wrong.
 5. **Apply:** `set_artwork` (new) writes the image into the file itself (ID3 `APIC` for MP3, FLAC `PICTURE`, MP4 `covr`, AIFF/WAV ID3 chunk) after backing up the old tags. It also updates TuneOx's artwork cache, so rekordbox, Apple Music, Finder and TuneOx all see it.
-6. **On the players:** the next USB export writes the artwork onto the stick, in the Device Library and in OneLibrary, so it comes up on the CDJs and XDJs. Export doesn't do that yet (see below).
+6. **On the players:** the next USB export writes the artwork onto the stick, in the Device Library and in OneLibrary, so it comes up on the CDJs and XDJs.
 7. **Report:** "Added artwork to 214 tracks. 31 found nothing (list). 9 skipped by you."
 
-Built: tag writing, change sets, undo, `find_tracks_without_artwork` (step 1, reading the files rather than a search filter) and `set_artwork` from an image file. Still needed: artwork in the review screen, and artwork in USB export.
+Built: tag writing, change sets, undo, `find_tracks_without_artwork` (step 1, reading the files rather than a search filter) and `set_artwork` from an image file. USB export writes artwork. Still needed: artwork in the review screen.
 
 ## Everything it should be able to do
 

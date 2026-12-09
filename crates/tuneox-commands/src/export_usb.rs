@@ -61,6 +61,8 @@ pub struct ExportUsbOutput {
     pub bytes_copied: u64,
     /// Tracks with analysis files (beat grid, waveform, cues) on the stick.
     pub analysed: usize,
+    /// Tracks with artwork on the stick (from their files' embedded covers).
+    pub with_artwork: usize,
     /// Tracks left out because their audio file is missing.
     pub missing: Vec<String>,
     /// Where replaced files were moved, if any were.
@@ -169,6 +171,7 @@ impl Command for ExportUsb {
             audio_copied: 0,
             bytes_copied: 0,
             analysed: 0,
+            with_artwork: 0,
             missing: Vec::new(),
             backup: None,
             newer_players: newer,
@@ -178,6 +181,7 @@ impl Command for ExportUsb {
         let mut stick_ids: HashMap<TrackId, u32> = HashMap::new();
         let mut tracks = Vec::new();
         let mut used_paths = HashSet::new();
+        let mut covers = HashMap::new();
         let mut playlists = Vec::new();
         let playlist_ids: HashMap<PlaylistId, u32> = all
             .iter()
@@ -242,7 +246,11 @@ impl Command for ExportUsb {
                             files.insert(stored.unwrap(), w);
                         }
                     }
-                    tracks.push(pdb_track(stick_id, &track, dest, analysis));
+                    let mut row = pdb_track(stick_id, &track, dest, analysis);
+                    row.artwork_path =
+                        stick_artwork(&root, Path::new(&track.info.path), &mut covers, &mut files);
+                    out.with_artwork += row.artwork_path.is_some() as usize;
+                    tracks.push(row);
                     stick_ids.insert(id, stick_id);
                     track_ids.push(stick_id);
                 }
@@ -361,6 +369,70 @@ pub(crate) fn onelibrary_writable() -> bool {
 /// and exFAT store as hidden `._name` files beside them. rekordbox's sticks
 /// have none, and players browsing folders would list them, so remove the
 /// ones this export caused: beside each file it wrote and each folder above.
+/// Where rekordbox keeps stick artwork: `aN.jpg` (80 px) and `aN_m.jpg`
+/// (240 px) for each image, which both stick libraries point at.
+const ARTWORK_DIR: &str = "/PIONEER/Artwork/00001";
+
+/// Puts a track's embedded cover on the stick, once per distinct image (an
+/// album's tracks share one), and returns the path the libraries store. A
+/// cover that won't decode is left out rather than failing the export.
+fn stick_artwork(
+    root: &Path,
+    audio: &Path,
+    covers: &mut HashMap<u64, Option<String>>,
+    files: &mut BTreeMap<String, stick_manifest::Written>,
+) -> Option<String> {
+    use std::hash::{Hash, Hasher};
+    let (_, data) = tuneox_audio::embedded_artwork(audio)?;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    data.hash(&mut hasher);
+    let key = hasher.finish();
+    if let Some(stored) = covers.get(&key) {
+        return stored.clone();
+    }
+    let n = covers.values().flatten().count() + 1;
+    let stored = (|| {
+        let image = image::load_from_memory(&data).ok()?;
+        let side = image.width().min(image.height());
+        let square = image.crop_imm(
+            (image.width() - side) / 2,
+            (image.height() - side) / 2,
+            side,
+            side,
+        );
+        let small = format!("{ARTWORK_DIR}/a{n}.jpg");
+        for (path, px) in [
+            (format!("{ARTWORK_DIR}/a{n}_m.jpg"), 240),
+            (small.clone(), 80),
+        ] {
+            let rgb = square
+                .resize_exact(px, px, image::imageops::FilterType::Lanczos3)
+                .to_rgb8();
+            let mut jpeg = Vec::new();
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90)
+                .encode_image(&rgb)
+                .ok()?;
+            let file = crate::devices::on_stick(root, &path);
+            // Unchanged since the last export: leave it.
+            if std::fs::read(&file).ok().as_deref() != Some(&jpeg[..]) {
+                std::fs::create_dir_all(file.parent()?).ok()?;
+                std::fs::write(&file, &jpeg).ok()?;
+            }
+            remove_apple_double(root, &path);
+            files.insert(
+                path,
+                stick_manifest::Written {
+                    size: jpeg.len() as u64,
+                    from: None,
+                },
+            );
+        }
+        Some(small)
+    })();
+    covers.insert(key, stored.clone());
+    stored
+}
+
 pub(crate) fn remove_apple_double(root: &Path, stored: &str) {
     let mut path = on_stick(root, stored);
     while path.starts_with(root) && path != root {
@@ -692,6 +764,82 @@ pub(crate) mod tests {
         // doesn't back up TuneOx's own files.
         let again = run(&mut ctx);
         assert_eq!((again.audio_copied, again.backup), (0, None));
+    }
+
+    #[test]
+    fn covers_go_on_the_stick_once_per_image_in_rekordbox_sizes() {
+        use serde_json::json;
+        let tmp = tempfile::tempdir().unwrap();
+        let (music, stick) = (tmp.path().join("music"), tmp.path().join("STICK"));
+        std::fs::create_dir_all(&music).unwrap();
+        std::fs::create_dir_all(&stick).unwrap();
+        let mut mp3 = b"ID3\x03\x00\x00\x00\x00\x00\x00".to_vec();
+        for _ in 0..40 {
+            mp3.extend([0xff, 0xfb, 0x90, 0x64]);
+            mp3.extend(vec![0u8; 413]);
+        }
+        let paths: Vec<_> = ["one", "two", "bare"]
+            .iter()
+            .map(|n| {
+                let p = music.join(format!("{n}.mp3"));
+                std::fs::write(&p, &mp3).unwrap();
+                p
+            })
+            .collect();
+        // A wide image: the stick gets its centre, square.
+        let cover = music.join("cover.png");
+        image::RgbImage::from_pixel(500, 400, image::Rgb([200, 30, 30]))
+            .save(&cover)
+            .unwrap();
+        let mut ctx = Context::new(Library::open_in_memory().unwrap(), None);
+        let run = |ctx: &mut Context, name: &str, input: serde_json::Value| {
+            crate::run_json(ctx, name, input).unwrap_or_else(|e| panic!("{name}: {e}"))
+        };
+        let ids = run(&mut ctx, "add_files", json!({ "paths": paths }))["added"].clone();
+        run(
+            &mut ctx,
+            "set_artwork",
+            json!({ "ids": [ids[0], ids[1]], "image_path": cover }),
+        );
+        let playlist = run(&mut ctx, "create_playlist", json!({ "name": "Set" }))["id"].clone();
+        run(
+            &mut ctx,
+            "add_to_playlist",
+            json!({ "id": playlist, "track_ids": ids }),
+        );
+        let out = run(&mut ctx, "export_usb", json!({ "path": stick }));
+        assert_eq!(out["with_artwork"], 2);
+
+        let lib = pdb::read(stick.join("PIONEER/rekordbox/export.pdb")).unwrap();
+        let art: Vec<_> = lib
+            .tracks
+            .iter()
+            .map(|t| t.artwork_path.as_deref())
+            .collect();
+        let one = Some("/PIONEER/Artwork/00001/a1.jpg");
+        assert_eq!(
+            art,
+            [one, one, None],
+            "one image for both, none for the bare track"
+        );
+        for (file, px) in [("a1.jpg", 80), ("a1_m.jpg", 240)] {
+            let path = stick.join("PIONEER/Artwork/00001").join(file);
+            assert_eq!(image::image_dimensions(&path).unwrap(), (px, px));
+        }
+
+        // Without covers, the next export takes the images away.
+        run(&mut ctx, "undo", json!({})); // add_to_playlist
+        run(&mut ctx, "undo", json!({})); // create_playlist
+        run(&mut ctx, "undo", json!({})); // set_artwork
+        let playlist = run(&mut ctx, "create_playlist", json!({ "name": "Set" }))["id"].clone();
+        run(
+            &mut ctx,
+            "add_to_playlist",
+            json!({ "id": playlist, "track_ids": ids }),
+        );
+        let out = run(&mut ctx, "export_usb", json!({ "path": stick }));
+        assert_eq!(out["with_artwork"], 0);
+        assert!(!stick.join("PIONEER/Artwork/00001/a1.jpg").exists());
     }
 
     #[test]
