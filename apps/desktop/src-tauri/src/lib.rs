@@ -43,7 +43,15 @@ pub(crate) struct Contexts {
 }
 
 /// Commands that run on [`Contexts::background`].
-const BACKGROUND: [&str; 3] = ["export_usb", "sync_usb_sticks", "consolidate_tracks"];
+const BACKGROUND: [&str; 4] = [
+    "export_usb",
+    "sync_usb_sticks",
+    "import_usb_changes",
+    "consolidate_tracks",
+];
+
+/// Commands that write sticks, so they don't sync sticks themselves.
+const WRITE_STICKS: [&str; 2] = ["export_usb", "sync_usb_sticks"];
 
 /// Edits that change nothing a stick holds, so they don't sync sticks: the
 /// window runs some of them on its own (at launch, when a stick appears).
@@ -182,7 +190,7 @@ fn open_contexts() -> Result<Contexts, String> {
         reads: names(|c| c.effect == Effect::Read),
         edits: names(|c| {
             matches!(c.effect, Effect::Edit | Effect::Destructive)
-                && !BACKGROUND.contains(&c.name)
+                && !WRITE_STICKS.contains(&c.name)
                 && !NO_SYNC.contains(&c.name)
         }),
     };

@@ -374,6 +374,77 @@ impl Library {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// The collection track whose audio file is `path`, if any.
+    pub fn track_by_path(&self, path: &str) -> Result<Option<TrackId>> {
+        Ok(self
+            .conn
+            .prepare_cached(&format!(
+                "SELECT id FROM track WHERE path = ?1 AND {IN_COLLECTION}"
+            ))?
+            .query_row([path], |r| r.get(0))
+            .optional()?)
+    }
+
+    /// A collection track that looks like the same recording: the same title
+    /// and artist (ignoring case) and, when both are known, a length within
+    /// two seconds.
+    // ponytail: matched by tags, not audio; compare audio if different
+    // recordings with the same tags get merged.
+    pub fn same_song(
+        &self,
+        title: &str,
+        artist: Option<&str>,
+        duration_secs: Option<f64>,
+    ) -> Result<Option<TrackId>> {
+        Ok(self
+            .conn
+            .prepare_cached(&format!(
+                "SELECT id FROM track WHERE title = ?1 COLLATE NOCASE
+                   AND coalesce(artist, '') = coalesce(?2, '') COLLATE NOCASE
+                   AND (?3 IS NULL OR duration_secs IS NULL OR abs(duration_secs - ?3) <= 2)
+                   AND {IN_COLLECTION}
+                 ORDER BY id LIMIT 1"
+            ))?
+            .query_row(params![title, artist, duration_secs], |r| r.get(0))
+            .optional()?)
+    }
+
+    /// When the track last changed in TuneOx, in ms since 1970.
+    pub fn updated_at(&self, track: TrackId) -> Result<Option<i64>> {
+        Ok(self
+            .conn
+            .prepare_cached("SELECT updated_at FROM track WHERE id = ?1")?
+            .query_row([track], |r| r.get(0))
+            .optional()?)
+    }
+
+    /// Replaces all of a track's cues, as an edit: a later re-import keeps them.
+    pub fn set_cues(&self, track: TrackId, cues: &[Cue]) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        touch(&tx, track)?;
+        mark_cues_edited(&tx, track)?;
+        tx.prepare_cached("DELETE FROM cue WHERE track_id = ?1")?
+            .execute([track])?;
+        let mut insert = tx.prepare_cached(
+            "INSERT INTO cue (track_id, hot_cue, start_us, end_us, color, comment, source_kind, active_loop)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, ?7)",
+        )?;
+        for cue in cues {
+            insert.execute(params![
+                track,
+                cue.hot_cue,
+                cue.start_us,
+                cue.end_us,
+                cue.color,
+                cue.comment,
+                cue.active_loop
+            ])?;
+        }
+        drop(insert);
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Whether the track's beat grid is stale (see `Import::mark_grid_stale`).
     pub fn grid_stale(&self, track: TrackId) -> Result<bool> {
         Ok(self

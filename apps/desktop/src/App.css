@@ -783,8 +783,28 @@ button {
   font-size: 12px;
 }
 
-.sidebar-subheading > span {
+.subheading-toggle {
+  display: flex;
   flex: 1;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  margin-left: -20px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.subheading-toggle:hover {
+  color: var(--text);
+}
+
+.subheading-toggle .tree-count {
+  margin-left: auto;
 }
 
 .device-row {

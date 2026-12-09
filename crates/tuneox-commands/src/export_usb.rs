@@ -20,6 +20,7 @@ use tuneox_pioneer::anlz::AnlzFile;
 use tuneox_pioneer::pdb::{DeviceLibrary, PdbPlaylist, PdbTrack};
 use tuneox_pioneer::{onelibrary, pdb_write};
 
+use crate::stick_home::Home;
 use crate::{Command, Context, Effect, Error, Result, stick_manifest};
 
 pub(crate) const REKORDBOX_DIR: &str = "PIONEER/rekordbox";
@@ -75,6 +76,8 @@ pub struct ExportUsbOutput {
     /// Audio and analysis files only an earlier export needed, removed from
     /// the stick.
     pub removed: usize,
+    /// Everything brought home from the stick first.
+    pub home: Home,
 }
 
 pub struct ExportUsb;
@@ -117,18 +120,20 @@ impl Command for ExportUsb {
             )));
         }
 
-        // Players' history goes home before the stick's library is replaced.
-        // A stick whose library won't read still gets exported to.
-        let history_plays = if existing.is_empty() {
-            0
-        } else {
-            crate::history::import(ctx, &root).unwrap_or_else(|e| {
-                eprintln!(
-                    "export_usb: couldn't bring the history home from {}: {e}",
-                    input.path
-                );
-                0
-            })
+        // What changed on the stick goes home before its library is
+        // replaced: history, songs and playlists from elsewhere, tag and cue
+        // changes. If that fails the stick isn't written, so nothing on it
+        // is lost.
+        let home = match existing.is_empty() {
+            true => Home::default(),
+            false => match crate::devices::read_stick(&root) {
+                Ok(lib) => crate::stick_home::bring_home(ctx, &root, &lib)?,
+                // Nothing can come home from a library that won't read.
+                Err(e) => {
+                    eprintln!("export_usb: {} won't read, replacing it: {e}", input.path);
+                    Home::default()
+                }
+            },
         };
 
         // Which playlists: the chosen ones, everything inside them, and the
@@ -175,14 +180,16 @@ impl Command for ExportUsb {
             missing: Vec::new(),
             backup: None,
             newer_players: newer,
-            history_plays,
+            history_plays: home.history_plays,
             removed: 0,
+            home,
         };
         let mut stick_ids: HashMap<TrackId, u32> = HashMap::new();
         let mut tracks = Vec::new();
         let mut used_paths = HashSet::new();
         let mut covers = HashMap::new();
         let mut playlists = Vec::new();
+        let mut tags = BTreeMap::new();
         let before_files = before.as_ref();
         // Where each file went last time, to keep it there (a renamed artist
         // doesn't move the file), and the audio already on the stick, read
@@ -269,18 +276,30 @@ impl Command for ExportUsb {
                     }
                     let mut written = Vec::new();
                     let analysis = match ctx.library.analysis_dir(id)? {
-                        Some(dir) => copy_analysis(
-                            Path::new(&dir),
-                            &root,
-                            &dest,
-                            before.as_ref(),
-                            &mut written,
-                        )?,
+                        Some(dir) => {
+                            // Cues set on a player and brought home differ
+                            // from the analysis files: the stick's are kept.
+                            let cues = ctx.library.cues(id)?;
+                            let copied =
+                                crate::devices::anlz_cues(&Path::new(&dir).join("ANLZ0000.DAT"));
+                            let keep = (crate::stick_home::cue_key(&cues)
+                                != crate::stick_home::cue_key(&copied))
+                            .then_some(cues);
+                            copy_analysis(
+                                Path::new(&dir),
+                                &root,
+                                &dest,
+                                before.as_ref(),
+                                keep.as_deref(),
+                                &mut written,
+                            )?
+                        }
                         None => None,
                     };
                     out.analysed += analysis.is_some() as usize;
                     files.extend(written);
                     let mut row = pdb_track(stick_id, &track, dest, analysis);
+                    tags.insert(row.path.clone(), stick_manifest::tag_hash(&row));
                     row.artwork_path = stick_artwork(
                         &root,
                         Path::new(&track.info.path),
@@ -374,6 +393,7 @@ impl Command for ExportUsb {
                 .unwrap_or_else(|| uuid::Uuid::now_v7().to_string()),
             files,
             playlists: written_playlists,
+            tags,
             sync: Some(stick_manifest::Selection {
                 library: library_id(ctx),
                 playlist_ids: input.playlist_ids.clone(),
@@ -535,8 +555,30 @@ pub(crate) fn copy_analysis(
     root: &Path,
     audio: &str,
     before: Option<&stick_manifest::Manifest>,
+    keep: Option<&[tuneox_core::Cue]>,
     written: &mut Vec<(String, stick_manifest::Written)>,
 ) -> Result<Option<String>> {
+    let stored_dir = analysis_dir(audio);
+    let stored_dat = format!("{stored_dir}/ANLZ0000.DAT");
+    // The stick already has these cues (set on a player): keep its files.
+    if let Some(cues) = keep
+        && on_stick(root, &stored_dat).is_file()
+        && crate::stick_home::cue_key(&crate::devices::anlz_cues(&on_stick(root, &stored_dat)))
+            == crate::stick_home::cue_key(cues)
+    {
+        for ext in ["DAT", "EXT", "2EX"] {
+            let stored = format!("{stored_dir}/ANLZ0000.{ext}");
+            if let Ok(bytes) = std::fs::read(on_stick(root, &stored)) {
+                let w = stick_manifest::Written {
+                    size: bytes.len() as u64,
+                    from: None,
+                    hash: Some(stick_manifest::fnv(&bytes)),
+                };
+                written.push((stored, w));
+            }
+        }
+        return Ok(Some(stored_dat));
+    }
     let dat = dir.join("ANLZ0000.DAT");
     let Ok(bytes) = std::fs::read(&dat) else {
         return Ok(None);
@@ -544,7 +586,6 @@ pub(crate) fn copy_analysis(
     let Ok(file) = AnlzFile::parse(bytes) else {
         return Ok(None);
     };
-    let stored_dir = analysis_dir(audio);
     let mut put = |ext: &str, f: &AnlzFile| -> Result<()> {
         let stored = format!("{stored_dir}/ANLZ0000.{ext}");
         let w = stick_manifest::write_small(root, &stored, &f.with_path(audio), before)?;
@@ -560,7 +601,7 @@ pub(crate) fn copy_analysis(
             put(ext, &f)?;
         }
     }
-    Ok(Some(format!("{stored_dir}/ANLZ0000.DAT")))
+    Ok(Some(stored_dat))
 }
 
 /// Where players look for a track's analysis files: `/PIONEER/USBANLZ/
@@ -636,7 +677,7 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 /// Which library exported, as stick.json records it.
 /// ponytail: the library file's path, so two Macs with the same user and
 /// path look alike; give libraries an ID if a stick moves between them.
-fn library_id(ctx: &Context) -> String {
+pub(crate) fn library_id(ctx: &Context) -> String {
     ctx.library_path
         .as_ref()
         .map(|p| p.display().to_string())

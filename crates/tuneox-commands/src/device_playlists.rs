@@ -361,7 +361,7 @@ impl Command for AddToDevicePlaylist {
                     .library
                     .analysis_dir(*id)?
                     .and_then(|dir| {
-                        copy_analysis(Path::new(&dir), root, &dest, None, &mut Vec::new())
+                        copy_analysis(Path::new(&dir), root, &dest, None, None, &mut Vec::new())
                             .transpose()
                     })
                     .transpose()?;

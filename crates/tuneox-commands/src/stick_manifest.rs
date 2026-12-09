@@ -35,6 +35,11 @@ pub(crate) struct Manifest {
     /// Playlists and folders written, by their ID on the stick.
     #[serde(default)]
     pub playlists: BTreeMap<u32, String>,
+    /// A hash of each track's tags as written (`tag_hash`), by its audio
+    /// path on the stick: tells tags changed on the stick from ones changed
+    /// in TuneOx.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tags: BTreeMap<String, u64>,
     /// What was exported, so `sync_usb_sticks` can export it again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sync: Option<Selection>,
@@ -290,7 +295,7 @@ pub(crate) fn write_small(
 }
 
 /// 64-bit FNV-1a: stable across builds, unlike std's hasher.
-fn fnv(bytes: &[u8]) -> u64 {
+pub(crate) fn fnv(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf29ce484222325, |h, &b| {
         (h ^ b as u64).wrapping_mul(0x100000001b3)
     })
@@ -355,6 +360,24 @@ pub(crate) fn note_playlists(root: &Path, before: &[u8], after: &[u8]) {
     if let Err(e) = write(root, &m) {
         eprintln!("{}: couldn't update {MARKER}: {e}", root.display());
     }
+}
+
+/// A hash of the tags a stick track carries that TuneOx can edit. Blank and
+/// missing are the same.
+pub(crate) fn tag_hash(t: &pdb::PdbTrack) -> u64 {
+    let text = |s: &Option<String>| s.as_deref().map(str::trim).unwrap_or("").to_string();
+    let fields = [
+        t.title.trim().to_string(),
+        text(&t.artist),
+        text(&t.album),
+        text(&t.genre),
+        text(&t.label),
+        text(&t.remixer),
+        text(&t.comment),
+        t.year.to_string(),
+        t.track_number.to_string(),
+    ];
+    fnv(fields.join("\u{1f}").as_bytes())
 }
 
 #[cfg(test)]

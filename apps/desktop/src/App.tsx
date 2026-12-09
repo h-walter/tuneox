@@ -586,13 +586,21 @@ export default function App() {
             if (checked.has(d.path) || !(d.device_library || d.onelibrary)) continue;
             checked.add(d.path);
             api
-              .importUsbHistory(d.path)
-              .then((plays) => {
-                if (plays === 0) return;
-                toast(`Brought home ${plays} plays from ${d.name}'s history`);
-                load(); // play counts changed
+              .importUsbChanges(d.path)
+              .then((home) => {
+                const parts = [
+                  [home.tracks_added, "new song", "new songs"],
+                  [home.playlists, "playlist", "playlists"],
+                  [home.tags_updated, "tag edit", "tag edits"],
+                  [home.cues_updated, "cue edit", "cue edits"],
+                  [home.history_plays, "play", "plays"],
+                ] as const;
+                const said = parts.filter(([n]) => n > 0).map(([n, one, many]) => `${n} ${n === 1 ? one : many}`);
+                if (said.length === 0) return;
+                toast(`From ${d.name}: ${said.join(", ")}`);
+                load(); // tracks, playlists or play counts changed
               })
-              .catch((e) => console.warn(`history from ${d.path}:`, e));
+              .catch((e) => console.warn(`changes from ${d.path}:`, e));
           }
           setDevices((old) => (JSON.stringify(old) === JSON.stringify(list) ? old : list));
           setView((v) => (v.kind === "device" && !list.some((d) => d.path === v.path) ? { kind: "collection" } : v));
@@ -934,7 +942,7 @@ export default function App() {
                 const h = histories.find((x) => x.id === view.id);
                 return h ? `History › ${historyName(h)}` : "History";
               })()
-            : "Collection";
+            : "All tracks";
   const empty = loading === null && tracks.size === 0 && view.kind === "collection";
   // What the AI panel's agent is told the user is looking at.
   const aiContext = () => {

@@ -355,26 +355,7 @@ impl Command for ImportUsbTracks {
                 {
                     import.set_beat_grid(track, &grid)?;
                 }
-                // .EXT has all hot cues with comments; .DAT only A–C.
-                let cues = read(dat.with_extension("EXT"))
-                    .and_then(|a| a.cues().ok())
-                    .filter(|c| !c.is_empty())
-                    .or_else(|| read(dat).and_then(|a| a.cues().ok()))
-                    .unwrap_or_default();
-                let cues: Vec<_> = cues
-                    .into_iter()
-                    .map(|c| {
-                        let cue = Cue {
-                            hot_cue: (1..=8).contains(&c.hot_cue).then(|| c.hot_cue as u8 - 1),
-                            start_us: c.time_ms as i64 * 1000,
-                            end_us: c.loop_end_ms.map(|e| e as i64 * 1000),
-                            color: None,
-                            comment: c.comment,
-                            active_loop: false,
-                        };
-                        (cue, None)
-                    })
-                    .collect();
+                let cues: Vec<_> = anlz_cues(&dat).into_iter().map(|c| (c, None)).collect();
                 import.replace_cues(track, &cues)?;
             }
             ids.push(track);
@@ -384,6 +365,28 @@ impl Command for ImportUsbTracks {
     }
 }
 
+/// The cues in a track's analysis files, given its `.DAT`: from the `.EXT`
+/// beside it when it has any (all hot cues, with comments; the `.DAT` holds
+/// only A–C).
+pub(crate) fn anlz_cues(dat: &Path) -> Vec<Cue> {
+    let read = |p: &Path| std::fs::read(p).ok().and_then(|b| AnlzFile::parse(b).ok());
+    read(&dat.with_extension("EXT"))
+        .and_then(|a| a.cues().ok())
+        .filter(|c| !c.is_empty())
+        .or_else(|| read(dat).and_then(|a| a.cues().ok()))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|c| Cue {
+            hot_cue: (1..=8).contains(&c.hot_cue).then(|| c.hot_cue as u8 - 1),
+            start_us: c.time_ms as i64 * 1000,
+            end_us: c.loop_end_ms.map(|e| e as i64 * 1000),
+            color: None,
+            comment: c.comment,
+            active_loop: false,
+        })
+        .collect()
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CopyUsbTracksInput {
@@ -391,7 +394,7 @@ pub struct CopyUsbTracksInput {
     pub path: String,
     /// Library IDs of tracks on that stick (from `import_usb_tracks`).
     pub track_ids: Vec<TrackId>,
-    /// Where the copies go; default `~/Music/TuneOx/Imported from <stick>`.
+    /// Where the copies go; default `Imported from <stick>` in TuneOx's music folder (`~/Music/TuneOx`).
     #[serde(default)]
     pub folder: Option<String>,
 }
@@ -415,7 +418,8 @@ impl Command for CopyUsbTracks {
             .folder
             .map(PathBuf::from)
             .or_else(|| {
-                dirs::audio_dir().map(|d| d.join("TuneOx").join(format!("Imported from {name}")))
+                let music = ctx.music_folder.as_ref()?;
+                Some(music.join(format!("Imported from {name}")))
             })
             .ok_or_else(|| Error::InvalidInput("there's no Music folder to copy to".into()))?;
         let mut copies = Vec::new();

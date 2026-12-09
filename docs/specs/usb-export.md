@@ -58,13 +58,15 @@ Players also need two parts of `export.pdb` that browsing alone doesn't reveal, 
 
 ### Bringing player-side changes home
 
-Players add things to a stick: play history, playlists made on the player, cue changes. With one source of truth these have to come back into TuneOx before an export overwrites them. This happens when the stick is plugged in, not as a merge screen:
+Players add things to a stick: play history, playlists made on the player, cue changes. rekordbox on another computer adds songs, playlists and tag edits. With one source of truth these have to come back into TuneOx before an export overwrites them. `import_usb_changes` does it when the stick is plugged in, and every export runs it first; if it fails, the stick isn't written. There's no merge screen:
 
-1. **Read both formats** if both are present (the Device Library reader exists, U08; OneLibrary needs the key). Match tracks by their path on the stick; both formats share `/Contents/...`.
-2. **Histories** import into TuneOx's history automatically, from whichever format has them. They're facts about what was played, so there is nothing to choose.
-3. **Cue changes made on a player** sync into TuneOx automatically, with no prompt. Per track: if only one side changed since the last export (`stick.json` records what was written), that side wins. If both changed, TuneOx keeps its own cues and adds any of the player's cues it doesn't already have as memory cues, so nothing is lost.
-4. **Playlists TuneOx didn't write**, made on a player or by rekordbox, are listed once in a "From this stick" section with an "Add to my library" button. When the same name has different tracks in the two formats, both versions are shown side by side, and the user keeps one or both. This is rekordbox's merge window, but it only appears when something actually differs.
-5. Then export as usual. The stick ends up matching the library, in every format.
+1. **Histories** import into TuneOx's history. They're facts about what was played, so there is nothing to choose.
+2. **Songs TuneOx didn't put there** are matched to the collection by title, artist and length. Ones it doesn't have are copied to `~/Music/TuneOx/Imported from <stick>` with their grids and cues.
+3. **Playlists TuneOx didn't write** are recreated, folders included. On a synced stick they go into the folder the stick follows, so the next sync keeps them on it. Otherwise they go into a folder named after the stick. Songs added elsewhere to one of TuneOx's own playlists go into the library playlist of that name. New songs in no playlist go into "Added on <stick>" in the synced folder.
+4. **Tag and cue changes** come home without a prompt. `stick.json` records a hash of each track's tags as written. A track's tags changed on the stick if `export.pdb` was rewritten after the export and the hash differs; they changed in TuneOx if the library's hash differs. Its cues changed on the stick if an analysis file isn't the size TuneOx wrote, or is newer than the export, and its cues are neither the library's nor the copied ones. If only one side changed, that side wins. If both did, the newer change wins: the stick file's modification time against the track's `updated_at`. That's the user's choice over keeping both sets of cues.
+5. Then export as usual. Analysis files whose cues match the library's but not the Mac's analysis files are left as they are on the stick, so cues set on a player survive the export. TuneOx doesn't yet write its own cue edits into the stick's analysis files: the stick gets the Mac's rekordbox analysis files.
+
+Not yet: a stick shared by two Macs, and edits to ratings, colours, keys and BPM (only the tags `update_tracks` edits come home).
 
 A stick last written by rekordbox goes through the same steps the first time. That's how a user moves an existing stick to TuneOx without losing anything.
 

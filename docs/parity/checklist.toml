@@ -1267,11 +1267,11 @@ area = "USB"
 feature = "Browse a stick in the app; import its history (players write history to the stick)"
 rekordbox = "Devices node; importHistoryForUnification"
 priority = "P2"
-commands = ["list_devices", "read_usb_library", "import_usb_tracks", "import_usb_history"]
-ui = ["list_devices", "read_usb_library", "import_usb_tracks"]
-tests = ["reads_tracks_and_playlists", "browses_and_imports_a_real_stick_if_present"]
+commands = ["list_devices", "read_usb_library", "import_usb_tracks", "import_usb_history", "import_usb_changes"]
+ui = ["list_devices", "read_usb_library", "import_usb_tracks", "import_usb_changes"]
+tests = ["reads_tracks_and_playlists", "browses_and_imports_a_real_stick_if_present", "changes_made_elsewhere_come_home_and_stay_on_the_stick"]
 manual = ["Plug in a stick exported by rekordbox: it appears under Devices within 3 s; its playlists match rekordbox; double-click plays a track with its grid, cues and waveform; unplugging returns to Collection"]
-notes = "Reads the Device Library (export.pdb), which needs no keys. read_usb_library returns the players' histories (tables 11/12); importing them into TuneOx (import_usb_history) and OneLibrary-only sticks are still open."
+notes = "Reads the Device Library (export.pdb), which needs no keys. read_usb_library returns the players' histories (tables 11/12); import_usb_history brings them home. import_usb_changes runs when a stick is plugged in and before every export: history, songs and playlists from elsewhere (copied to this Mac), and tag and cue changes, the newer side winning (docs/specs/usb-export.md, Bringing player-side changes home). OneLibrary-only sticks are still open."
 
 [[item]]
 id = "U09"

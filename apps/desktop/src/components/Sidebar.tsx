@@ -84,7 +84,11 @@ export function Sidebar({
     return map;
   }, [playlists]);
   const byId = useMemo(() => new Map(playlists.map((p) => [p.id, p])), [playlists]);
-  const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
+  // Closed folders stay closed across launches.
+  const [collapsed, setCollapsed] = useState<Set<number>>(
+    () => new Set(JSON.parse(localStorage.getItem("sidebar-closed-folders") ?? "[]") as number[]),
+  );
+  useEffect(() => localStorage.setItem("sidebar-closed-folders", JSON.stringify([...collapsed])), [collapsed]);
   const [closedSections, setClosedSections] = useState<Set<string>>(
     () => new Set(JSON.parse(localStorage.getItem("sidebar-closed") ?? "[]") as string[]),
   );
@@ -363,7 +367,7 @@ export function Sidebar({
               <span className="tree-icon" aria-hidden>
                 ◉
               </span>
-              <span className="tree-name">Collection</span>
+              <span className="tree-name">All tracks</span>
               <span className="tree-count">{trackCount.toLocaleString()}</span>
             </button>
             <div
@@ -374,20 +378,35 @@ export function Sidebar({
                 setMenu({ x: e.clientX, y: e.clientY, playlist: null });
               }}
             >
-              <span>Playlists</span>
+              <button
+                className="subheading-toggle"
+                onClick={() => toggleSection("playlists")}
+                aria-expanded={!closedSections.has("playlists")}
+                title={closedSections.has("playlists") ? "Show playlists" : "Hide playlists"}
+              >
+                <span className="tree-icon" aria-hidden>
+                  {closedSections.has("playlists") ? "▸" : "▾"}
+                </span>
+                Playlists
+                {closedSections.has("playlists") && (
+                  <span className="tree-count">{playlists.filter((p) => p.kind !== "folder").length}</span>
+                )}
+              </button>
               <NewButton
                 tip="Create a playlist or folder on this Mac (⌘N / ⇧⌘N)"
                 onOpen={(x, y) => setNewMenu({ x, y, parent: null })}
               />
             </div>
-            {playlists.length === 0 ? (
+            {closedSections.has("playlists") ? null : playlists.length === 0 ? (
               <p className="sidebar-empty">No playlists yet. Press + New to make one.</p>
             ) : (
               <ul className="tree">{renderLevel(null, 0)}</ul>
             )}
-            <div className="tree-drop-new" data-track-drop="new">
-              Drop tracks here for a new playlist
-            </div>
+            {!closedSections.has("playlists") && (
+              <div className="tree-drop-new" data-track-drop="new">
+                Drop tracks here for a new playlist
+              </div>
+            )}
             <button
               className={`tree-item trash${view.kind === "trash" ? " selected" : ""}`}
               data-track-drop="trash"

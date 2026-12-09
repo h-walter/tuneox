@@ -240,8 +240,8 @@ export const api = {
     run<{ plays: { track_id: number | null }[] }>("get_history", { id }).then((r) =>
       r.plays.flatMap((p) => (p.track_id === null ? [] : [p.track_id])),
     ),
-  /** Brings a stick's play history home; returns how many plays were new. */
-  importUsbHistory: (path: string) => run<{ plays: number }>("import_usb_history", { path }).then((r) => r.plays),
+  /** Brings a stick's changes home: history, new songs and playlists, tag and cue edits. */
+  importUsbChanges: (path: string) => run<UsbChanges>("import_usb_changes", { path }),
   listTrash: () => run<{ tracks: (Track & { trashed_at: number })[] }>("list_trash").then((r) => r.tracks),
   restoreFromTrash: (ids: number[]) => run<{ count: number }>("restore_from_trash", { ids }),
   emptyTrash: (ids?: number[]) => run<{ count: number }>("empty_trash", ids ? { ids } : {}),
@@ -336,6 +336,14 @@ export function onProgress(
 }
 
 /** A background job writing to a stick (an export, a sync). */
+export interface UsbChanges {
+  history_plays: number;
+  tracks_added: number;
+  playlists: number;
+  tags_updated: number;
+  cues_updated: number;
+}
+
 export interface Busy {
   command: string;
   /** The stick's mount path, when the job is for one stick. */

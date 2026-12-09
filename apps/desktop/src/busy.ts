@@ -42,7 +42,9 @@ export function describeBusy(busy: Busy): string {
       ? `Exporting to ${stick ?? "a stick"}`
       : busy.command === "sync_usb_sticks"
         ? `Updating ${stick ?? "sticks"}`
-        : busy.command === "consolidate_tracks"
+        : busy.command === "import_usb_changes"
+          ? `Bringing ${stick ?? "a stick"}'s changes home`
+          : busy.command === "consolidate_tracks"
           ? "Copying tracks to this Mac"
           : busy.command;
   const step = busy.total > 0 ? ` · ${busy.stage} ${busy.done.toLocaleString()} of ${busy.total.toLocaleString()}` : "";
