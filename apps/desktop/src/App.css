@@ -1104,3 +1104,127 @@ body.dragging-track .tree-drop-new:hover {
   letter-spacing: normal;
   cursor: pointer;
 }
+
+/* Reviewing an agent's staged changes */
+.review-button {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.review-dialog {
+  width: min(760px, 92vw);
+  max-height: 86vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.review-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.review-steps {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  margin-bottom: 12px;
+  display: grid;
+  gap: 10px;
+}
+
+.review-step {
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.review-step.unsure {
+  border-color: #d9a441;
+}
+
+.review-step.off {
+  opacity: 0.45;
+}
+
+.review-step-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.review-step-head > span {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.review-proposed {
+  width: 96px;
+  height: 96px;
+  border-radius: 4px;
+  object-fit: cover;
+}
+
+.review-command {
+  font-weight: 600;
+}
+
+.review-flag {
+  color: #d9a441;
+}
+
+.review-note {
+  color: var(--muted);
+}
+
+.review-error {
+  color: #d9534f;
+}
+
+.review-tracks {
+  margin: 8px 0 0 26px;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 4px 12px;
+}
+
+.review-tracks label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.review-tracks label > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.artwork.review-current {
+  flex: none;
+  width: 32px;
+  height: 32px;
+}
+
+.review-rows {
+  margin-bottom: 12px;
+  max-height: 30vh;
+  overflow: auto;
+}
+
+.review-rows td {
+  padding: 2px 8px 2px 0;
+  vertical-align: top;
+}
+
+.review-dialog input[type="checkbox"] {
+  flex: none;
+  width: auto;
+  height: auto;
+  margin: 2px 0 0;
+}

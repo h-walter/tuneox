@@ -314,8 +314,8 @@ export function onProgress(
 }
 
 /** A command from the CLI or an MCP client changed the library. */
-export function onLibraryChanged(handler: () => void): Promise<UnlistenFn> {
-  return listen("tuneox://library-changed", () => handler());
+export function onLibraryChanged(handler: (command: string) => void): Promise<UnlistenFn> {
+  return listen<{ command: string }>("tuneox://library-changed", (event) => handler(event.payload.command));
 }
 
 /** Loads the whole library a page at a time, reporting each page as it lands. */

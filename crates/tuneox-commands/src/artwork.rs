@@ -267,6 +267,8 @@ pub struct SetArtworkOutput {
     pub height: u32,
     /// Below 500 px: players show it, but it's soft on big screens.
     pub small: bool,
+    /// With dry_run: the image, 200 px, as a data URI, for a reviewer.
+    pub preview: Option<String>,
     /// Tracks given the artwork (or that would be).
     pub track_ids: Vec<TrackId>,
     /// Of those, tracks whose own front cover it replaced; undo puts it back.
@@ -318,6 +320,12 @@ impl Command for SetArtwork {
             width: info.width,
             height: info.height,
             small: short < GOOD_SIDE,
+            preview: input
+                .dry_run
+                .then(|| image::load_from_memory(&data).ok())
+                .flatten()
+                .and_then(|i| square_jpeg(&i, 200))
+                .map(|j| format!("data:image/jpeg;base64,{}", STANDARD.encode(j))),
             track_ids: Vec::new(),
             replaced: Vec::new(),
             failed: Vec::new(),
@@ -360,6 +368,25 @@ impl Command for SetArtwork {
         }
         Ok(out)
     }
+}
+
+/// The image's centre, square, `px` wide, as a JPEG.
+pub(crate) fn square_jpeg(image: &image::DynamicImage, px: u32) -> Option<Vec<u8>> {
+    let side = image.width().min(image.height());
+    let square = image.crop_imm(
+        (image.width() - side) / 2,
+        (image.height() - side) / 2,
+        side,
+        side,
+    );
+    let rgb = square
+        .resize_exact(px, px, image::imageops::FilterType::Lanczos3)
+        .to_rgb8();
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90)
+        .encode_image(&rgb)
+        .ok()?;
+    Some(jpeg)
 }
 
 /// Copies artwork into TuneOx's `artwork` folder beside the library, named

@@ -1079,9 +1079,10 @@ feature = "Change sets: an agent stages edits, the user reviews exactly what the
 rekordbox = "n/a (TuneOx automation requirement)"
 priority = "P1"
 commands = ["stage_changes", "get_change_set", "list_change_sets", "apply_change_set", "discard_change_set"]
-tests = ["staged_edits_change_nothing_until_applied_as_one_undo_step"]
-manual = ["The AI panel shows a staged change set's rows and file changes, and Apply / Discard work"]
-notes = "Any library edit command can be a step (not stick writes, audio copies or analysis). The preview runs the steps on a VACUUM INTO copy (with dry_run where a command has one, so files aren't touched) and lists every changed row, before and after: 0.6 s on 2,125 tracks. Applying records one edit; a failing step reverses the ones before it. The panel UI comes with the panel."
+tests = ["staged_edits_change_nothing_until_applied_as_one_undo_step", "reviewers_see_notes_and_can_leave_tracks_out"]
+ui = ["list_change_sets", "get_change_set", "apply_change_set", "discard_change_set"]
+manual = ["In the installed app, an agent staging a change set over MCP brings up the Review toast and button; Apply and Discard work there"]
+notes = "Any library edit command can be a step (not stick writes, audio copies or analysis). The preview runs the steps on a VACUUM INTO copy (with dry_run where a command has one, so files aren't touched) and lists every changed row, before and after: 0.6 s on 2,125 tracks. Applying records one edit; a failing step reverses the ones before it. Steps carry the agent's note and an unsure flag; apply can leave out tracks. The app's review screen shows staged sets (ReviewDialog)."
 
 [[item]]
 id = "AI02"
@@ -1092,7 +1093,7 @@ priority = "P1"
 commands = ["find_tracks_without_artwork", "set_artwork"]
 tests = ["artwork_goes_into_the_file_and_undo_puts_the_old_one_back", "covers_go_on_the_stick_once_per_image_in_rekordbox_sizes"]
 manual = ["On a copy of a library, an agent adds artwork to tracks without any; low-confidence matches are flagged; undo removes it all", "After export, the artwork shows on an XDJ-RX3"]
-notes = "Decided 2026-12-09: after the foundations (I11, I12, AI01, AI03, L07). TuneOx stays offline: the agent downloads images and hands TuneOx files (decided 2026-12-09). Artwork is written into the audio files (decided 2026-12-09), backed up first. Done: find_tracks_without_artwork (grouped by album), set_artwork (stageable for review), the app refreshes shown artwork. USB export writes each distinct cover once as rekordbox does (PIONEER/Artwork/00001/aN.jpg 80 px, aN_m.jpg 240 px) and links it in export.pdb (table 13, track 0x1c) and OneLibrary (image table); tracks added by stick playlist edits get none yet. Still needs the review grid (AI panel) and a check on an XDJ-RX3. Steps in docs/specs/ai-and-mcp.md, Example job."
+notes = "Decided 2026-12-09: after the foundations (I11, I12, AI01, AI03, L07). TuneOx stays offline: the agent downloads images and hands TuneOx files (decided 2026-12-09). Artwork is written into the audio files (decided 2026-12-09), backed up first. Done: find_tracks_without_artwork (grouped by album), set_artwork (stageable for review), the app refreshes shown artwork. USB export writes each distinct cover once as rekordbox does (PIONEER/Artwork/00001/aN.jpg 80 px, aN_m.jpg 240 px) and links it in export.pdb (table 13, track 0x1c) and OneLibrary (image table); tracks added by stick playlist edits get none yet. Review screen done: a 'Review changes' button and toast when an agent stages a set; each step with its note and a 'not sure' flag, proposed artwork next to each track's current one, untick steps or tracks, Apply (one undo) or Discard. Still needs a check on an XDJ-RX3. Steps in docs/specs/ai-and-mcp.md, Example job."
 
 # ───────────────────────── Controllers and DVS ─────────────────────────
 
