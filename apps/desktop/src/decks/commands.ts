@@ -106,6 +106,8 @@ export const commands = {
   setBeatGrid: (trackId: number, beats: Beat[]) => run<{ decks: number[] }>("set_beat_grid", { track_id: trackId, beats }),
   setCueColor: (trackId: number, target: CueTarget, color: number | null) =>
     run<CueEdit>("set_cue_color", { track_id: trackId, ...target, color }),
+  setActiveLoop: (trackId: number, startUs: number, active: boolean) =>
+    run<CueEdit>("set_active_loop", { track_id: trackId, start_us: startUs, active }),
   setCueComment: (trackId: number, target: CueTarget, comment: string | null) =>
     run<CueEdit>("set_cue_comment", { track_id: trackId, ...target, comment }),
 };

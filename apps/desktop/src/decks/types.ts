@@ -34,6 +34,8 @@ export interface MemoryCueState {
   /** Palette index; null = the default (red). */
   color: number | null;
   comment: string | null;
+  /** A memory loop that engages when playback reaches it. */
+  active_loop: boolean;
 }
 
 export interface DeckState {

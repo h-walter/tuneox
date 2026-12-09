@@ -46,7 +46,8 @@ pub use analysis::{
 };
 pub use artwork::{GetArtwork, GetArtworkInput, GetArtworkOutput};
 pub use cue_edit::{
-    CueEditOutput, SetCueColor, SetCueColorInput, SetCueComment, SetCueCommentInput,
+    CueEditOutput, SetActiveLoop, SetActiveLoopInput, SetCueColor, SetCueColorInput, SetCueComment,
+    SetCueCommentInput,
 };
 pub use decks::{
     ButtonAction, DeckBeatJump, DeckBeatJumpInput, DeckCue, DeckCueInput, DeckHotCue,
@@ -399,6 +400,7 @@ registry![
     SetBeatGrid,
     SetCueColor,
     SetCueComment,
+    SetActiveLoop,
     DeckLoad,
     DeckPlay,
     DeckPause,

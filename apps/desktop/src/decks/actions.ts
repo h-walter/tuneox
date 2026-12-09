@@ -416,6 +416,19 @@ export function cueComment(deck: DeckId, target: CueTarget, comment: string): vo
     .catch(toast);
 }
 
+/** Flags or unflags a memory loop as an active loop; Undo flips it back. */
+export function activeLoop(deck: DeckId, startUs: number, active: boolean): void {
+  const track = store.deck(deck).track_id;
+  if (track == null) return;
+  commands
+    .setActiveLoop(track, startUs, active)
+    .then(() => {
+      refreshDecks();
+      pushUndo(active ? "Active loop on" : "Active loop off", () => commands.setActiveLoop(track, startUs, !active).then(refreshDecks));
+    })
+    .catch(toast);
+}
+
 // ── Beat grid edits ─────────────────────────────────────────────────────────
 
 /** Runs a grid edit on `deck`'s track: the waveform and BPM update at once,

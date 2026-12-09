@@ -913,6 +913,32 @@ canvas.detail {
   right: 22px;
 }
 
+/* rekordbox's active-loop icon in the MEMORY list: red when active. */
+.active-loop {
+  position: absolute;
+  top: 50%;
+  right: 40px;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  transform: translateY(-50%);
+  border: none;
+  border-radius: 3px;
+  background: none;
+  color: #5c5e66;
+  font-size: 11px;
+  line-height: 1;
+  cursor: default;
+}
+
+.active-loop:hover {
+  color: #c8cad2;
+}
+
+.active-loop.on {
+  color: #e6283c;
+}
+
 .cue-edit-btn:hover {
   background: #3a3a42;
 }

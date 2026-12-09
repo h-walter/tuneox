@@ -82,6 +82,8 @@ pub struct HotCue {
     /// (colour and comment, kept off the audio thread). 0 for cues stored on
     /// the deck.
     pub tag: u32,
+    /// A memory loop flagged active: it engages when playback reaches it.
+    pub active: bool,
 }
 
 impl HotCue {
@@ -90,6 +92,7 @@ impl HotCue {
             start,
             end: None,
             tag: 0,
+            active: false,
         }
     }
 
@@ -98,6 +101,7 @@ impl HotCue {
             start: lp.start,
             end: Some(lp.end),
             tag: 0,
+            active: false,
         }
     }
 
@@ -705,6 +709,19 @@ impl Deck {
         self.loop_is_latest = false;
     }
 
+    /// Playback just moved forward from `before` to `pos`: engages an
+    /// active memory loop whose start it crossed (rekordbox's active loop,
+    /// with Active Loop Playback on).
+    fn engage_active_loop(&mut self, before: f64) {
+        let reached = self.memory_cues.iter().flatten().find_map(|c| {
+            let end = c.end.filter(|_| c.active)?;
+            (before < c.start && c.start <= self.pos).then_some(Loop::new(c.start, end))
+        });
+        if let Some(lp) = reached {
+            self.set_loop(lp);
+        }
+    }
+
     fn set_loop(&mut self, lp: Loop) {
         self.active_loop = Some(lp);
         self.last_loop = Some(lp);
@@ -1040,6 +1057,8 @@ impl Deck {
                         let over = (self.pos - lp.end).max(0.0);
                         self.pos = lp.start + over % lp.len();
                         self.jumps = self.jumps.wrapping_add(1);
+                    } else if self.active_loop.is_none() {
+                        self.engage_active_loop(before);
                     }
                     if self.pos >= end {
                         self.pos = end;

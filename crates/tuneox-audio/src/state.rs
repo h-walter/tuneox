@@ -119,6 +119,8 @@ pub struct MemoryCueState {
     /// cues stored on the deck have none).
     pub color: Option<u8>,
     pub comment: Option<String>,
+    /// A memory loop that engages when playback reaches it.
+    pub active_loop: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

@@ -20,6 +20,7 @@ fn cue(hot_cue: Option<u8>, start_ms: i64) -> Cue {
         end_us: None,
         color: None,
         comment: None,
+        active_loop: false,
     }
 }
 
@@ -282,6 +283,7 @@ fn migrates_a_version_1_library() {
                     && !l.contains("trashed_at")
                     && !l.contains("stale ")
                     && !l.contains("_edited")
+                    && !l.contains("active_loop")
                     && !l.trim_start().starts_with("edited ")
             })
             .collect::<Vec<_>>()
@@ -1035,6 +1037,7 @@ fn migration_turns_imported_kinds_10_to_17_into_hot_cues_i_to_p() {
         conn.execute_batch(&format!(
             "INSERT INTO cue (track_id, hot_cue, start_us, source_kind) VALUES
                ({id}, NULL, 1, 10), ({id}, NULL, 2, 17), ({id}, NULL, 3, 0), ({id}, NULL, 4, 4);
+             ALTER TABLE cue DROP COLUMN active_loop;
              PRAGMA user_version = 14;"
         ))
         .unwrap();

@@ -15,9 +15,9 @@ function deck(): DeckState {
       { slot: 15, start_us: 7_000_000, end_us: null, color: null, comment: "out" },
     ],
     memory_cues: [
-      { index: 0, start_us: 2_000_000, end_us: null, color: null, comment: null },
-      { index: 1, start_us: 6_000_000, end_us: null, color: 3, comment: "break" },
-      { index: 2, start_us: 9_000_000, end_us: 11_000_000, color: null, comment: null },
+      { index: 0, start_us: 2_000_000, end_us: null, color: null, comment: null, active_loop: false },
+      { index: 1, start_us: 6_000_000, end_us: null, color: 3, comment: "break", active_loop: false },
+      { index: 2, start_us: 9_000_000, end_us: 11_000_000, color: null, comment: null, active_loop: true },
     ],
   };
 }
@@ -41,6 +41,7 @@ describe("cues from the deck state", () => {
     const cues = memoryCues(deck());
     expect(cues.map((c) => c.color)).toEqual([MEMORY_CUE_DEFAULT, HOT_CUE_PALETTE[3], MEMORY_CUE_DEFAULT]);
     expect(cues[1].comment).toBe("break");
+    expect(cues.map((c) => c.active_loop)).toEqual([false, false, true]);
   });
 
   test("X finds the memory cue the deck is parked on", () => {

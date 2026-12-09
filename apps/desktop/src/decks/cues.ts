@@ -12,6 +12,8 @@ export interface ShownCue {
   end_us: number | null;
   color: string;
   comment: string | null;
+  /** A memory loop flagged active (memory cues only). */
+  active_loop?: boolean;
 }
 
 /** Hot cues A–P in slot order; null for an empty slot. */
@@ -40,6 +42,7 @@ export function memoryCues(state: DeckState): ShownCue[] {
     end_us: cue.end_us,
     color: memoryCueColor(cue.color),
     comment: cue.comment || null,
+    active_loop: cue.active_loop,
   }));
 }
 

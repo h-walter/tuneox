@@ -187,6 +187,21 @@ export function CuePanel({ deck }: { deck: DeckId }) {
                 <span className="cue-time">{formatClock(cue.start_us)}</span>
                 <span className="cue-note">{cue.comment ?? (cue.end_us != null ? loopLabel(cue.start_us, cue.end_us, state.original_bpm) : "")}</span>
               </button>
+              {cue.end_us != null && (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  className={`active-loop${cue.active_loop ? " on" : ""}`}
+                  title={cue.active_loop ? "Active loop: engages when playback reaches it (click to turn off)" : "Make this an active loop: it engages when playback reaches it"}
+                  aria-label="Active loop"
+                  aria-pressed={!!cue.active_loop}
+                  onMouseDown={noFocus}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => act.activeLoop(deck, cue.start_us, !cue.active_loop)}
+                >
+                  ⟳
+                </button>
+              )}
               <EditButton title={`Name or colour this memory ${cue.end_us != null ? "loop" : "cue"}`} onEdit={() => setEditing(`m${cue.start_us}`)} />
               <DeleteButton title={`Delete this memory ${cue.end_us != null ? "loop" : "cue"}`} onDelete={() => act.memoryCueDelete(deck, cue.id)} />
             </li>

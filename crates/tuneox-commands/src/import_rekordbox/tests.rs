@@ -32,7 +32,7 @@ CREATE TABLE djmdPlaylist (ID VARCHAR, ParentID VARCHAR, Name VARCHAR, Attribute
 CREATE TABLE djmdSongPlaylist (PlaylistID VARCHAR, ContentID VARCHAR, TrackNo INTEGER,
     rb_local_deleted INTEGER);
 CREATE TABLE djmdCue (ContentID VARCHAR, Kind INTEGER, InMsec INTEGER, OutMsec INTEGER,
-    ColorTableIndex INTEGER, Comment VARCHAR, rb_local_deleted INTEGER);
+    ColorTableIndex INTEGER, Comment VARCHAR, rb_local_deleted INTEGER, ActiveLoop INTEGER);
 CREATE TABLE djmdMixerParam (ContentID VARCHAR, GainHigh INTEGER, GainLow INTEGER,
     rb_local_deleted INTEGER);
 ";
@@ -78,7 +78,8 @@ fn rekordbox_dir(root: &Path) -> std::path::PathBuf {
            ('x', 'root', 'Gone', 0, 3, NULL, 1);
          INSERT INTO djmdSongPlaylist VALUES
            ('p', '2', 1, 0), ('p', '1', 2, 0), ('p', '3', 3, 0), ('p', '4', 4, 0);
-         INSERT INTO djmdCue VALUES
+         INSERT INTO djmdCue (ContentID, Kind, InMsec, OutMsec, ColorTableIndex, Comment,
+           rb_local_deleted) VALUES
            ('1', 1, 24, -1, 0, NULL, 0),
            ('1', 5, 45739, -1, 3, 'Drop', 0),
            ('1', 4, 280000, 287619, 0, NULL, 0),
@@ -87,6 +88,7 @@ fn rekordbox_dir(root: &Path) -> std::path::PathBuf {
            ('1', 10, 60000, -1, 0, 'Build', 0),
            ('1', 17, 90000, 94000, 0, NULL, 0),
            ('4', 1, 999, -1, 0, NULL, 0);
+         UPDATE djmdCue SET ActiveLoop = 1 WHERE Kind = 4;
          -- Track 1's Auto Gain: 0.5 as float32 (0x3F000000) split in halves.
          INSERT INTO djmdMixerParam VALUES ('1', 16128, 0, 0);"
     ))
@@ -213,6 +215,8 @@ fn imports_a_rekordbox_library() {
         Some("Build"),
         "rekordbox 7.3's I–P"
     );
+    assert!(cues[1].active_loop, "rekordbox's active loop flag");
+    assert!(!cues[0].active_loop);
     assert_eq!(cues[3].comment.as_deref(), Some("Drop"));
     assert_eq!(cues[3].color, Some(3));
 

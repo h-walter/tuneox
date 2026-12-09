@@ -361,6 +361,7 @@ impl Command for ImportUsbTracks {
                             end_us: c.loop_end_ms.map(|e| e as i64 * 1000),
                             color: None,
                             comment: c.comment,
+                            active_loop: false,
                         };
                         (cue, None)
                     })

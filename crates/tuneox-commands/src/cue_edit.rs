@@ -1,4 +1,5 @@
-//! Cue colours and comments (names), as rekordbox's cue list edits them.
+//! Cue colours, comments (names) and active loops, as rekordbox's cue list
+//! edits them.
 //! The library changes at once (recorded, so `undo` reverses it) and every
 //! deck holding the track shows it.
 
@@ -67,6 +68,7 @@ impl Command for SetCueColor {
             input.start_us,
             Some(input.color),
             None,
+            None,
         )
     }
 }
@@ -89,7 +91,44 @@ impl Command for SetCueComment {
             input.start_us,
             None,
             Some(comment),
+            None,
         )
+    }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetActiveLoopInput {
+    pub track_id: TrackId,
+    /// Start of the memory loop.
+    pub start_us: i64,
+    pub active: bool,
+}
+
+pub struct SetActiveLoop;
+
+impl Command for SetActiveLoop {
+    const NAME: &'static str = "set_active_loop";
+    const DESCRIPTION: &'static str = "Flags a memory loop (by start_us) as an active loop, or clears the flag. A deck playing the track engages an active loop by itself when playback reaches its start, as rekordbox with Active Loop Playback on. Shows on the decks holding the track; re-imports from rekordbox keep it.";
+    const EFFECT: Effect = Effect::Edit;
+    type Input = SetActiveLoopInput;
+    type Output = CueEditOutput;
+
+    fn run(ctx: &mut Context, input: SetActiveLoopInput) -> Result<CueEditOutput> {
+        ctx.flush_saves();
+        let is_loop = ctx
+            .library
+            .cues(input.track_id)?
+            .iter()
+            .any(|c| c.hot_cue.is_none() && c.start_us == input.start_us && c.end_us.is_some());
+        if !is_loop {
+            return Err(Error::NotFound(format!(
+                "memory loop at {} µs on track {}",
+                input.start_us, input.track_id
+            )));
+        }
+        let (track, start) = (input.track_id, Some(input.start_us));
+        edit(ctx, track, None, start, None, None, Some(input.active))
     }
 }
 
@@ -100,6 +139,7 @@ fn edit(
     start_us: Option<i64>,
     color: Option<Option<u8>>,
     comment: Option<Option<&str>>,
+    active_loop: Option<bool>,
 ) -> Result<CueEditOutput> {
     let start_us = match (hot_cue, start_us) {
         (Some(slot), None) if slot < 16 => 0,
@@ -119,7 +159,7 @@ fn edit(
     ctx.flush_saves();
     let previous = ctx
         .library
-        .edit_cue(track, hot_cue, start_us, color, comment)?;
+        .edit_cue(track, hot_cue, start_us, color, comment, active_loop)?;
     if previous.is_empty() {
         return Err(Error::NotFound(match hot_cue {
             Some(slot) => format!("hot cue {} on track {track}", (b'A' + slot) as char),
