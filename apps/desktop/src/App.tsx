@@ -2,6 +2,7 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } f
 import {
   api,
   loadAllTracks,
+  onLibraryChanged,
   onProgress,
   type Device,
   type HistorySession,
@@ -117,6 +118,40 @@ export default function App() {
       unlisten.then((stop) => stop());
     };
   }, []);
+
+  // An agent or the CLI changed the library through this app: reload it and
+  // the open playlist, once the burst of changes settles.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const unlisten = onLibraryChanged(() => {
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        load();
+        setView((v) => ({ ...v }));
+        // Offer to undo it: every outside edit is recorded in the core.
+        const [edit] = await api.listEdits(1).catch(() => []);
+        if (!edit || edit.undone) return;
+        const what = edit.command.replace(/_/g, " ");
+        toast(`Changed from outside TuneOx: ${what}`, {
+          label: "Undo",
+          run: async () => {
+            try {
+              await api.undoEdit(edit.id);
+              toast(`Undone: ${what}`);
+              load();
+              setView((v) => ({ ...v }));
+            } catch (e) {
+              toast(e);
+            }
+          },
+        });
+      }, 300);
+    });
+    return () => {
+      clearTimeout(timer);
+      unlisten.then((stop) => stop());
+    };
+  }, [load]);
 
   // Playlist and history contents come from the core; everything else is local.
   useEffect(() => {

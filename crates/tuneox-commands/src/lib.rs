@@ -16,12 +16,14 @@ mod edit_tracks;
 mod export_usb;
 mod grid_edit;
 mod history;
+pub mod host;
 mod import_rekordbox;
 mod library;
 mod playlists;
 mod saves;
 mod stick_manifest;
 mod trash;
+mod undo;
 mod waveform;
 
 use std::path::PathBuf;
@@ -90,6 +92,9 @@ pub use saves::{Save, SaveFailure, Saver};
 pub use trash::{
     CountOutput, EmptyTrash, EmptyTrashInput, ListTrash, ListTrashOutput, RemoveTracks,
     RestoreFromTrash, TrackIdsInput, TrashedTrack,
+};
+pub use undo::{
+    Edit, ListEditsInput, ListEditsOutput, ListHistoryOfEdits, Redo, StepInput, StepOutput, Undo,
 };
 pub use waveform::{GetWaveform, GetWaveformInput, GetWaveformOutput};
 
@@ -289,8 +294,23 @@ fn run_typed<C: Command>(ctx: &mut Context, input: Value) -> Result<Value> {
     };
     let input: C::Input =
         serde_json::from_value(input).map_err(|e| Error::InvalidInput(e.to_string()))?;
-    let output = C::run(ctx, input)?;
-    Ok(serde_json::to_value(output).expect("outputs serialize"))
+    // Every edit is recorded so it can be undone, whoever made it. Deck
+    // commands save through their own path and aren't.
+    let record = matches!(C::EFFECT, Effect::Edit | Effect::Destructive)
+        && !C::PLAYER
+        && !undo::UNRECORDED.contains(&C::NAME);
+    // SAFETY: finished below, while `ctx.library` is still alive.
+    let recording = if record {
+        Some(unsafe { ctx.library.record() }?)
+    } else {
+        None
+    };
+    let output = C::run(ctx, input);
+    if let Some(recording) = recording {
+        // A command that failed part way still keeps what it changed undoable.
+        ctx.library.finish(recording, C::NAME)?;
+    }
+    Ok(serde_json::to_value(output?).expect("outputs serialize"))
 }
 
 macro_rules! registry {
@@ -357,6 +377,9 @@ registry![
     ImportUsbHistory,
     ListHistory,
     GetHistory,
+    Undo,
+    Redo,
+    ListHistoryOfEdits,
     GridSetDownbeat,
     GridShift,
     GridSetBpm,

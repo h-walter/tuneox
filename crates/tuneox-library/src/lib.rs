@@ -10,7 +10,7 @@ use tuneox_core::{
 };
 
 const SCHEMA: &str = include_str!("schema.sql");
-const SCHEMA_VERSION: i64 = 12;
+const SCHEMA_VERSION: i64 = 13;
 
 /// Upgrades from each older schema version: `MIGRATIONS[n]` takes a library
 /// from version n + 1 to n + 2. New libraries get `schema.sql` directly.
@@ -72,7 +72,26 @@ const MIGRATIONS: &[&str] = &[
     "DELETE FROM analysis;",
     // 10 → 11: beat grids edited in TuneOx, which re-imports keep.
     "ALTER TABLE track ADD COLUMN grid_edited INTEGER NOT NULL DEFAULT 0;",
-    // 11 → 12: keys detected by TuneOx's analysis. Analysed tracks without
+    // 11 → 12: library undo. Undo records only tables with a primary key.
+    "CREATE TABLE trash_entry_new (
+         id          INTEGER PRIMARY KEY,
+         track_id    INTEGER NOT NULL REFERENCES track (id) ON DELETE CASCADE,
+         playlist_id INTEGER NOT NULL REFERENCES playlist (id) ON DELETE CASCADE,
+         position    INTEGER NOT NULL
+     );
+     INSERT INTO trash_entry_new (track_id, playlist_id, position)
+         SELECT track_id, playlist_id, position FROM trash_entry;
+     DROP TABLE trash_entry;
+     ALTER TABLE trash_entry_new RENAME TO trash_entry;
+     CREATE TABLE edit_log (
+         id      INTEGER PRIMARY KEY,
+         command TEXT NOT NULL,
+         made_at INTEGER NOT NULL,
+         rows    INTEGER NOT NULL,
+         undone  INTEGER NOT NULL DEFAULT 0,
+         changes BLOB NOT NULL
+     );",
+    // 12 → 13: keys detected by TuneOx's analysis. Analysed tracks without
     // a key are analysed again to get one.
     "ALTER TABLE analysis ADD COLUMN musical_key TEXT;
      ALTER TABLE analysis ADD COLUMN key_confidence REAL;
@@ -987,8 +1006,10 @@ mod history;
 mod playlists;
 mod tracks;
 mod trash;
+mod undo;
 
 pub use history::{History, HistoryEntry, Played};
 pub use tracks::TrackEdit;
+pub use undo::{Edit, Recording};
 #[cfg(test)]
 mod tests;

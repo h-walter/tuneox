@@ -115,6 +115,9 @@ feature = "Undo/redo for library edits (cues, grid, metadata, playlists)"
 rekordbox = "rekordbox has undo in grid edit, lighting and EDIT mode only"
 priority = "P1"
 commands = ["undo", "redo", "list_history_of_edits"]
+tests = ["edits_undo_and_redo_newest_first", "undoing_an_import_takes_cues_grids_and_entries_with_its_tracks", "any_edit_command_can_be_undone"]
+manual = ["Edit tags, delete a playlist and import from rekordbox, then undo all three and redo them: the library matches each step"]
+notes = "Every non-deck edit command runs under an SQLite session; its changeset goes in edit_log (last 100, at most 256 MB). Undo applies the inverse newest first and stops if the same values changed since. Deck edits (they save on their own path) and analysis aren't recorded. The window's own ⌘Z stack is unchanged; it offers Undo for edits made from outside."
 
 [[item]]
 id = "I12"
@@ -123,7 +126,9 @@ feature = "One process owns the library; desktop, CLI and MCP share it and see e
 rekordbox = "n/a (TuneOx automation requirement)"
 priority = "P1"
 commands = ["subscribe_events"]
+tests = ["commands_go_to_the_app_while_it_serves_the_library"]
 manual = ["Load and play a track via `tuneox run deck_load` while the desktop is open: the desktop deck shows it"]
+notes = "The app serves commands on library.sock beside the database (mode 0600); the CLI and `tuneox mcp` use it when it answers, else open the library. The window reloads after an outside change. Still to do: subscribe_events, so MCP clients can watch changes too."
 
 # ───────────────────────── Import and interop ─────────────────────────
 
@@ -1040,6 +1045,28 @@ rekordbox = "n/a"
 priority = "P1"
 tests = ["legacy_handshake_and_tools", "modern_requests_are_stateless"]
 manual = ["Claude can import, search, build a playlist and set cues through MCP alone"]
+
+# ───────────────────────── AI and agents (docs/specs/ai-and-mcp.md) ─────────────────────────
+
+[[item]]
+id = "AI01"
+area = "AI"
+feature = "Every change an agent makes, from the AI panel or any MCP client, is backed up and can be undone in one step"
+rekordbox = "n/a (TuneOx automation requirement)"
+priority = "P1"
+commands = ["undo", "redo", "list_history_of_edits"]
+manual = ["An agent edits tags on 50 tracks through `tuneox mcp`; one undo puts them all back, files included"]
+notes = "Decided 2026-12-09: a foundation, built before agent jobs. Lives in the command layer (with I11), not the panel, so external MCP clients get it too. Files an agent changes have their old tags and artwork kept first. Library part done with I11 (undo, redo, list_history_of_edits); file backups come with tag writing."
+
+[[item]]
+id = "AI02"
+area = "AI"
+feature = "Missing artwork job: an agent finds artwork for tracks without it, you review a grid, it's applied and shows in TuneOx, other apps and on players"
+rekordbox = "n/a (rekordbox: one track at a time, by hand)"
+priority = "P1"
+commands = ["lookup_artwork", "stage_artwork", "set_artwork"]
+manual = ["On a copy of a library, an agent adds artwork to tracks without any; low-confidence matches are flagged; undo removes it all", "After export, the artwork shows on an XDJ-RX3"]
+notes = "Decided 2026-12-09: after the foundations (I11, I12, AI01, change sets, HTTP client, tag writing). Artwork is written into the audio files (decided 2026-12-09), backed up first. Needs artwork in USB export (export writes none yet). Steps in docs/specs/ai-and-mcp.md, Example job."
 
 # ───────────────────────── Controllers and DVS ─────────────────────────
 

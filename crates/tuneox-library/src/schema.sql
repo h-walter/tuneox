@@ -111,6 +111,7 @@ CREATE INDEX playlist_track_track ON playlist_track (track_id);
 
 -- Where trashed tracks were in playlists, so restoring puts them back.
 CREATE TABLE trash_entry (
+    id          INTEGER PRIMARY KEY,  -- undo records only tables with one
     track_id    INTEGER NOT NULL REFERENCES track (id) ON DELETE CASCADE,
     playlist_id INTEGER NOT NULL REFERENCES playlist (id) ON DELETE CASCADE,
     position    INTEGER NOT NULL
@@ -147,6 +148,17 @@ CREATE TABLE history_entry (
     title      TEXT NOT NULL,
     artist     TEXT NOT NULL,
     PRIMARY KEY (history_id, position)
+);
+
+-- Library edits, newest last, each as an SQLite changeset so it can be
+-- undone and redone (undo.rs).
+CREATE TABLE edit_log (
+    id      INTEGER PRIMARY KEY,
+    command TEXT NOT NULL,
+    made_at INTEGER NOT NULL,
+    rows    INTEGER NOT NULL,
+    undone  INTEGER NOT NULL DEFAULT 0,
+    changes BLOB NOT NULL
 );
 
 CREATE VIRTUAL TABLE track_search USING fts5 (
