@@ -78,6 +78,9 @@ pub struct ExportUsbOutput {
     pub removed: usize,
     /// Everything brought home from the stick first.
     pub home: Home,
+    /// Cue changes made on players brought home first: tracks whose cues
+    /// the player's replaced, plus player cues added as memory cues.
+    pub cue_changes: u32,
 }
 
 pub struct ExportUsb;
@@ -182,12 +185,14 @@ impl Command for ExportUsb {
             newer_players: newer,
             history_plays: home.history_plays,
             removed: 0,
+            cue_changes: home.cues_updated as u32,
             home,
         };
         let mut stick_ids: HashMap<TrackId, u32> = HashMap::new();
         let mut tracks = Vec::new();
         let mut used_paths = HashSet::new();
         let mut covers = HashMap::new();
+        let mut analysed = Vec::new();
         let mut playlists = Vec::new();
         let mut tags = BTreeMap::new();
         let before_files = before.as_ref();
@@ -281,7 +286,7 @@ impl Command for ExportUsb {
                             // from the analysis files: the stick's are kept.
                             let cues = ctx.library.cues(id)?;
                             let copied =
-                                crate::devices::anlz_cues(&Path::new(&dir).join("ANLZ0000.DAT"));
+                                crate::devices::cues_at(&Path::new(&dir).join("ANLZ0000.DAT"));
                             let keep = (crate::stick_home::cue_key(&cues)
                                 != crate::stick_home::cue_key(&copied))
                             .then_some(cues);
@@ -297,6 +302,9 @@ impl Command for ExportUsb {
                         None => None,
                     };
                     out.analysed += analysis.is_some() as usize;
+                    if let Some(a) = &analysis {
+                        analysed.push((id, a.clone()));
+                    }
                     files.extend(written);
                     let mut row = pdb_track(stick_id, &track, dest, analysis);
                     tags.insert(row.path.clone(), stick_manifest::tag_hash(&row));
@@ -405,11 +413,13 @@ impl Command for ExportUsb {
         if let Some(before) = &before {
             out.removed = stick_manifest::remove_stale(&root, before, &manifest);
         }
+        crate::stick_cues::record(ctx, &root, &analysed)?;
         for stored in written.iter().map(String::as_str).chain([
             "/PIONEER/rekordbox/export.pdb",
             "/PIONEER/rekordbox/exportExt.pdb",
             "/PIONEER/rekordbox/exportLibrary.db",
             "/PIONEER/TuneOx/stick.json",
+            "/PIONEER/TuneOx/cues.json",
         ]) {
             remove_apple_double(&root, stored);
         }
@@ -563,7 +573,7 @@ pub(crate) fn copy_analysis(
     // The stick already has these cues (set on a player): keep its files.
     if let Some(cues) = keep
         && on_stick(root, &stored_dat).is_file()
-        && crate::stick_home::cue_key(&crate::devices::anlz_cues(&on_stick(root, &stored_dat)))
+        && crate::stick_home::cue_key(&crate::devices::cues_at(&on_stick(root, &stored_dat)))
             == crate::stick_home::cue_key(cues)
     {
         for ext in ["DAT", "EXT", "2EX"] {

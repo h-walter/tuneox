@@ -136,6 +136,8 @@ export interface ExportReport {
   history_plays: number;
   /** Audio and analysis files only an earlier export needed, removed from the stick. */
   removed: number;
+  /** Cue changes made on players brought home first. */
+  cue_changes: number;
 }
 
 /** A play history session brought home from a stick. */

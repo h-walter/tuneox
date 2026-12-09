@@ -1,7 +1,8 @@
 //! Bringing a stick's changes home before TuneOx writes to it: play history,
 //! songs and playlists put on it from elsewhere (rekordbox, another
-//! computer), and tag and cue changes made on a player or in rekordbox. When
-//! a track changed both on the stick and in TuneOx, the newer change wins.
+//! computer), tag changes made in rekordbox (when a track changed both on
+//! the stick and in TuneOx, the newer change wins) and cue changes made on
+//! players (`stick_cues`).
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -15,9 +16,9 @@ use tuneox_pioneer::pdb::{DeviceLibrary, PdbTrack};
 
 use crate::devices::{
     CopyUsbTracks, CopyUsbTracksInput, DeviceInput, ImportUsbTracks, ImportUsbTracksInput,
-    anlz_cues, read_stick,
+    read_stick,
 };
-use crate::export_usb::{library_id, on_stick, pdb_track};
+use crate::export_usb::{library_id, pdb_track};
 use crate::{Command, Context, Effect, Result, stick_manifest};
 
 /// What came home from a stick.
@@ -31,12 +32,13 @@ pub struct Home {
     pub playlists: usize,
     /// Tracks whose tags changed on the stick, more recently than here.
     pub tags_updated: usize,
-    /// Tracks whose cues changed on the stick, more recently than here.
+    /// Cue changes made on players: tracks whose cues the player's
+    /// replaced, plus player cues added as memory cues (`import_usb_cues`).
     pub cues_updated: usize,
 }
 
-/// A stick file written by TuneOx counts as changed since when it's a
-/// different size or was modified this long after the export.
+/// The stick's library counts as rewritten since the export when it was
+/// modified this long after it.
 const SLACK_MS: i64 = 10_000;
 
 /// `lib` is the stick's library, from `read_stick`.
@@ -226,8 +228,8 @@ pub(crate) fn bring_home(ctx: &mut Context, root: &Path, lib: &DeviceLibrary) ->
         ctx.library.set_playlist_tracks(id, &tracks)?;
     }
 
-    // Tag and cue changes, only on tracks TuneOx wrote: it knows what it
-    // wrote, so it can tell which side changed.
+    // Tag changes, only on tracks TuneOx wrote: it knows what it wrote, so
+    // it can tell which side changed.
     let Some(manifest) = &manifest else {
         return Ok(home);
     };
@@ -270,43 +272,12 @@ pub(crate) fn bring_home(ctx: &mut Context, root: &Path, lib: &DeviceLibrary) ->
             )?;
             home.tags_updated += 1;
         }
-
-        // Cues: an analysis file that's not as TuneOx wrote it, holding cues
-        // that are neither the library's nor the ones TuneOx copied there.
-        let Some(dat) = t.analysis_path.as_deref() else {
-            continue;
-        };
-        let mut stick_time = None;
-        for stored in [dat.to_string(), dat.replace(".DAT", ".EXT")] {
-            let Some(time) = modified(&on_stick(root, &stored)) else {
-                continue;
-            };
-            // A file TuneOx didn't write here (a player added an .EXT) is new.
-            let changed = manifest.files.get(&stored).is_none_or(|w| {
-                std::fs::metadata(on_stick(root, &stored)).is_ok_and(|m| m.len() != w.size)
-                    || time > exported + SLACK_MS
-            });
-            if changed {
-                stick_time = stick_time.max(Some(time));
-            }
-        }
-        let Some(stick_time) = stick_time else {
-            continue;
-        };
-        let stick = anlz_cues(&on_stick(root, dat));
-        let mac = ctx.library.cues(id)?;
-        let copied = ctx
-            .library
-            .analysis_dir(id)?
-            .map(|d| anlz_cues(&Path::new(&d).join("ANLZ0000.DAT")))
-            .unwrap_or_default();
-        let (s, m, c) = (cue_key(&stick), cue_key(&mac), cue_key(&copied));
-        if s == m || s == c || (m != c && mac_time > stick_time) {
-            continue;
-        }
-        ctx.library.set_cues(id, &stick)?;
-        home.cues_updated += 1;
     }
+
+    // Cues set on a player: what export recorded in cues.json tells which
+    // side changed.
+    let cues = crate::stick_cues::import(ctx, root)?;
+    home.cues_updated = (cues.replaced + cues.added) as usize;
     Ok(home)
 }
 
@@ -364,7 +335,7 @@ pub struct ImportUsbChanges;
 
 impl Command for ImportUsbChanges {
     const NAME: &'static str = "import_usb_changes";
-    const DESCRIPTION: &'static str = "Brings a USB stick's changes into the library: play history; songs that aren't in the collection (copied to this Mac) with the stick's playlists (into the folder a synced stick follows, else a folder named after the stick); and tag and cue changes made on a player or in rekordbox, where the newer of the stick's and the library's change wins. The stick isn't changed. The app runs this when a stick is plugged in, and every export runs it first.";
+    const DESCRIPTION: &'static str = "Brings a USB stick's changes into the library: play history; songs that aren't in the collection (copied to this Mac) with the stick's playlists (into the folder a synced stick follows, else a folder named after the stick); tag changes made in rekordbox, where the newer of the stick's and the library's change wins; and cue changes made on players, as import_usb_cues does. The stick isn't changed. The app runs this when a stick is plugged in, and every export runs it first.";
     const EFFECT: Effect = Effect::Edit;
     type Input = DeviceInput;
     type Output = Home;
@@ -378,6 +349,8 @@ impl Command for ImportUsbChanges {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::devices::cues_at;
+    use crate::export_usb::on_stick;
     use crate::export_usb::tests::setup;
     use crate::export_usb::{ExportUsb, ExportUsbInput, analysis_dir};
     use tuneox_pioneer::{pdb, pdb_write};
@@ -578,7 +551,7 @@ mod tests {
             .unwrap();
         let dat = on_stick(&stick, a.analysis_path.as_deref().unwrap());
         assert_eq!(
-            cue_key(&anlz_cues(&dat)),
+            cue_key(&cues_at(&dat)),
             [(Some(0), 1500, None)],
             "the player's cue stays"
         );

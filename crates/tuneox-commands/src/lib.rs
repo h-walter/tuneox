@@ -25,6 +25,7 @@ mod library;
 mod playlists;
 mod quality;
 mod saves;
+mod stick_cues;
 mod stick_home;
 mod stick_manifest;
 mod trash;
@@ -121,6 +122,7 @@ pub use quality::{
     Quality, TrackQuality,
 };
 pub use saves::{Save, SaveFailure, Saver};
+pub use stick_cues::{ImportUsbCues, ImportUsbCuesOutput};
 pub use stick_home::{Home, ImportUsbChanges};
 pub use trash::{
     CountOutput, EmptyTrash, EmptyTrashInput, ListTrash, ListTrashOutput, RemoveTracks,
@@ -474,6 +476,7 @@ registry![
     SetCueColor,
     SetCueComment,
     SetActiveLoop,
+    ImportUsbCues,
     DeckLoad,
     DeckPlay,
     DeckPause,

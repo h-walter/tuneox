@@ -223,6 +223,32 @@ impl Command for ReadUsbLibrary {
     }
 }
 
+fn read_anlz(path: &Path) -> Option<AnlzFile> {
+    std::fs::read(path)
+        .ok()
+        .and_then(|b| AnlzFile::parse(b).ok())
+}
+
+/// The cues in a track's analysis files, given the path of its `.DAT`:
+/// `.EXT` has all hot cues with comments, `.DAT` only A–C.
+pub(crate) fn cues_at(dat: &Path) -> Vec<Cue> {
+    read_anlz(&dat.with_extension("EXT"))
+        .and_then(|a| a.cues().ok())
+        .filter(|c| !c.is_empty())
+        .or_else(|| read_anlz(dat).and_then(|a| a.cues().ok()))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|c| Cue {
+            hot_cue: (1..=8).contains(&c.hot_cue).then(|| c.hot_cue as u8 - 1),
+            start_us: c.time_ms as i64 * 1000,
+            end_us: c.loop_end_ms.map(|e| e as i64 * 1000),
+            color: None,
+            comment: c.comment,
+            active_loop: false,
+        })
+        .collect()
+}
+
 pub(crate) fn read_stick(root: &Path) -> Result<pdb::DeviceLibrary> {
     read_both(root).map(|m| m.library)
 }
@@ -348,14 +374,13 @@ impl Command for ImportUsbTracks {
                 .upsert_track(&id.to_string(), &track_info(root, t), dir.as_deref())?
                 .id;
             if let Some(dat) = dat {
-                let read = |p: PathBuf| std::fs::read(p).ok().and_then(|b| AnlzFile::parse(b).ok());
-                if let Some(grid) = read(dat.clone())
+                if let Some(grid) = read_anlz(&dat)
                     .and_then(|a| a.beat_grid().ok().flatten())
                     .filter(|g| !g.beats.is_empty())
                 {
                     import.set_beat_grid(track, &grid)?;
                 }
-                let cues: Vec<_> = anlz_cues(&dat).into_iter().map(|c| (c, None)).collect();
+                let cues: Vec<_> = cues_at(&dat).into_iter().map(|c| (c, None)).collect();
                 import.replace_cues(track, &cues)?;
             }
             ids.push(track);
@@ -363,28 +388,6 @@ impl Command for ImportUsbTracks {
         import.commit()?;
         Ok(ImportUsbTracksOutput { track_ids: ids })
     }
-}
-
-/// The cues in a track's analysis files, given its `.DAT`: from the `.EXT`
-/// beside it when it has any (all hot cues, with comments; the `.DAT` holds
-/// only A–C).
-pub(crate) fn anlz_cues(dat: &Path) -> Vec<Cue> {
-    let read = |p: &Path| std::fs::read(p).ok().and_then(|b| AnlzFile::parse(b).ok());
-    read(&dat.with_extension("EXT"))
-        .and_then(|a| a.cues().ok())
-        .filter(|c| !c.is_empty())
-        .or_else(|| read(dat).and_then(|a| a.cues().ok()))
-        .unwrap_or_default()
-        .into_iter()
-        .map(|c| Cue {
-            hot_cue: (1..=8).contains(&c.hot_cue).then(|| c.hot_cue as u8 - 1),
-            start_us: c.time_ms as i64 * 1000,
-            end_us: c.loop_end_ms.map(|e| e as i64 * 1000),
-            color: None,
-            comment: c.comment,
-            active_loop: false,
-        })
-        .collect()
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

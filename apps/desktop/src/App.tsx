@@ -1457,7 +1457,7 @@ export default function App() {
           onDone={(path, report) => {
             setStickVersion((v) => v + 1);
             toast(`Exported to ${stickName(path)} · ${report.tracks.toLocaleString()} tracks`);
-            if (report.history_plays > 0) load(); // new history, play counts
+            if (report.history_plays > 0 || report.cue_changes > 0) load(); // history, play counts, cues
           }}
         />
       )}
