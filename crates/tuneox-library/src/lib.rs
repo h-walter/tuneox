@@ -10,7 +10,7 @@ use tuneox_core::{
 };
 
 const SCHEMA: &str = include_str!("schema.sql");
-const SCHEMA_VERSION: i64 = 16;
+const SCHEMA_VERSION: i64 = 17;
 
 /// Upgrades from each older schema version: `MIGRATIONS[n]` takes a library
 /// from version n + 1 to n + 2. New libraries get `schema.sql` directly.
@@ -111,7 +111,23 @@ const MIGRATIONS: &[&str] = &[
     // cues; they become hot cues I–P.
     "UPDATE cue SET hot_cue = source_kind - 2
      WHERE hot_cue IS NULL AND source_kind BETWEEN 10 AND 17;",
-    // 15 → 16: active loops.
+    // 15 → 16: change sets.
+    "CREATE TABLE IF NOT EXISTS change_set (
+         id         INTEGER PRIMARY KEY,
+         title      TEXT NOT NULL,
+         created_at INTEGER NOT NULL,
+         status     TEXT NOT NULL,   -- staged, applied, discarded, failed
+         edit_id    INTEGER,         -- edit_log.id once applied
+         error      TEXT
+     );
+     CREATE TABLE IF NOT EXISTS change_set_step (
+         change_set_id INTEGER NOT NULL REFERENCES change_set (id) ON DELETE CASCADE,
+         position      INTEGER NOT NULL,
+         command       TEXT NOT NULL,
+         input         TEXT NOT NULL,   -- JSON
+         PRIMARY KEY (change_set_id, position)
+     );",
+    // 16 → 17: active loops.
     "ALTER TABLE cue ADD COLUMN active_loop INTEGER NOT NULL DEFAULT 0;",
 ];
 
@@ -1070,12 +1086,14 @@ fn mark_cues_edited(tx: &Transaction, track: TrackId) -> Result<()> {
 }
 
 mod analysis;
+mod change_sets;
 mod history;
 mod playlists;
 mod tracks;
 mod trash;
 mod undo;
 
+pub use change_sets::{ChangeSet, RowChange};
 pub use history::{History, HistoryEntry, Played};
 pub use tracks::TrackEdit;
 pub use undo::{Edit, FileWrite, Recording};

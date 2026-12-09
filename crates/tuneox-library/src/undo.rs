@@ -62,7 +62,7 @@ pub struct FileWrite {
 }
 
 /// Changes being recorded; see [`Library::record`].
-pub struct Recording(Session<'static>);
+pub struct Recording(pub(crate) Session<'static>);
 
 impl Library {
     /// Starts recording changes made on this library's connection.

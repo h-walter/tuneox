@@ -725,7 +725,7 @@ rekordbox = "ActiveLoopBehavior; modifyCueOptionActiveLoop"
 priority = "P2"
 commands = ["set_active_loop"]
 tests = ["active_loops_engage_when_reached", "active_loops_are_flagged_on_decks_and_undo"]
-notes = "Schema 16: cue.active_loop, imported from djmdCue.ActiveLoop (1 = active). A memory loop flagged active engages when forward playback crosses its start; seeking or a hot cue landing inside it doesn't, and EXIT plays on past it. The MEMORY list's ⟳ toggles it (red when on). Always on: there's no Active Loop Playback preference yet, and nothing happens on load. Not written to USB exports."
+notes = "Schema 17: cue.active_loop, imported from djmdCue.ActiveLoop (1 = active). A memory loop flagged active engages when forward playback crosses its start; seeking or a hot cue landing inside it doesn't, and EXIT plays on past it. The MEMORY list's ⟳ toggles it (red when on). Always on: there's no Active Loop Playback preference yet, and nothing happens on load. Not written to USB exports."
 
 [[item]]
 id = "C06"
@@ -1066,6 +1066,17 @@ priority = "P1"
 commands = ["undo", "redo", "list_history_of_edits"]
 manual = ["An agent edits tags on 50 tracks through `tuneox mcp`; one undo puts them all back, files included"]
 notes = "Decided 2026-12-09: a foundation, built before agent jobs. Lives in the command layer (with I11), not the panel, so external MCP clients get it too. Files an agent changes have their old tags and artwork kept first. Library part done with I11 (undo, redo, list_history_of_edits); file tags with L07 (write_file_tags keeps the values it replaced, and undo writes them back). Artwork backups come with set_artwork."
+
+[[item]]
+id = "AI03"
+area = "AI"
+feature = "Change sets: an agent stages edits, the user reviews exactly what they'd change, then applies them as one undo step or discards them"
+rekordbox = "n/a (TuneOx automation requirement)"
+priority = "P1"
+commands = ["stage_changes", "get_change_set", "list_change_sets", "apply_change_set", "discard_change_set"]
+tests = ["staged_edits_change_nothing_until_applied_as_one_undo_step"]
+manual = ["The AI panel shows a staged change set's rows and file changes, and Apply / Discard work"]
+notes = "Any library edit command can be a step (not stick writes, audio copies or analysis). The preview runs the steps on a VACUUM INTO copy (with dry_run where a command has one, so files aren't touched) and lists every changed row, before and after: 0.6 s on 2,125 tracks. Applying records one edit; a failing step reverses the ones before it. The panel UI comes with the panel."
 
 [[item]]
 id = "AI02"
