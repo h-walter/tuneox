@@ -68,7 +68,7 @@ impl Analyzer {
             .map_or(2, |n| n.get() / 2)
             .max(1);
         for _ in 0..workers {
-            let library = Library::open(path)?;
+            let mut library = Library::open(path)?;
             library.set_lock_wait(std::time::Duration::from_secs(10))?;
             let shared = shared.clone();
             std::thread::Builder::new()
