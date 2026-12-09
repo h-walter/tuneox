@@ -23,6 +23,7 @@ pub mod host;
 mod import_rekordbox;
 mod library;
 mod playlists;
+mod quality;
 mod saves;
 mod stick_manifest;
 mod trash;
@@ -108,6 +109,9 @@ pub use playlists::{
     MovePlaylistInput, PlaylistTracks, RemoveFromPlaylist, RemoveFromPlaylistInput, RenamePlaylist,
     RenamePlaylistInput, ReorderPlaylist, ReorderPlaylistInput, SetPlaylistTracks,
     SetPlaylistTracksInput,
+};
+pub use quality::{
+    CheckAudioQuality, CheckAudioQualityInput, CheckAudioQualityOutput, FileQuality, Quality,
 };
 pub use saves::{Save, SaveFailure, Saver};
 pub use trash::{
@@ -442,6 +446,7 @@ registry![
     WriteFileTags,
     FindTracksWithoutArtwork,
     SetArtwork,
+    CheckAudioQuality,
     StageChanges,
     GetChangeSet,
     ListChangeSets,
