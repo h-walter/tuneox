@@ -142,6 +142,9 @@ pub struct ReadUsbLibraryOutput {
     pub playlists: Vec<UsbPlaylist>,
     /// Play history the players recorded on the stick, oldest first.
     pub histories: Vec<UsbHistory>,
+    /// Stick track IDs that have a cover in the stick's library, the one
+    /// players show. The rest show none, whatever their audio files hold.
+    pub with_artwork: Vec<u32>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -158,7 +161,7 @@ pub struct ReadUsbLibrary;
 
 impl Command for ReadUsbLibrary {
     const NAME: &'static str = "read_usb_library";
-    const DESCRIPTION: &'static str = "Reads the tracks, playlists and play history on a rekordbox USB stick (its Device Library) without changing the stick or the TuneOx library.";
+    const DESCRIPTION: &'static str = "Reads the tracks, playlists and play history on a rekordbox USB stick (its Device Library) without changing the stick or the TuneOx library. with_artwork lists the tracks whose cover players show.";
     const EFFECT: Effect = Effect::Read;
     type Input = DeviceInput;
     type Output = ReadUsbLibraryOutput;
@@ -187,6 +190,12 @@ impl Command for ReadUsbLibrary {
                     id: t.id as TrackId,
                     info: track_info(root, t),
                 })
+                .collect(),
+            with_artwork: lib
+                .tracks
+                .iter()
+                .filter(|t| t.artwork_path.is_some())
+                .map(|t| t.id)
                 .collect(),
             playlists: lib
                 .playlists

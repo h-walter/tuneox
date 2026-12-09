@@ -81,7 +81,8 @@ fn read_conn(conn: &Connection) -> Result<DeviceLibrary> {
         "SELECT content_id, title, artist_id_artist, album_id, genre_id, label_id,
                 artist_id_remixer, key_id, djComment, bpmx100, length, rating, color_id,
                 samplingRate, bitDepth, bitrate, fileSize, releaseYear, trackNo,
-                djPlayCount, dateAdded, path, analysisDataFilePath
+                djPlayCount, dateAdded, path, analysisDataFilePath,
+                (SELECT path FROM image WHERE image.image_id = content.image_id)
          FROM content ORDER BY content_id",
     )?;
     let tracks = stmt
@@ -113,7 +114,7 @@ fn read_conn(conn: &Connection) -> Result<DeviceLibrary> {
                 date_added: r.get::<_, Option<String>>(20)?.filter(|d| !d.is_empty()),
                 path: r.get::<_, Option<String>>(21)?.unwrap_or_default(),
                 analysis_path: r.get::<_, Option<String>>(22)?.filter(|p| !p.is_empty()),
-                artwork_path: None,
+                artwork_path: r.get::<_, Option<String>>(23)?.filter(|p| !p.is_empty()),
                 unknown_14: 0,
             })
         })?
