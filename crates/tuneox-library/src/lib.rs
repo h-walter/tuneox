@@ -12,7 +12,7 @@ use tuneox_core::{
 };
 
 const SCHEMA: &str = include_str!("schema.sql");
-const SCHEMA_VERSION: i64 = 19;
+const SCHEMA_VERSION: i64 = 20;
 
 /// Upgrades from each older schema version: `MIGRATIONS[n]` takes a library
 /// from version n + 1 to n + 2. New libraries get `schema.sql` directly.
@@ -136,6 +136,18 @@ const MIGRATIONS: &[&str] = &[
      ALTER TABLE change_set_step ADD COLUMN unsure INTEGER NOT NULL DEFAULT 0;",
     // 18 → 19: tracks moved into the TuneOx folder keep their new path on re-import.
     "ALTER TABLE track ADD COLUMN path_edited INTEGER NOT NULL DEFAULT 0;",
+    // 19 → 20: audio quality checks and dismissed track warnings.
+    "CREATE TABLE IF NOT EXISTS track_check (
+         track_id   INTEGER PRIMARY KEY REFERENCES track (id) ON DELETE CASCADE,
+         cutoff_hz  INTEGER,   -- where the sound stops; NULL: nothing above 11 kHz
+         file_size  INTEGER,   -- the file measured; another size is checked again
+         checked_at INTEGER NOT NULL
+     );
+     CREATE TABLE IF NOT EXISTS track_issue_dismissed (
+         track_id INTEGER NOT NULL REFERENCES track (id) ON DELETE CASCADE,
+         issue    TEXT NOT NULL,
+         PRIMARY KEY (track_id, issue)
+     );",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -1125,6 +1137,7 @@ fn mark_cues_edited(tx: &Transaction, track: TrackId) -> Result<()> {
 
 mod analysis;
 mod change_sets;
+mod checks;
 mod history;
 mod playlists;
 mod tracks;
@@ -1132,6 +1145,7 @@ mod trash;
 mod undo;
 
 pub use change_sets::{ChangeSet, RowChange, StagedStep};
+pub use checks::QualityCheck;
 pub use history::{History, HistoryEntry, Played};
 pub use tracks::TrackEdit;
 pub use undo::{Edit, FileWrite, Recording};

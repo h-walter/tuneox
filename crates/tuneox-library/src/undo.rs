@@ -27,6 +27,7 @@ const TRACKED: &[&str] = &[
     "analysis",
     "history",
     "history_entry",
+    "track_issue_dismissed",
 ];
 
 /// How many edits are kept, and at most how many bytes of them: a big

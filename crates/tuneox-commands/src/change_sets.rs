@@ -25,6 +25,7 @@ pub const NOT_STAGEABLE: &[&str] = &[
     "undo_device_edit",
     "copy_usb_tracks",
     "analyze_tracks",
+    "check_audio_quality",
     "undo",
     "redo",
     StageChanges::NAME,

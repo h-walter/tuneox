@@ -368,6 +368,47 @@ button {
   text-align: center;
 }
 
+/* Track warnings: an amber ⚠, faint once dismissed, with a tooltip */
+.issue-icon {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #e0a030;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+.issue-icon.dismissed {
+  color: var(--muted, #888);
+  opacity: 0.35;
+}
+.issue-tip {
+  position: fixed;
+  z-index: 50;
+  max-width: 340px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.35);
+  font-size: 12px;
+  line-height: 1.5;
+  pointer-events: none;
+}
+.issue-tip-head {
+  margin-top: 6px;
+  font-weight: 600;
+  opacity: 0.7;
+}
+.issue-tip .muted {
+  opacity: 0.6;
+  text-decoration: line-through;
+}
+.issue-tip-hint {
+  margin-top: 6px;
+  opacity: 0.5;
+}
+
 .color-dot {
   width: 6px;
   height: 14px;
