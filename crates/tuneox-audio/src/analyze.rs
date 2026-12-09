@@ -1,4 +1,4 @@
-//! TuneOx's own analysis of a track: waveforms and loudness, for tracks
+//! TuneOx's own analysis of a track: waveforms, loudness, tempo and key, for tracks
 //! rekordbox never analysed. Layouts follow research/waveforms.md, so the
 //! UI draws them exactly like rekordbox's.
 
@@ -6,6 +6,7 @@ use std::path::Path;
 
 use tuneox_core::{Waveform, WaveformStyle};
 
+use crate::key_detect::{DetectedKey, KeyInput};
 use crate::pcm::TrackPcm;
 use crate::tempo::{self, Envelope, Tempo};
 
@@ -22,6 +23,8 @@ pub struct Analysis {
     pub waveforms: Vec<Waveform>,
     /// Constant-tempo BPM and beat grid, when the track has a clear pulse.
     pub tempo: Option<Tempo>,
+    /// Musical key, when the track has a tonal centre.
+    pub key: Option<DetectedKey>,
 }
 
 /// Decodes `path` on this thread and analyses it.
@@ -41,6 +44,7 @@ pub fn analyze(frames: impl Iterator<Item = (f32, f32)>, rate: f64) -> Analysis 
     let mut high = [Biquad::highpass(rate, 2500.0)];
     let per_column = rate / COLUMNS_PER_SECOND;
     let mut envelope = Envelope::new(rate);
+    let mut key = KeyInput::new(rate);
     let mut frames_seen = 0usize;
     // Per detail column: peak of full band, low, mid, high (0…1).
     let mut columns: Vec<[f32; 4]> = Vec::new();
@@ -52,6 +56,7 @@ pub fn analyze(frames: impl Iterator<Item = (f32, f32)>, rate: f64) -> Analysis 
         let x = (l + r) * 0.5;
         let bands = [x, run(&mut low, x), run(&mut mid, x), run(&mut high, x)];
         envelope.push(x);
+        key.push(x);
         frames_seen += 1;
         for (p, v) in peak.iter_mut().zip(bands) {
             *p = p.max(v.abs());
@@ -71,6 +76,7 @@ pub fn analyze(frames: impl Iterator<Item = (f32, f32)>, rate: f64) -> Analysis 
         loudness_lufs: loudness.integrated(),
         tempo: tempo::detect(&envelope.onsets, frames_seen as f64 / rate),
         waveforms: waveforms(&columns),
+        key: key.detect(),
     }
 }
 

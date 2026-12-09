@@ -527,8 +527,9 @@ area = "Analysis"
 feature = "Key detection with confidence"
 rekordbox = "AnalysisKeyAnalysis"
 priority = "P1"
-tests = ["detects_key_on_the_corpus"]
+tests = ["detects_major_and_minor_cadences", "silence_has_no_key", "detects_key_on_the_corpus", "analysis_fills_in_grid_bpm_gain_and_key_without_overwriting"]
 manual = ["≥80% exact or relative-key match on a labelled corpus"]
+notes = "Chroma (log, whitened, tuning-corrected) against profiles learned from the GiantSteps key dataset. GiantSteps (604 EDM excerpts, human labels): 57% exact, 65% exact or relative, 75% within a fifth, MIREX 66 (2-fold: 56/65). Your library vs rekordbox's keys: 50/54/66. Fills keys only for tracks rekordbox never analysed and without a key. 80% needs a neural model. Run with TUNEOX_KEY_CORPUS=<tsv of path, key> cargo test --release -p tuneox-audio detects_key_on_the_corpus -- --ignored."
 
 [[item]]
 id = "A05"

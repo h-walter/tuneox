@@ -10,7 +10,7 @@ use tuneox_core::{
 };
 
 const SCHEMA: &str = include_str!("schema.sql");
-const SCHEMA_VERSION: i64 = 11;
+const SCHEMA_VERSION: i64 = 12;
 
 /// Upgrades from each older schema version: `MIGRATIONS[n]` takes a library
 /// from version n + 1 to n + 2. New libraries get `schema.sql` directly.
@@ -72,6 +72,12 @@ const MIGRATIONS: &[&str] = &[
     "DELETE FROM analysis;",
     // 10 → 11: beat grids edited in TuneOx, which re-imports keep.
     "ALTER TABLE track ADD COLUMN grid_edited INTEGER NOT NULL DEFAULT 0;",
+    // 11 → 12: keys detected by TuneOx's analysis. Analysed tracks without
+    // a key are analysed again to get one.
+    "ALTER TABLE analysis ADD COLUMN musical_key TEXT;
+     ALTER TABLE analysis ADD COLUMN key_confidence REAL;
+     DELETE FROM analysis
+     WHERE track_id IN (SELECT id FROM track WHERE coalesce(musical_key, '') = '');",
 ];
 
 #[derive(Debug, thiserror::Error)]

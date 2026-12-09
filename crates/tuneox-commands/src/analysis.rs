@@ -1,4 +1,4 @@
-//! TuneOx's own analysis (waveforms, auto gain, BPM and beat grid) for tracks rekordbox
+//! TuneOx's own analysis (waveforms, auto gain, BPM, beat grid and key) for tracks rekordbox
 //! never analysed. The desktop app runs it on background threads
 //! ([`Analyzer`]); without one, `analyze_tracks` analyses before returning.
 
@@ -34,9 +34,10 @@ fn analyze_one(library: &Library, id: TrackId) -> bool {
                 (db * 10.0).round() / 10.0
             });
             let tempo = a.tempo.as_ref().map(|t| (t.bpm, &t.grid));
-            library.save_analysis(id, a.loudness_lufs, gain, &a.waveforms, tempo, None)
+            let key = a.key.map(|k| (k.key, k.confidence));
+            library.save_analysis(id, a.loudness_lufs, gain, &a.waveforms, tempo, key, None)
         }
-        Err(e) => library.save_analysis(id, None, None, &[], None, Some(e)),
+        Err(e) => library.save_analysis(id, None, None, &[], None, None, Some(e)),
     };
     result.is_ok() && analysis.is_ok()
 }

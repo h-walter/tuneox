@@ -759,14 +759,14 @@ fn trashed_tracks_leave_and_come_back_with_their_playlists() {
 }
 
 #[test]
-fn analysis_fills_in_grid_bpm_and_gain_without_overwriting() {
+fn analysis_fills_in_grid_bpm_gain_and_key_without_overwriting() {
     let mut lib = Library::open_in_memory().unwrap();
     let import = lib.import("files", "local").unwrap();
     let ids: Vec<TrackId> = ["a", "b"]
         .iter()
         .map(|n| {
             import
-                .upsert_track(n, &track(&format!("/m/{n}.mp3"), n, "X", 0.0, "C"), None)
+                .upsert_track(n, &track(&format!("/m/{n}.mp3"), n, "X", 0.0, ""), None)
                 .unwrap()
                 .id
         })
@@ -791,10 +791,21 @@ fn analysis_fills_in_grid_bpm_and_gain_without_overwriting() {
             Some(2.0),
             &[],
             Some((128.0, &grid(12_800))),
+            Some((MusicalKey::parse("Am").unwrap(), 0.4)),
             None,
         )
         .unwrap();
     }
+    let key = |id| {
+        lib.track(id)
+            .unwrap()
+            .unwrap()
+            .info
+            .key
+            .map(|k| k.to_string())
+    };
+    assert_eq!(key(ids[0]).as_deref(), Some("Am"));
+    assert_eq!(key(ids[1]), None, "tags edited by hand: key kept");
     let a = lib.track(ids[0]).unwrap().unwrap();
     assert_eq!((a.info.bpm, a.info.auto_gain_db), (Some(128.0), Some(2.0)));
     assert_eq!(lib.beat_grid(ids[0]).unwrap().unwrap(), grid(12_800));
@@ -812,11 +823,13 @@ fn analysis_fills_in_grid_bpm_and_gain_without_overwriting() {
         Some(-4.0),
         &[],
         Some((140.0, &grid(14_000))),
+        Some((MusicalKey::parse("F").unwrap(), 0.1)),
         None,
     )
     .unwrap();
     let a = lib.track(ids[0]).unwrap().unwrap();
     assert_eq!((a.info.bpm, a.info.auto_gain_db), (Some(128.0), Some(2.0)));
+    assert_eq!(a.info.key.map(|k| k.to_string()).as_deref(), Some("Am"));
     assert_eq!(lib.beat_grid(ids[0]).unwrap().unwrap(), grid(12_800));
 }
 
