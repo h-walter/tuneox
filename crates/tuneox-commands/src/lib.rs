@@ -9,6 +9,7 @@
 mod add_files;
 mod analysis;
 mod artwork;
+mod change_sets;
 mod cue_edit;
 mod decks;
 mod device_playlists;
@@ -45,6 +46,11 @@ pub use analysis::{
     Analyzer, CancelAnalysis,
 };
 pub use artwork::{GetArtwork, GetArtworkInput, GetArtworkOutput};
+pub use change_sets::{
+    ApplyChangeSet, ApplyChangeSetInput, ApplyChangeSetOutput, ChangeSetIdInput, ChangeSetOutput,
+    ChangeSetSummary, DiscardChangeSet, GetChangeSet, ListChangeSets, ListChangeSetsInput,
+    ListChangeSetsOutput, Preview, StageChanges, StageChangesInput, Step,
+};
 pub use cue_edit::{
     CueEditOutput, SetCueColor, SetCueColorInput, SetCueComment, SetCueCommentInput,
 };
@@ -160,6 +166,9 @@ pub struct Context {
     saver: Option<Saver>,
     /// Background analysis; without one, analysis runs in the command.
     analyzer: Option<Analyzer>,
+    /// Inside a change set being applied or previewed: commands aren't
+    /// recorded one by one, the whole set is one edit.
+    pub(crate) batch: bool,
 }
 
 impl Context {
@@ -171,6 +180,7 @@ impl Context {
             engine: None,
             saver: None,
             analyzer: None,
+            batch: false,
         }
     }
 
@@ -296,6 +306,16 @@ fn schema<T: JsonSchema>() -> Value {
     serde_json::to_value(schema).expect("schemas serialize")
 }
 
+fn validate<C: Command>(input: Value) -> Result<()> {
+    let input = match input {
+        Value::Null => Value::Object(Default::default()),
+        other => other,
+    };
+    serde_json::from_value::<C::Input>(input)
+        .map(|_| ())
+        .map_err(|e| Error::InvalidInput(e.to_string()))
+}
+
 fn run_typed<C: Command>(ctx: &mut Context, input: Value) -> Result<Value> {
     let input = match input {
         Value::Null => Value::Object(Default::default()),
@@ -306,6 +326,7 @@ fn run_typed<C: Command>(ctx: &mut Context, input: Value) -> Result<Value> {
     // Every edit is recorded so it can be undone, whoever made it. Deck
     // commands save through their own path and aren't.
     let record = matches!(C::EFFECT, Effect::Edit | Effect::Destructive)
+        && !ctx.batch
         && !C::PLAYER
         && !undo::UNRECORDED.contains(&C::NAME);
     // SAFETY: finished below, while `ctx.library` is still alive.
@@ -327,6 +348,16 @@ macro_rules! registry {
         /// Every command, in the order front ends should list them.
         pub fn catalog() -> Vec<CommandInfo> {
             vec![$(info::<$command>()),*]
+        }
+
+        /// Checks JSON input for a command without running it.
+        pub fn validate_json(name: &str, input: Value) -> Result<()> {
+            $(
+                if name == <$command as Command>::NAME {
+                    return validate::<$command>(input);
+                }
+            )*
+            Err(Error::UnknownCommand(name.to_string()))
         }
 
         /// Runs a command by name with JSON input and returns JSON output.
@@ -391,6 +422,11 @@ registry![
     ListHistoryOfEdits,
     ReadFileTags,
     WriteFileTags,
+    StageChanges,
+    GetChangeSet,
+    ListChangeSets,
+    ApplyChangeSet,
+    DiscardChangeSet,
     GridSetDownbeat,
     GridShift,
     GridSetBpm,

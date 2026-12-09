@@ -9,10 +9,17 @@ use crate::{Command, Context, Effect, Result};
 /// Edit commands that aren't recorded: undo and redo move through the
 /// record, and analysis only adds what it can make again (waveforms are
 /// hundreds of KB a track).
-pub(crate) const UNRECORDED: &[&str] =
-    &[Undo::NAME, Redo::NAME, crate::analysis::AnalyzeTracks::NAME];
+pub(crate) const UNRECORDED: &[&str] = &[
+    Undo::NAME,
+    Redo::NAME,
+    crate::analysis::AnalyzeTracks::NAME,
+    // Staging isn't a library edit; applying records itself as one.
+    crate::StageChanges::NAME,
+    crate::DiscardChangeSet::NAME,
+    crate::ApplyChangeSet::NAME,
+];
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct Edit {
     pub id: i64,
     /// The command that made it, e.g. `update_tracks`.
@@ -59,7 +66,11 @@ pub struct StepOutput {
 
 /// Undoes (or redoes) an edit's writes into audio files: their tags go back
 /// to the values before (or after) it.
-fn step_files(ctx: &Context, edit: Option<tuneox_library::Edit>, undo: bool) -> Result<StepOutput> {
+pub(crate) fn step_files(
+    ctx: &Context,
+    edit: Option<tuneox_library::Edit>,
+    undo: bool,
+) -> Result<StepOutput> {
     let mut file_errors = Vec::new();
     if let Some(edit) = &edit {
         let mut writes = ctx.library.file_writes(edit.id)?;
