@@ -173,6 +173,23 @@ CREATE TABLE file_write (
 );
 CREATE INDEX file_write_edit ON file_write (edit_id);
 
+-- Edits staged for review, applied as one undo step (change_sets.rs).
+CREATE TABLE change_set (
+    id         INTEGER PRIMARY KEY,
+    title      TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    status     TEXT NOT NULL,   -- staged, applied, discarded, failed
+    edit_id    INTEGER,         -- edit_log.id once applied
+    error      TEXT
+);
+CREATE TABLE change_set_step (
+    change_set_id INTEGER NOT NULL REFERENCES change_set (id) ON DELETE CASCADE,
+    position      INTEGER NOT NULL,
+    command       TEXT NOT NULL,
+    input         TEXT NOT NULL,   -- JSON
+    PRIMARY KEY (change_set_id, position)
+);
+
 CREATE VIRTUAL TABLE track_search USING fts5 (
     title, artist, album, genre, label, remixer, comment,
     content = 'track', content_rowid = 'id',
