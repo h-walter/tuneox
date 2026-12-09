@@ -909,6 +909,19 @@ export default function App() {
           if (!n) toast(chosen.length === 1 ? "Already analysed by rekordbox" : "These were analysed by rekordbox");
         },
       },
+      {
+        label: `Copy into TuneOx folder${plural}`,
+        onSelect: async () => {
+          const r = await attempt(api.consolidateTracks(chosen));
+          if (!r) return;
+          await load();
+          const parts = [`Copied ${r.copied.length} ${r.copied.length === 1 ? "track" : "tracks"} to Music/TuneOx`];
+          if (r.already_inside) parts.push(`${r.already_inside} already there`);
+          if (r.failed_count) parts.push(`${r.failed_count} couldn't be copied`);
+          toast(parts.join(" · "));
+          if (r.failed.length) console.warn("Tracks TuneOx couldn't copy:", r.failed);
+        },
+      },
       { label: `Add to playlist${plural}`, onSelect: () => {}, submenu: targets },
       { label: `New playlist from selection${plural}…`, onSelect: () => setAsk({ kind: "new", trackIds: chosen }) },
     );
