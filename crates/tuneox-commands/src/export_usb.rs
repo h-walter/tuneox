@@ -646,14 +646,16 @@ pub(crate) fn pdb_track(id: u32, t: &Track, path: String, analysis: Option<Strin
         key: i.key.map(|k| k.to_string()),
         comment: i.comment.clone(),
         bpm: i.bpm,
-        duration_secs: i.duration_secs.map_or(0, |d| d.round() as u32),
+        // Whole seconds, rounded down, as rekordbox writes them.
+        duration_secs: i.duration_secs.map_or(0, |d| d as u32),
         rating: i.rating.min(5),
         color: i
             .color
             .and_then(|c| TrackColor::ALL.iter().position(|x| *x == c))
             .map_or(0, |n| n as u8 + 1),
         sample_rate: i.sample_rate.unwrap_or(0),
-        bit_depth: i.bit_depth.unwrap_or(0),
+        // rekordbox writes 16 for lossy files, which have none.
+        bit_depth: i.bit_depth.unwrap_or(16),
         bitrate: i.bitrate.unwrap_or(0),
         file_size: i.file_size.map_or(0, |s| s.min(u32::MAX as u64) as u32),
         year: i.year.unwrap_or(0),
