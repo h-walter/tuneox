@@ -31,6 +31,7 @@ pub fn write_export(lib: &DeviceLibrary) -> Vec<u8> {
     let mut album_rows = Vec::new();
     let mut labels = Names::default();
     let mut keys = Names::default();
+    let mut artwork = Names::default();
 
     let mut track_rows = Vec::new();
     for t in &lib.tracks {
@@ -52,6 +53,7 @@ pub fn write_export(lib: &DeviceLibrary) -> Vec<u8> {
             label: labels.id(t.label.as_deref()),
             remixer: artists.id(t.remixer.as_deref()),
             key: keys.id(t.key.as_deref()),
+            artwork: artwork.id(t.artwork_path.as_deref()),
         };
         track_rows.push(track_row(t, &ids));
     }
@@ -73,7 +75,7 @@ pub fn write_export(lib: &DeviceLibrary) -> Vec<u8> {
         Table::new(10, vec![]),
         Table::new(11, vec![]),
         Table::new(12, vec![]),
-        Table::new(13, vec![]),
+        Table::new(13, artwork.rows(id_name)),
         Table::new(14, vec![]),
         Table::new(15, vec![]),
         Table::fixed(16, fixed(MENU_COLUMN_ROWS)),
@@ -141,6 +143,7 @@ pub(crate) struct TrackRefs {
     pub label: u32,
     pub remixer: u32,
     pub key: u32,
+    pub artwork: u32,
 }
 
 /// One track row: 0x5e bytes of fixed fields, 21 string offsets, then the
@@ -154,6 +157,7 @@ pub(crate) fn track_row(t: &PdbTrack, ids: &TrackRefs) -> Vec<u8> {
     // Unknown per-track value (rex calls it a checksum); TuneOx's export
     // writes 0, rewrites keep the stick's.
     put32(0x14, t.unknown_14);
+    put32(0x1c, ids.artwork);
     put32(0x20, ids.key);
     put32(0x28, ids.label);
     put32(0x2c, ids.remixer);

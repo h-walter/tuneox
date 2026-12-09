@@ -18,6 +18,7 @@ uuid.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
 tuneox-audio.workspace = true
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 tuneox-core.workspace = true
 tuneox-library.workspace = true
 tuneox-pioneer.workspace = true

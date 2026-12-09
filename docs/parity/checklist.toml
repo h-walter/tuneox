@@ -1090,9 +1090,9 @@ feature = "Missing artwork job: an agent finds artwork for tracks without it, yo
 rekordbox = "n/a (rekordbox: one track at a time, by hand)"
 priority = "P1"
 commands = ["find_tracks_without_artwork", "set_artwork"]
-tests = ["artwork_goes_into_the_file_and_undo_puts_the_old_one_back"]
+tests = ["artwork_goes_into_the_file_and_undo_puts_the_old_one_back", "covers_go_on_the_stick_once_per_image_in_rekordbox_sizes"]
 manual = ["On a copy of a library, an agent adds artwork to tracks without any; low-confidence matches are flagged; undo removes it all", "After export, the artwork shows on an XDJ-RX3"]
-notes = "Decided 2026-12-09: after the foundations (I11, I12, AI01, AI03, L07). TuneOx stays offline: the agent downloads images and hands TuneOx files (decided 2026-12-09). Artwork is written into the audio files (decided 2026-12-09), backed up first. Done: find_tracks_without_artwork (grouped by album), set_artwork (stageable for review), the app refreshes shown artwork. Still needs artwork in USB export (export writes none yet) and the review grid (AI panel). Steps in docs/specs/ai-and-mcp.md, Example job."
+notes = "Decided 2026-12-09: after the foundations (I11, I12, AI01, AI03, L07). TuneOx stays offline: the agent downloads images and hands TuneOx files (decided 2026-12-09). Artwork is written into the audio files (decided 2026-12-09), backed up first. Done: find_tracks_without_artwork (grouped by album), set_artwork (stageable for review), the app refreshes shown artwork. USB export writes each distinct cover once as rekordbox does (PIONEER/Artwork/00001/aN.jpg 80 px, aN_m.jpg 240 px) and links it in export.pdb (table 13, track 0x1c) and OneLibrary (image table); tracks added by stick playlist edits get none yet. Still needs the review grid (AI panel) and a check on an XDJ-RX3. Steps in docs/specs/ai-and-mcp.md, Example job."
 
 # ───────────────────────── Controllers and DVS ─────────────────────────
 

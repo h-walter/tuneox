@@ -115,13 +115,15 @@ pub(crate) fn written(root: &Path, stored: &str) -> Option<Written> {
 
 /// Removes files an earlier export wrote that this one doesn't list, as long
 /// as they're still what was written (same size), then any folders that
-/// leaves empty. Only audio and analysis files, never anything else on the
+/// leaves empty. Only audio, analysis and artwork files, never anything else on the
 /// stick. Returns how many files were removed.
 pub(crate) fn remove_stale(root: &Path, before: &Manifest, now: &Manifest) -> usize {
     let mut removed = 0;
     for (stored, w) in &before.files {
         if now.files.contains_key(stored)
-            || !(stored.starts_with("/Contents/") || stored.starts_with("/PIONEER/USBANLZ/"))
+            || !(stored.starts_with("/Contents/")
+                || stored.starts_with("/PIONEER/USBANLZ/")
+                || stored.starts_with("/PIONEER/Artwork/"))
             || stored.contains("/../")
         {
             continue;
