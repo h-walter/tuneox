@@ -16,6 +16,7 @@ mod edit_tracks;
 mod export_usb;
 mod grid_edit;
 mod history;
+pub mod host;
 mod import_rekordbox;
 mod library;
 mod playlists;
