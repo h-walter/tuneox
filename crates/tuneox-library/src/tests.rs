@@ -1078,3 +1078,40 @@ fn migration_turns_imported_kinds_10_to_17_into_hot_cues_i_to_p() {
         .collect();
     assert_eq!(pads, [(3, None), (4, None), (1, Some(8)), (2, Some(15))]);
 }
+
+#[test]
+fn writes_wait_for_another_connections_write_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("library.db");
+    let mut lib = Library::open(&path).unwrap();
+    let import = lib.import("rekordbox", "db1").unwrap();
+    let id = import
+        .upsert_track("1", &track("/m/a.mp3", "A", "X", 120.0, "C"), None)
+        .unwrap()
+        .id;
+    import.commit().unwrap();
+    // A connection that hasn't written yet, like the desktop's saver.
+    let lib = Library::open(&path).unwrap();
+    lib.set_lock_wait(std::time::Duration::from_secs(10))
+        .unwrap();
+
+    // Another connection holds the write lock, as an import does. Under WAL
+    // a deferred transaction failed at once here instead of waiting.
+    let other = rusqlite::Connection::open(&path).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        other.execute_batch("ROLLBACK").unwrap();
+    });
+    let cue = Cue {
+        hot_cue: Some(0),
+        start_us: 5,
+        end_us: None,
+        color: None,
+        comment: None,
+        active_loop: false,
+    };
+    lib.add_cue(id, &cue).unwrap();
+    release.join().unwrap();
+    assert_eq!(lib.cues(id).unwrap().len(), 1);
+}

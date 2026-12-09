@@ -97,6 +97,10 @@ fn open_contexts() -> Result<Contexts, String> {
     // Deck edits save in the background so a deck never waits on SQLite;
     // a failed save resets the decks and tells the window.
     let saver = Saver::start(&path, engine, |failure| {
+        eprintln!(
+            "couldn't save {} on track {}: {}",
+            failure.what, failure.track_id, failure.error
+        );
         if let Some(app) = APP.get() {
             let _ = app.emit("tuneox://save-failed", failure);
         }

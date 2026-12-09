@@ -39,7 +39,7 @@ area = "Integrity"
 feature = "Deck edits persist through a write-behind queue; transport never waits on SQLite"
 rekordbox = "n/a; architecture 'Latency rules' 1"
 priority = "P0"
-tests = ["deck_commands_do_not_wait_for_a_locked_library"]
+tests = ["deck_commands_do_not_wait_for_a_locked_library", "writes_wait_for_another_connections_write_lock"]
 manual = ["Hold an import's write lock, press play/pause/seek repeatedly: no visible lag"]
 
 [[item]]
