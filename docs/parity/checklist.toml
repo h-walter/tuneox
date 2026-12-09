@@ -270,7 +270,10 @@ area = "Collection"
 feature = "Reload tags from files; write edited tags back to files (ID3/MP4/Vorbis/AIFF)"
 rekordbox = "Reload Tag; rekordbox writes some fields back"
 priority = "P2"
-commands = ["reload_tags", "write_tags"]
+commands = ["reload_tags", "read_file_tags", "write_file_tags"]
+tests = ["tags_go_into_the_file_and_undo_takes_them_out"]
+manual = ["Write tags into copies of MP3, FLAC, M4A, AIFF and WAV files: ffprobe shows them, the audio checksum is unchanged, cover art and other apps' tags stay, undo puts the old values back"]
+notes = "write_file_tags writes the library's title, artist, album, genre, label, remixer, comment, year, track number, BPM and key with lofty, splitting each format's own tag so frames TuneOx doesn't know (Serato's, pictures) are kept; ID3 keeps its version. Format is found from the content (some .mp3 downloads are MP4). Old values go in file_write with the edit, so undo and redo put files back. Still to do: reload_tags (file into library)."
 
 [[item]]
 id = "L08"
@@ -1056,7 +1059,7 @@ rekordbox = "n/a (TuneOx automation requirement)"
 priority = "P1"
 commands = ["undo", "redo", "list_history_of_edits"]
 manual = ["An agent edits tags on 50 tracks through `tuneox mcp`; one undo puts them all back, files included"]
-notes = "Decided 2026-12-09: a foundation, built before agent jobs. Lives in the command layer (with I11), not the panel, so external MCP clients get it too. Files an agent changes have their old tags and artwork kept first. Library part done with I11 (undo, redo, list_history_of_edits); file backups come with tag writing."
+notes = "Decided 2026-12-09: a foundation, built before agent jobs. Lives in the command layer (with I11), not the panel, so external MCP clients get it too. Files an agent changes have their old tags and artwork kept first. Library part done with I11 (undo, redo, list_history_of_edits); file tags with L07 (write_file_tags keeps the values it replaced, and undo writes them back). Artwork backups come with set_artwork."
 
 [[item]]
 id = "AI02"

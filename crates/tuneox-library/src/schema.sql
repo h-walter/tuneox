@@ -161,6 +161,18 @@ CREATE TABLE edit_log (
     changes BLOB NOT NULL
 );
 
+-- Tags written into audio files, with the values they replaced, so undo
+-- can put them back. Belongs to an edit_log row.
+CREATE TABLE file_write (
+    id       INTEGER PRIMARY KEY,
+    edit_id  INTEGER,         -- edit_log.id; null while its command runs
+    track_id INTEGER NOT NULL,
+    path     TEXT NOT NULL,
+    before   TEXT NOT NULL,   -- JSON: the tag values it replaced
+    after    TEXT NOT NULL    -- JSON: the values it wrote
+);
+CREATE INDEX file_write_edit ON file_write (edit_id);
+
 CREATE VIRTUAL TABLE track_search USING fts5 (
     title, artist, album, genre, label, remixer, comment,
     content = 'track', content_rowid = 'id',

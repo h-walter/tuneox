@@ -21,6 +21,8 @@ pub struct Edit {
     pub made_at: i64,
     /// How many rows of the library it changed.
     pub rows: u32,
+    /// How many audio files it wrote tags into.
+    pub files: u32,
     /// Undone, and waiting to be redone.
     pub undone: bool,
 }
@@ -32,6 +34,7 @@ impl From<tuneox_library::Edit> for Edit {
             command: e.command,
             made_at: e.made_at,
             rows: e.rows,
+            files: e.files,
             undone: e.undone,
         }
     }
@@ -49,21 +52,45 @@ pub struct StepInput {
 pub struct StepOutput {
     /// The edit undone or redone; absent if there was nothing to do.
     pub edit: Option<Edit>,
+    /// Audio files whose tags couldn't be put back (moved, deleted, locked).
+    /// The library itself was still undone or redone.
+    pub file_errors: Vec<String>,
+}
+
+/// Undoes (or redoes) an edit's writes into audio files: their tags go back
+/// to the values before (or after) it.
+fn step_files(ctx: &Context, edit: Option<tuneox_library::Edit>, undo: bool) -> Result<StepOutput> {
+    let mut file_errors = Vec::new();
+    if let Some(edit) = &edit {
+        let mut writes = ctx.library.file_writes(edit.id)?;
+        if undo {
+            writes.reverse();
+        }
+        for w in writes {
+            let values = if undo { &w.before } else { &w.after };
+            if let Err(e) = crate::file_tags::restore(&w.path, values) {
+                file_errors.push(e);
+            }
+        }
+    }
+    Ok(StepOutput {
+        edit: edit.map(Edit::from),
+        file_errors,
+    })
 }
 
 pub struct Undo;
 
 impl Command for Undo {
     const NAME: &'static str = "undo";
-    const DESCRIPTION: &'static str = "Undoes the newest library edit not yet undone, whoever made it (the app, the CLI or an MCP client): tags, playlists, trash, grids, imports. Edits undo newest first; pass id to undo only that edit. Fails, changing nothing, if the same values were changed since outside the record (e.g. on a deck). Doesn't touch USB sticks (see undo_device_edit).";
+    const DESCRIPTION: &'static str = "Undoes the newest library edit not yet undone, whoever made it (the app, the CLI or an MCP client): tags, playlists, trash, grids, imports, and tags it wrote into audio files. Edits undo newest first; pass id to undo only that edit. Fails, changing nothing, if the same values were changed since outside the record (e.g. on a deck). Doesn't touch USB sticks (see undo_device_edit).";
     const EFFECT: Effect = Effect::Edit;
     type Input = StepInput;
     type Output = StepOutput;
 
     fn run(ctx: &mut Context, input: StepInput) -> Result<StepOutput> {
-        Ok(StepOutput {
-            edit: ctx.library.undo(input.id)?.map(Edit::from),
-        })
+        let edit = ctx.library.undo(input.id)?;
+        step_files(ctx, edit, true)
     }
 }
 
@@ -77,9 +104,8 @@ impl Command for Redo {
     type Output = StepOutput;
 
     fn run(ctx: &mut Context, input: StepInput) -> Result<StepOutput> {
-        Ok(StepOutput {
-            edit: ctx.library.redo(input.id)?.map(Edit::from),
-        })
+        let edit = ctx.library.redo(input.id)?;
+        step_files(ctx, edit, false)
     }
 }
 
