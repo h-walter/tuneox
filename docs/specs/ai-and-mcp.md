@@ -15,7 +15,7 @@ The list below is long on purpose. Mark each item **yes / later / no**, and the 
 - ❌ **The app and the agent don't share a live library.** The desktop and `tuneox mcp` each open the database file. Changes an agent makes don't show in the app until it reopens, and two writers can collide. `docs/architecture.md` already plans for the app to own the library and serve commands on a local socket (checklist I12). Most of what follows depends on this.
 - ❌ **No library-wide undo** (I11). Stick edits can be undone, library edits can't. An agent that edits 500 tracks has to be undoable in one step.
 - ❌ **TuneOx can't write into audio files.** `update_tracks` changes the library only. Artwork can be read (`get_artwork`) but not set, and USB export doesn't write artwork yet (`artwork_path: None`), so players show none.
-- ❌ **TuneOx can't reach the internet.** There's no HTTP client in the core, so there's no lookup, download or AI call.
+- **TuneOx stays offline** (decided 2026-12-09, decision 6). An agent outside TuneOx (Claude Desktop, Claude Code) does the looking up and downloading, and hands TuneOx files on disk. TuneOx only needs internet access for the AI panel, decided when the panel is built.
 
 ## Three ways in
 
@@ -77,18 +77,18 @@ Every applied change set goes in an **agent log** (what, when, which chat), and 
 
 You say *"Lots of my tracks have no artwork. Find it and put it in properly."* The agent:
 
-1. **Counts what's missing:** `search_tracks` with a new `has_artwork: false` filter, grouped by album (or by artist and title for singles), so a 12-track album is one lookup, not 12.
-2. **Looks for candidates**, best source first:
-   - `lookup_artwork` (new): MusicBrainz then Cover Art Archive (free, by artist and album), the iTunes Search API (free, good for commercial releases), and Discogs (with a token).
+1. **Counts what's missing:** `find_tracks_without_artwork`, grouped by album (or by artist and title for singles), so a 12-track album is one lookup, not 12.
+2. **Looks for candidates** with its own web tools, best source first (TuneOx stays offline):
+   - MusicBrainz then Cover Art Archive (free, by artist and album), the iTunes Search API (free, good for commercial releases), and Discogs.
    - **SoundCloud and Bandcamp rips.** Many of your files are named like `scloudsave.com - Artist - Title`. For those, web search finds the SoundCloud or Bandcamp page, and the page's own cover image is the right one.
    - Web search as the last resort.
-3. **Stages them:** `stage_artwork(track_ids, url)` (new) downloads each image, checks it's a real JPEG or PNG, at least 500 px and roughly square, then adds it to the change set. It doesn't touch any file yet.
+3. **Stages them:** the agent downloads each image to a file, then stages `set_artwork(track_ids, image_path)` steps in a change set. TuneOx checks each image is a real JPEG or PNG, at least 500 px and roughly square. No audio file is touched yet.
 4. **You review a grid:** each track's current art (empty) next to the proposed one, with the source and how sure the agent is. Low-confidence matches are flagged. You untick any that are wrong.
 5. **Apply:** `set_artwork` (new) writes the image into the file itself (ID3 `APIC` for MP3, FLAC `PICTURE`, MP4 `covr`, AIFF/WAV ID3 chunk) after backing up the old tags. It also updates TuneOx's artwork cache, so rekordbox, Apple Music, Finder and TuneOx all see it.
 6. **On the players:** the next USB export writes the artwork onto the stick, in the Device Library and in OneLibrary, so it comes up on the CDJs and XDJs. Export doesn't do that yet (see below).
 7. **Report:** "Added artwork to 214 tracks. 31 found nothing (list). 9 skipped by you."
 
-New pieces this needs: tag writing (decision 3), an HTTP client in the core, `lookup_artwork`, `stage_artwork`, `set_artwork` (checklist L09 already names it), artwork in USB export, change sets and undo.
+Built: tag writing, change sets, undo, `find_tracks_without_artwork` (step 1, reading the files rather than a search filter) and `set_artwork` from an image file. Still needed: artwork in the review screen, and artwork in USB export.
 
 ## Everything it should be able to do
 
@@ -250,7 +250,7 @@ A rekordbox MCP server is already installed here (reklawdbox). Several of its to
 
 ## Suggested order
 
-1. **Foundations** (decided: these come first): the app owns the library and serves commands on a socket (I12), library undo (I11) with backups for every agent change (AI01), change sets, an HTTP client, tag writing.
+1. **Foundations** (decided: these come first; done): the app owns the library and serves commands on a socket (I12), library undo (I11) with backups for every agent change (AI01), change sets (AI03), tag writing (L07). No HTTP client: TuneOx stays offline (decision 6).
 2. **The artwork job** (checklist AI02), end to end, once the foundations are in.
 3. **Depth where it pays:** the rest of artwork (C), tag clean-up and lookups (B), collection health (H), export preview (I03), MCP resources and prompts.
 4. **AI panel, first version:** key in the Keychain, chat, streaming, tool-call lines, change-set review, web search and fetch, the artwork and clean-up recipes, a cost line.
@@ -264,7 +264,7 @@ A rekordbox MCP server is already installed here (reklawdbox). Several of its to
 3. **Writing into audio files:** **Decided:** yes. Tags and artwork go into the files themselves (the tag section only; the audio is never touched), so every app sees them. Each file's old tags and artwork are backed up first, and undo puts them back (AI01). Needs a tag-writing library (for example `lofty`).
 4. **Approvals:** **Decided:** undo and a backup for every agent change (AI01). **Still open:** should the panel always show a change set before applying, or may you switch on "apply without asking" for a chat? With undo in place, either is safe.
 5. **Who runs the agent:** in the app's core (recommended: key in the Keychain, the same agent from the CLI), or in the web view with Anthropic's TypeScript SDK (quicker to start, but the key lives in the UI)?
-6. **Downloads:** any site the agent finds, or only an allow list (Cover Art Archive, iTunes, Discogs, SoundCloud, Bandcamp, Beatport)?
+6. **Downloads:** **Decided:** TuneOx doesn't download. An outside agent fetches images and hands TuneOx files on disk. Whether the AI panel may fetch is decided when the panel is built.
 7. **HTTP MCP:** build it, and off or on by default?
 8. **Costs:** a default budget per job, and a monthly warning?
 9. **Agent evals:** run them in CI with the API key secret (costs a little per run), or only by hand?

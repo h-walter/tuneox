@@ -108,6 +108,12 @@ impl Library {
         let made_at = now_ms();
         let tx = self.conn.unchecked_transaction()?;
         tx.execute("DELETE FROM edit_log WHERE undone = 1", [])?;
+        // Before the insert: the new edit may reuse an undone edit's id, and
+        // must not adopt its file writes.
+        tx.execute(
+            "DELETE FROM file_write WHERE edit_id NOT IN (SELECT id FROM edit_log)",
+            [],
+        )?;
         tx.execute(
             "INSERT INTO edit_log (command, made_at, rows, changes) VALUES (?1, ?2, ?3, ?4)",
             params![command, made_at, rows, changes],

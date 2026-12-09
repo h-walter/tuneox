@@ -133,3 +133,257 @@ mod tests {
         eprintln!("{found} tracks with artwork");
     }
 }
+
+pub struct FindTracksWithoutArtwork;
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FindTracksWithoutArtworkInput {
+    /// Only this playlist's tracks; default the whole collection.
+    pub playlist_id: Option<i64>,
+    /// At most this many groups, default 200.
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ArtworkGroup {
+    pub artist: Option<String>,
+    /// Null for tracks without an album: each is its own group.
+    pub album: Option<String>,
+    pub track_ids: Vec<TrackId>,
+    pub titles: Vec<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct FindTracksWithoutArtworkOutput {
+    /// Tracks without artwork, an album's tracks together (one lookup each),
+    /// biggest groups first.
+    pub groups: Vec<ArtworkGroup>,
+    /// Tracks without artwork in all, including groups past the limit.
+    pub tracks_without: u32,
+    pub scanned: u32,
+    /// Tracks whose audio file couldn't be read.
+    pub unreadable: Vec<TrackId>,
+}
+
+impl Command for FindTracksWithoutArtwork {
+    const NAME: &'static str = "find_tracks_without_artwork";
+    const DESCRIPTION: &'static str = "Finds tracks whose audio files have no artwork, by reading each file's tags, and groups them by album so one artwork lookup covers a whole album. Singles are their own group. Then find an image, download it to a file, and call set_artwork (or stage it with stage_changes for review).";
+    const EFFECT: Effect = Effect::Read;
+    type Input = FindTracksWithoutArtworkInput;
+    type Output = FindTracksWithoutArtworkOutput;
+
+    fn run(
+        ctx: &mut Context,
+        input: FindTracksWithoutArtworkInput,
+    ) -> Result<FindTracksWithoutArtworkOutput> {
+        let tracks: Vec<tuneox_core::Track> = match input.playlist_id {
+            Some(id) => ctx
+                .library
+                .playlist_tracks(id)?
+                .into_iter()
+                .filter_map(|t| ctx.library.track(t).ok().flatten())
+                .collect(),
+            None => {
+                let mut all = Vec::new();
+                loop {
+                    let page = ctx.library.tracks(all.len() as u32, 1000)?;
+                    if page.is_empty() {
+                        break;
+                    }
+                    all.extend(page);
+                }
+                all
+            }
+        };
+        let total = tracks.len() as u64;
+        // (album, artist, track for a single) → its group.
+        type Release = (Option<String>, Option<String>, Option<TrackId>);
+        let mut groups: HashMap<Release, ArtworkGroup> = HashMap::new();
+        let mut out = FindTracksWithoutArtworkOutput {
+            groups: Vec::new(),
+            tracks_without: 0,
+            scanned: 0,
+            unreadable: Vec::new(),
+        };
+        for (i, track) in tracks.into_iter().enumerate() {
+            ctx.progress("Checking artwork", i as u64, total);
+            out.scanned += 1;
+            match crate::file_tags::has_artwork(Path::new(&track.info.path)) {
+                Ok(true) => continue,
+                Ok(false) => {}
+                Err(_) => {
+                    out.unreadable.push(track.id);
+                    continue;
+                }
+            }
+            out.tracks_without += 1;
+            let album = track.info.album.clone().filter(|a| !a.trim().is_empty());
+            // Same album and artist: one release. No album: the track alone.
+            let key = (
+                album.clone(),
+                album.as_ref().and(track.info.artist.clone()),
+                album.is_none().then_some(track.id),
+            );
+            let group = groups.entry(key).or_insert_with(|| ArtworkGroup {
+                artist: track.info.artist.clone(),
+                album,
+                track_ids: Vec::new(),
+                titles: Vec::new(),
+            });
+            group.track_ids.push(track.id);
+            group.titles.push(track.info.title);
+        }
+        out.groups = groups.into_values().collect();
+        out.groups.sort_by(|a, b| {
+            b.track_ids
+                .len()
+                .cmp(&a.track_ids.len())
+                .then(a.track_ids[0].cmp(&b.track_ids[0]))
+        });
+        out.groups.truncate(input.limit.unwrap_or(200) as usize);
+        Ok(out)
+    }
+}
+
+pub struct SetArtwork;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetArtworkInput {
+    /// Tracks to give this artwork, e.g. every track on an album.
+    pub ids: Vec<TrackId>,
+    /// A JPEG or PNG on disk, at least 300 px and roughly square.
+    pub image_path: String,
+    /// Check the image and report what would change, touching no file.
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SetArtworkOutput {
+    pub dry_run: bool,
+    pub width: u32,
+    pub height: u32,
+    /// Below 500 px: players show it, but it's soft on big screens.
+    pub small: bool,
+    /// Tracks given the artwork (or that would be).
+    pub track_ids: Vec<TrackId>,
+    /// Of those, tracks whose own front cover it replaced; undo puts it back.
+    pub replaced: Vec<TrackId>,
+    pub failed: Vec<crate::file_tags::FileFailure>,
+}
+
+/// The smallest artwork accepted, and the size below which it's flagged.
+const MIN_SIDE: u32 = 300;
+const GOOD_SIDE: u32 = 500;
+
+impl Command for SetArtwork {
+    const NAME: &'static str = "set_artwork";
+    const DESCRIPTION: &'static str = "Embeds an image file as the front cover of tracks' audio files, so TuneOx, other apps and (after export) players show it. The image must be a JPEG or PNG, at least 300 px on its short side and roughly square; under 500 px is flagged as small. Any front cover it replaces is kept, so undo puts it back. Nothing else in the files changes. Preview with dry_run.";
+    const EFFECT: Effect = Effect::Edit;
+    type Input = SetArtworkInput;
+    type Output = SetArtworkOutput;
+
+    fn run(ctx: &mut Context, input: SetArtworkInput) -> Result<SetArtworkOutput> {
+        let data = std::fs::read(&input.image_path)
+            .map_err(|e| Error::InvalidInput(format!("{}: {e}", input.image_path)))?;
+        let kind = crate::file_tags::image_kind(&data)?;
+        let info = match kind {
+            lofty::picture::MimeType::Png => lofty::picture::PictureInformation::from_png(&data),
+            _ => lofty::picture::PictureInformation::from_jpeg(&data),
+        }
+        .map_err(|e| Error::InvalidInput(format!("{}: {e}", input.image_path)))?;
+        let (short, long) = (info.width.min(info.height), info.width.max(info.height));
+        if short < MIN_SIDE {
+            return Err(Error::InvalidInput(format!(
+                "the image is {}×{}; artwork needs at least {MIN_SIDE} px on each side",
+                info.width, info.height
+            )));
+        }
+        if long * 4 > short * 5 {
+            return Err(Error::InvalidInput(format!(
+                "the image is {}×{}; artwork should be roughly square",
+                info.width, info.height
+            )));
+        }
+        // Kept by TuneOx, so redo still works after the download is deleted.
+        let kept = if input.dry_run {
+            input.image_path.clone()
+        } else {
+            keep_image(ctx, &data, &kind)?
+        };
+        let mut out = SetArtworkOutput {
+            dry_run: input.dry_run,
+            width: info.width,
+            height: info.height,
+            small: short < GOOD_SIDE,
+            track_ids: Vec::new(),
+            replaced: Vec::new(),
+            failed: Vec::new(),
+        };
+        let total = input.ids.len() as u64;
+        for (i, &id) in input.ids.iter().enumerate() {
+            ctx.progress("Setting artwork", i as u64, total);
+            let outcome = (|| -> Result<bool> {
+                let track = ctx
+                    .library
+                    .track(id)?
+                    .ok_or_else(|| Error::NotFound(format!("track {id}")))?;
+                let path = Path::new(&track.info.path);
+                use crate::file_tags::{Field, Values, read, write};
+                if input.dry_run {
+                    return Ok(read(path, &[Field::Artwork])?[&Field::Artwork].is_some());
+                }
+                let after: Values = [(Field::Artwork, Some(format!("file:{kept}")))].into();
+                let before = write(path, &after)?;
+                ctx.library.note_file_write(
+                    id,
+                    &track.info.path,
+                    &serde_json::to_string(&before).expect("values serialize"),
+                    &serde_json::to_string(&after).expect("values serialize"),
+                )?;
+                Ok(before[&Field::Artwork].is_some())
+            })();
+            match outcome {
+                Ok(replaced) => {
+                    out.track_ids.push(id);
+                    if replaced {
+                        out.replaced.push(id);
+                    }
+                }
+                Err(e) => out.failed.push(crate::file_tags::FileFailure {
+                    track_id: id,
+                    error: e.to_string(),
+                }),
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// Copies artwork into TuneOx's `artwork` folder beside the library, named
+/// by its content so an album's tracks share one copy. Returns its path.
+fn keep_image(ctx: &Context, data: &[u8], kind: &lofty::picture::MimeType) -> Result<String> {
+    use std::hash::{Hash, Hasher};
+    let Some(dir) = ctx.library_path.as_ref().and_then(|p| p.parent()) else {
+        // A library in memory (tests): keep nothing, use a temporary copy.
+        let path = std::env::temp_dir().join(format!("tuneox-artwork-{}", std::process::id()));
+        std::fs::write(&path, data)?;
+        return Ok(path.display().to_string());
+    };
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    data.hash(&mut hasher);
+    let ext = if *kind == lofty::picture::MimeType::Png {
+        "png"
+    } else {
+        "jpg"
+    };
+    let dir = dir.join("artwork");
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join(format!("{:016x}-{}.{ext}", hasher.finish(), data.len()));
+    if !path.exists() {
+        std::fs::write(&path, data)?;
+    }
+    Ok(path.display().to_string())
+}

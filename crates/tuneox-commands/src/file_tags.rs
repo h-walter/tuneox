@@ -14,6 +14,8 @@ use std::fs::OpenOptions;
 use std::io::{Seek, SeekFrom};
 use std::path::Path;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use lofty::config::{ParseOptions, WriteOptions};
 use lofty::file::{AudioFile, FileType, TaggedFileExt};
 use lofty::flac::FlacFile;
@@ -22,6 +24,9 @@ use lofty::iff::aiff::AiffFile;
 use lofty::iff::wav::WavFile;
 use lofty::mp4::Mp4File;
 use lofty::mpeg::MpegFile;
+use lofty::ogg::OggPictureStorage;
+use lofty::ogg::tag::VorbisComments;
+use lofty::picture::{MimeType, Picture, PictureType};
 use lofty::tag::{ItemKey, MergeTag, SplitTag, Tag, TagType};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -48,6 +53,9 @@ pub enum Field {
     Bpm,
     /// Classic notation, e.g. `Am`.
     Key,
+    /// The front cover. Set with set_artwork, not write_file_tags. Values
+    /// are `data:<mime>;base64,…`, or `file:<path>` for an image TuneOx keeps.
+    Artwork,
 }
 
 const ALL: [Field; 11] = [
@@ -94,6 +102,61 @@ fn item_key(field: Field, tag: TagType) -> ItemKey {
         Field::Bpm if tag == TagType::VorbisComments => ItemKey::Bpm,
         Field::Bpm => ItemKey::IntegerBpm,
         Field::Key => ItemKey::InitialKey,
+        // Pictures aren't items: `get` and `write` handle artwork first.
+        Field::Artwork => unreachable!("artwork isn't a tag item"),
+    }
+}
+
+/// The picture apps show as the cover: the front cover, or else the first
+/// picture, whatever its type.
+fn cover_of(tag: &Tag) -> Option<&Picture> {
+    let pictures = tag.pictures();
+    pictures
+        .iter()
+        .find(|p| p.pic_type() == PictureType::CoverFront)
+        .or(pictures.first())
+}
+
+/// The tag's cover as a data URI.
+// ponytail: undo puts a replaced cover back as a front cover even if it was
+// typed Other; store the type too if that ever matters.
+fn front_cover(tag: &Tag) -> Option<String> {
+    let cover = cover_of(tag)?;
+    let mime = cover.mime_type().map_or("image/jpeg", |m| m.as_str());
+    Some(format!(
+        "data:{mime};base64,{}",
+        STANDARD.encode(cover.data())
+    ))
+}
+
+/// The front cover picture an artwork value describes.
+fn cover_picture(value: &str) -> Result<Picture> {
+    let data = if let Some(path) = value.strip_prefix("file:") {
+        std::fs::read(path)?
+    } else {
+        let encoded = value
+            .split_once(";base64,")
+            .map(|(_, d)| d)
+            .ok_or_else(|| Error::InvalidInput("artwork isn't a data URI or file".into()))?;
+        STANDARD
+            .decode(encoded)
+            .map_err(|e| Error::InvalidInput(format!("artwork: {e}")))?
+    };
+    let mime = image_kind(&data)?;
+    Ok(Picture::unchecked(data)
+        .pic_type(PictureType::CoverFront)
+        .mime_type(mime)
+        .build())
+}
+
+/// JPEG or PNG, from the bytes themselves.
+pub(crate) fn image_kind(data: &[u8]) -> Result<MimeType> {
+    match data {
+        [0xff, 0xd8, ..] => Ok(MimeType::Jpeg),
+        [0x89, b'P', b'N', b'G', ..] => Ok(MimeType::Png),
+        _ => Err(Error::InvalidInput(
+            "artwork must be a JPEG or PNG image".into(),
+        )),
     }
 }
 
@@ -114,6 +177,8 @@ pub fn library_values(track: &TrackInfo, fields: &[Field]) -> Values {
                 Field::TrackNumber => track.track_number.map(|n| n.to_string()),
                 Field::Bpm => track.bpm.map(|b| format!("{}", b.round() as i64)),
                 Field::Key => track.key.map(|k| k.to_string()),
+                // The library doesn't keep artwork; it's only ever set.
+                Field::Artwork => None,
             };
             (f, value)
         })
@@ -124,6 +189,9 @@ fn get(tag: &Tag, tag_type: TagType, fields: &[Field]) -> Values {
     fields
         .iter()
         .map(|&f| {
+            if f == Field::Artwork {
+                return (f, front_cover(tag));
+            }
             let value = item_keys(f, tag_type)
                 .into_iter()
                 .find_map(|k| tag.get_string(k).map(str::to_string));
@@ -139,6 +207,17 @@ fn get(tag: &Tag, tag_type: TagType, fields: &[Field]) -> Values {
 
 fn tag_error(path: &Path, e: impl std::fmt::Display) -> Error {
     Error::InvalidInput(format!("{}: {e}", path.display()))
+}
+
+/// Whether any tag in the file holds a picture.
+pub(crate) fn has_artwork(path: &Path) -> Result<bool> {
+    let file = lofty::probe::Probe::open(path)
+        .map_err(|e| tag_error(path, e))?
+        .options(ParseOptions::new().read_properties(false))
+        .guess_file_type()?
+        .read()
+        .map_err(|e| tag_error(path, e))?;
+    Ok(file.tags().iter().any(|t| !t.pictures().is_empty()))
 }
 
 /// The file's values for `fields`.
@@ -162,10 +241,27 @@ pub fn write(path: &Path, values: &Values) -> Result<Values> {
         .ok_or_else(|| tag_error(path, "not an audio file TuneOx can tag"))?;
     let mut file = OpenOptions::new().read(true).write(true).open(path)?;
     let fields: Vec<Field> = values.keys().copied().collect();
+    // Load a new cover first: a bad image fails before the file is opened.
+    let cover = match values.get(&Field::Artwork) {
+        Some(Some(value)) => Some(Some(cover_picture(value)?)),
+        Some(None) => Some(None),
+        None => None,
+    };
     let mut before = Values::new();
     let mut edit = |tag: &mut Tag, tag_type: TagType| {
         before = get(tag, tag_type, &fields);
+        if let Some(cover) = &cover {
+            if let Some(old) = cover_of(tag).map(Picture::pic_type) {
+                tag.remove_picture_type(old);
+            }
+            if let Some(picture) = cover {
+                tag.push_picture(picture.clone());
+            }
+        }
         for (&field, value) in values {
+            if field == Field::Artwork {
+                continue;
+            }
             let keys = item_keys(field, tag_type);
             for key in &keys {
                 tag.remove_key(*key);
@@ -176,10 +272,15 @@ pub fn write(path: &Path, values: &Values) -> Result<Values> {
         }
     };
     macro_rules! edit_as {
-        ($file:ty, $get:ident, $set:ident, $tag_type:expr, $options:expr) => {{
+        ($file:ty, $get:ident, $set:ident, $tag_type:expr, $options:expr) => {
+            edit_as!($file, $get, $set, $tag_type, $options, |_, _| {})
+        };
+        ($file:ty, $get:ident, $set:ident, $tag_type:expr, $options:expr, $prepare:expr) => {{
             let mut audio = <$file as AudioFile>::read_from(&mut file, ParseOptions::new())
                 .map_err(|e| tag_error(path, e))?;
-            let own = audio.$get().map(std::mem::take).unwrap_or_default();
+            let mut own = audio.$get().map(std::mem::take).unwrap_or_default();
+            let prepare: fn(&mut $file, &mut _) = $prepare;
+            prepare(&mut audio, &mut own);
             let options: fn(&_) -> WriteOptions = $options;
             let options = options(&own);
             let (rest, mut tag) = own.split_tag();
@@ -203,7 +304,17 @@ pub fn write(path: &Path, values: &Values) -> Result<Values> {
             vorbis_comments_mut,
             set_vorbis_comments,
             TagType::VorbisComments,
-            |_| WriteOptions::default()
+            |_| WriteOptions::default(),
+            // FLAC keeps pictures beside its comments; edit them together.
+            |audio: &mut FlacFile, own: &mut VorbisComments| {
+                let pictures = audio.pictures().to_vec();
+                for (picture, _) in &pictures {
+                    audio.remove_picture_type(picture.pic_type());
+                }
+                for (picture, info) in pictures {
+                    let _ = own.insert_picture(picture, Some(info));
+                }
+            }
         ),
         FileType::Mp4 => edit_as!(Mp4File, ilst_mut, set_ilst, TagType::Mp4Ilst, |_| {
             WriteOptions::default()
@@ -304,6 +415,9 @@ impl Command for WriteFileTags {
 
     fn run(ctx: &mut Context, input: WriteFileTagsInput) -> Result<WriteFileTagsOutput> {
         let fields = input.fields.unwrap_or_else(|| ALL.to_vec());
+        if fields.contains(&Field::Artwork) {
+            return Err(Error::InvalidInput("set artwork with set_artwork".into()));
+        }
         let mut out = WriteFileTagsOutput {
             dry_run: input.dry_run,
             changes: Vec::new(),
@@ -486,5 +600,106 @@ mod tests {
             1,
             "{undone}"
         );
+    }
+
+    /// PNG header bytes for a `w`×`h` image: enough for TuneOx to check and
+    /// embed it.
+    fn png(w: u32, h: u32) -> Vec<u8> {
+        let mut data = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+        data.extend(w.to_be_bytes());
+        data.extend(h.to_be_bytes());
+        data.extend([8, 2, 0, 0, 0, 0, 0, 0, 0]);
+        data.extend(b"\0\0\0\0IEND\xaeB`\x82");
+        data
+    }
+
+    #[test]
+    fn artwork_goes_into_the_file_and_undo_puts_the_old_one_back() {
+        use super::{Field, read};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("track.mp3");
+        write_mp3(&path);
+        let cover = |p: &Path| read(p, &[Field::Artwork]).unwrap()[&Field::Artwork].clone();
+        let library = dir.path().join("library.db");
+        let mut ctx = Context::new(Library::open(&library).unwrap(), Some(library));
+        let id = run(&mut ctx, "add_files", json!({ "paths": [path] }))["added"][0].clone();
+
+        let found = run(&mut ctx, "find_tracks_without_artwork", json!({}));
+        assert_eq!(found["groups"][0]["track_ids"], json!([id]));
+
+        for (w, h, why) in [(200, 200, "at least 300"), (900, 400, "roughly square")] {
+            let image = dir.path().join(format!("{w}x{h}.png"));
+            std::fs::write(&image, png(w, h)).unwrap();
+            let err = run_json(
+                &mut ctx,
+                "set_artwork",
+                json!({ "ids": [id], "image_path": image }),
+            );
+            assert!(err.unwrap_err().to_string().contains(why));
+        }
+        let first = dir.path().join("first.png");
+        std::fs::write(&first, png(400, 400)).unwrap();
+        let out = run(
+            &mut ctx,
+            "set_artwork",
+            json!({ "ids": [id], "image_path": first }),
+        );
+        assert_eq!(out["small"], true);
+        let old = cover(&path).expect("embedded");
+        assert!(old.starts_with("data:image/png;base64,"));
+
+        let second = dir.path().join("second.png");
+        std::fs::write(&second, png(800, 800)).unwrap();
+        let dry = run(
+            &mut ctx,
+            "set_artwork",
+            json!({ "ids": [id], "image_path": second, "dry_run": true }),
+        );
+        assert_eq!(dry["replaced"], json!([id]));
+        assert_eq!(
+            cover(&path).as_ref(),
+            Some(&old),
+            "a dry run writes nothing"
+        );
+        run(
+            &mut ctx,
+            "set_artwork",
+            json!({ "ids": [id], "image_path": second }),
+        );
+        let new = cover(&path).unwrap();
+        assert_ne!(new, old);
+        let found = run(&mut ctx, "find_tracks_without_artwork", json!({}));
+        assert_eq!(found["tracks_without"], 0);
+        let tags = read(&path, &[Field::Title]).unwrap();
+        assert_eq!(
+            tags[&Field::Title].as_deref(),
+            Some("Old"),
+            "other tags stay"
+        );
+        assert!(
+            std::fs::read(&path)
+                .unwrap()
+                .windows(PRIVATE.len())
+                .any(|w| w == PRIVATE)
+        );
+
+        // The downloaded image can go: redo uses TuneOx's own copy.
+        std::fs::remove_file(&second).unwrap();
+        run(&mut ctx, "undo", json!({}));
+        assert_eq!(cover(&path), Some(old.clone()));
+        run(&mut ctx, "redo", json!({}));
+        assert_eq!(cover(&path), Some(new));
+        run(&mut ctx, "undo", json!({}));
+        run(&mut ctx, "undo", json!({}));
+        assert_eq!(cover(&path), None, "undoing the first puts back no artwork");
+
+        // A new edit after undos doesn't take over the undone edits' files.
+        run(
+            &mut ctx,
+            "set_artwork",
+            json!({ "ids": [id], "image_path": first }),
+        );
+        run(&mut ctx, "undo", json!({}));
+        assert_eq!(cover(&path), None);
     }
 }
