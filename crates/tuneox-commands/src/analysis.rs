@@ -22,7 +22,9 @@ const TARGET_LUFS: f64 = -10.0;
 const RECENT: usize = 1000;
 
 /// Analyses one track and saves the result; returns whether it worked.
-fn analyze_one(library: &Library, id: TrackId) -> bool {
+/// Analyses one track. `redo_grid`: replace its beat grid too (unless
+/// edited by hand), not just fill in a missing or stale one.
+fn analyze_one(library: &Library, id: TrackId, redo_grid: bool) -> bool {
     let Ok(Some(track)) = library.track(id) else {
         return false;
     };
@@ -35,16 +37,26 @@ fn analyze_one(library: &Library, id: TrackId) -> bool {
             });
             let tempo = a.tempo.as_ref().map(|t| (t.bpm, &t.grid));
             let key = a.key.map(|k| (k.key, k.confidence));
-            library.save_analysis(id, a.loudness_lufs, gain, &a.waveforms, tempo, key, None)
+            library.save_analysis(
+                id,
+                a.loudness_lufs,
+                gain,
+                &a.waveforms,
+                tempo,
+                key,
+                None,
+                redo_grid,
+            )
         }
-        Err(e) => library.save_analysis(id, None, None, &[], None, None, Some(e)),
+        Err(e) => library.save_analysis(id, None, None, &[], None, None, Some(e), false),
     };
     result.is_ok() && analysis.is_ok()
 }
 
 #[derive(Default)]
 struct State {
-    queue: VecDeque<TrackId>,
+    /// Tracks to analyse, and whether to redo their grids.
+    queue: VecDeque<(TrackId, bool)>,
     running: u64,
     done: u64,
     failed: u64,
@@ -86,17 +98,17 @@ impl Analyzer {
 fn work(library: &Library, shared: &Shared) {
     let (state, wake) = &**shared;
     loop {
-        let id = {
+        let (id, redo_grid) = {
             let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
             loop {
-                if let Some(id) = s.queue.pop_front() {
+                if let Some(job) = s.queue.pop_front() {
                     s.running += 1;
-                    break id;
+                    break job;
                 }
                 s = wake.wait(s).unwrap_or_else(|e| e.into_inner());
             }
         };
-        let ok = analyze_one(library, id);
+        let ok = analyze_one(library, id, redo_grid);
         let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
         s.running -= 1;
         if ok {
@@ -118,8 +130,8 @@ pub struct AnalyzeTracks;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AnalyzeTracksInput {
-    /// Tracks to (re)analyse. Leave out for every collection track that has
-    /// no analysis yet.
+    /// Tracks to (re)analyse, redoing their beat grids (unless edited by
+    /// hand). Leave out for every collection track that has no analysis yet.
     #[serde(default)]
     pub ids: Option<Vec<TrackId>>,
 }
@@ -129,13 +141,15 @@ impl Command for AnalyzeTracks {
     const DESCRIPTION: &'static str = "Analyses tracks rekordbox never analysed: waveforms (3-band, rgb, blue), loudness \
         (sets the auto gain unless the track has one) and a constant-tempo BPM and beat grid \
         (unless the track has a grid; the BPM unless its tags were edited). Without ids, every collection track without \
-        analysis. Tracks with rekordbox analysis are skipped. In the desktop app it runs in the \
+        analysis. With ids, the beat grid is redone too, unless it was edited by hand. Tracks with rekordbox analysis are skipped. In the desktop app it runs in the \
         background (see analysis_status); elsewhere it finishes before returning. count = tracks queued.";
     const EFFECT: Effect = Effect::Edit;
     type Input = AnalyzeTracksInput;
     type Output = CountOutput;
 
     fn run(ctx: &mut Context, input: AnalyzeTracksInput) -> Result<CountOutput> {
+        // Asked for by name (the track menu's Analyze): redo the grid too.
+        let redo_grid = input.ids.is_some();
         let ids = match input.ids {
             None => ctx.library.tracks_to_analyze()?,
             Some(ids) => {
@@ -153,8 +167,9 @@ impl Command for AnalyzeTracks {
             Some(analyzer) => {
                 let mut s = analyzer.state();
                 for id in ids {
-                    if !s.queue.contains(&id) {
-                        s.queue.push_back(id);
+                    match s.queue.iter_mut().find(|(q, _)| *q == id) {
+                        Some(job) => job.1 |= redo_grid,
+                        None => s.queue.push_back((id, redo_grid)),
                     }
                 }
                 drop(s);
@@ -163,7 +178,7 @@ impl Command for AnalyzeTracks {
             None => {
                 for (i, id) in ids.into_iter().enumerate() {
                     ctx.progress("analyzing", i as u64, count);
-                    analyze_one(&ctx.library, id);
+                    analyze_one(&ctx.library, id, redo_grid);
                 }
             }
         }

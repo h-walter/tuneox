@@ -25,6 +25,8 @@ pub(crate) struct Envelope {
     last: [f64; 8],
     /// Onset strength per hop, summed over the bands.
     pub(crate) onsets: Vec<f32>,
+    /// Onset strength per hop and band.
+    pub(crate) bands: Vec<[f32; 8]>,
 }
 
 impl Envelope {
@@ -47,6 +49,7 @@ impl Envelope {
             energy: [0.0; 8],
             last: [0.0; 8],
             onsets: Vec::new(),
+            bands: Vec::new(),
         }
     }
 
@@ -66,6 +69,7 @@ impl Envelope {
                 self.energy[i] = 0.0;
             }
             self.onsets.push(rise.iter().sum());
+            self.bands.push(rise);
         }
     }
 }
@@ -80,7 +84,8 @@ pub struct Tempo {
 /// Constant-tempo detection: the beat period whose comb best lines up with
 /// the onsets, and its phase. `None` when there's
 /// no clear pulse (too short, silent).
-pub(crate) fn detect(onsets: &[f32], duration_secs: f64) -> Option<Tempo> {
+pub(crate) fn detect(envelope: &Envelope, duration_secs: f64) -> Option<Tempo> {
+    let onsets = &envelope.onsets;
     if onsets.len() < (ENVELOPE_RATE * 8.0) as usize {
         return None;
     }
@@ -126,7 +131,24 @@ pub(crate) fn detect(onsets: &[f32], duration_secs: f64) -> Option<Tempo> {
     }
 
     let period = lag(fine);
-    let (_, phase) = comb(&env, period);
+    let (_, mut phase) = comb(&env, period);
+    // Off-beat hi-hats can outweigh the beat summed over the bands. Weigh
+    // each band's say on whether the beat is here or half a beat later.
+    let off_beat = phase + period / 2.0;
+    let vote: f64 = (0..8)
+        .map(|b| {
+            let band: Vec<f32> = envelope.bands.iter().map(|x| x[b]).collect();
+            let band = highpass(&band, (ENVELOPE_RATE * 0.25) as usize);
+            let (here, later) = (
+                strength_at(&band, period, phase),
+                strength_at(&band, period, off_beat),
+            );
+            BAND_VOTE[b] * ((later + 1e-3) / (here + 1e-3)).ln()
+        })
+        .sum();
+    if vote > 0.0 {
+        phase = off_beat;
+    }
     let step_us = 60e6 / fine;
     let first_us = phase / ENVELOPE_RATE * 1e6;
     let first_us = first_us - (first_us / step_us).floor() * step_us;
@@ -151,6 +173,27 @@ pub(crate) fn detect(onsets: &[f32], duration_secs: f64) -> Option<Tempo> {
         bpm: fine,
         grid: BeatGrid { beats },
     })
+}
+
+/// How much each onset band's evidence counts when choosing between a
+/// phase and half a beat later. Fitted (logistic, 88 % held out) on 449
+/// rekordbox grids: snares, claps and kick attacks (300 Hz–2.4 kHz) mark
+/// the beat best, the sub-bass less, and hi-hats (5–11 kHz) mostly sit on
+/// the off-beat.
+const BAND_VOTE: [f64; 8] = [0.3, 0.2, 0.4, 0.8, 1.0, 1.1, 0.4, -0.4];
+
+/// Onset weight of `env` within ±2 % of a beat around `phase` (hops) when
+/// folded at `period`.
+fn strength_at(env: &[f32], period: f64, phase: f64) -> f64 {
+    let center = (phase / period).rem_euclid(1.0);
+    env.iter()
+        .enumerate()
+        .filter(|(i, _)| {
+            let d = ((*i as f64 / period).fract() - center + 0.5).rem_euclid(1.0) - 0.5;
+            d.abs() < 0.02
+        })
+        .map(|(_, &v)| v as f64)
+        .sum()
 }
 
 /// Best phase-histogram bin of `env` folded at `period` (hops): its weight,
@@ -207,11 +250,14 @@ mod tests {
     use crate::analyze::analyze;
 
     /// `secs` of a kick (a 2 ms click, then a decaying 55 Hz thump) on every
-    /// beat from `first` seconds, and a hat (noise burst) on every off-beat.
-    fn groove(bpm: f64, first: f64, secs: f64) -> Vec<(f32, f32)> {
+    /// beat from `first` seconds, and a hat (noise burst, `hat` loud) on
+    /// every off-beat.
+    fn groove_with(bpm: f64, first: f64, secs: f64, hat_level: f64) -> Vec<(f32, f32)> {
         let rate = 44_100.0;
         let period = 60.0 / bpm;
         let mut seed = 1u32;
+        // Hats are bright: noise high-passed by differencing it twice.
+        let (mut n1, mut n2) = (0.0, 0.0);
         (0..(secs * rate) as usize)
             .map(|i| {
                 let t = i as f64 / rate;
@@ -226,14 +272,35 @@ mod tests {
                     if since < 0.002 {
                         v += 0.5 * noise;
                     }
+                    let bright = (noise - 2.0 * n1 + n2) / 4.0;
+                    (n2, n1) = (n1, noise);
                     let hat = since - period / 2.0;
                     if (0.0..0.03).contains(&hat) {
-                        v += 0.2 * noise * (1.0 - hat / 0.03);
+                        v += hat_level * bright * (1.0 - hat / 0.03);
                     }
                 }
                 (v as f32, v as f32)
             })
             .collect()
+    }
+
+    fn groove(bpm: f64, first: f64, secs: f64) -> Vec<(f32, f32)> {
+        groove_with(bpm, first, secs, 0.2)
+    }
+
+    /// Bright hats on the off-beats louder than the kick: the beat stays on
+    /// the kick. (Real tracks that fooled the old phase choice need the
+    /// corpus test, `grid_phase_on_the_corpus`.)
+    #[test]
+    fn loud_off_beat_hats_dont_move_the_beat() {
+        let (bpm, first) = (140.0, 0.01);
+        let tempo = analyze(groove_with(bpm, first, 40.0, 1.5).into_iter(), 44_100.0)
+            .tempo
+            .unwrap();
+        let period_us = 60e6 / bpm;
+        let off = (tempo.grid.beats[0].time_us as f64 - first * 1e6).rem_euclid(period_us);
+        let off = off.min(period_us - off);
+        assert!(off < 5_000.0, "first beat {off:.0} µs off the kick");
     }
 
     #[test]
@@ -265,6 +332,88 @@ mod tests {
                 .tempo
                 .is_none(),
             "too short"
+        );
+    }
+
+    /// Grids against reference grids (`TUNEOX_GRID_CORPUS`, a TSV of
+    /// `path<TAB>first_beat_us<TAB>bpm_centi`, e.g. rekordbox's): of the
+    /// tracks whose BPM matches, how many have their beats within 10 ms of
+    /// the reference, and how many sit half a beat off. Skipped without it.
+    #[test]
+    #[ignore = "needs TUNEOX_GRID_CORPUS"]
+    fn grid_phase_on_the_corpus() {
+        let Ok(list) = std::env::var("TUNEOX_GRID_CORPUS") else {
+            return;
+        };
+        let rows: Vec<(String, f64, f64)> = std::fs::read_to_string(list)
+            .unwrap()
+            .lines()
+            .filter_map(|l| {
+                let mut f = l.split('\t');
+                let path = f.next()?.to_string();
+                let first: f64 = f.next()?.parse().ok()?;
+                let bpm: f64 = f.next()?.parse::<f64>().ok()? / 100.0;
+                Some((path, first, bpm))
+            })
+            .collect();
+        let per_thread = rows.len().div_ceil(8).max(1);
+        // (bpm matched, offset from the reference in beats, path)
+        let results: Vec<(bool, f64, String)> = std::thread::scope(|scope| {
+            let handles: Vec<_> = rows
+                .chunks(per_thread)
+                .map(|chunk| {
+                    scope.spawn(move || {
+                        chunk
+                            .iter()
+                            .filter_map(|(path, first, bpm)| {
+                                let pcm = crate::pcm::TrackPcm::default();
+                                crate::decode::decode(std::path::Path::new(path), &pcm, None)
+                                    .ok()?;
+                                let n = pcm.decoded_frames();
+                                let rate = pcm.sample_rate() as f64;
+                                let mut env = super::Envelope::new(rate);
+                                for i in 0..n as i64 {
+                                    let (l, r) = pcm.frame(i, n);
+                                    env.push((l + r) * 0.5);
+                                }
+                                let tempo = super::detect(&env, n as f64 / rate)?;
+                                let matched = (tempo.bpm - bpm).abs() < 0.05;
+                                let period = 60e6 / bpm;
+                                let ours = tempo.grid.beats[0].time_us as f64;
+                                let off = ((ours - first) / period).rem_euclid(1.0);
+                                Some((matched, off, path.clone()))
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .flat_map(|h| h.join().unwrap())
+                .collect()
+        });
+        let matched: Vec<_> = results.iter().filter(|r| r.0).collect();
+        let near = |off: f64, at: f64, beats: f64| {
+            (off - at + 0.5).rem_euclid(1.0) - 0.5 < beats
+                && (off - at + 0.5).rem_euclid(1.0) - 0.5 > -beats
+        };
+        // 10 ms at 128 BPM is about 0.02 beats.
+        let on = matched.iter().filter(|r| near(r.1, 0.0, 0.02)).count();
+        let half = matched.iter().filter(|r| near(r.1, 0.5, 0.04)).count();
+        for r in matched.iter().filter(|r| near(r.1, 0.5, 0.04)) {
+            eprintln!("half a beat off: {}", r.2);
+        }
+        let pct = |n: usize| 100.0 * n as f64 / matched.len().max(1) as f64;
+        // On the 449-track rekordbox corpus: 84.4 % on the beat, 5.1 % half
+        // a beat off (82.3 % and 7.2 % before the band vote).
+        assert!(pct(on) >= 80.0, "regressed: {:.1}% on the beat", pct(on));
+        eprintln!(
+            "{} decoded, {} with the BPM matching: on the beat {:.1}%, half a beat off {:.1}%, other {:.1}%",
+            results.len(),
+            matched.len(),
+            pct(on),
+            pct(half),
+            pct(matched.len() - on - half)
         );
     }
 }

@@ -799,6 +799,7 @@ fn analysis_fills_in_grid_bpm_gain_and_key_without_overwriting() {
             Some((128.0, &grid(12_800))),
             Some((MusicalKey::parse("Am").unwrap(), 0.4)),
             None,
+            false,
         )
         .unwrap();
     }
@@ -831,12 +832,35 @@ fn analysis_fills_in_grid_bpm_gain_and_key_without_overwriting() {
         Some((140.0, &grid(14_000))),
         Some((MusicalKey::parse("F").unwrap(), 0.1)),
         None,
+        false,
     )
     .unwrap();
     let a = lib.track(ids[0]).unwrap().unwrap();
     assert_eq!((a.info.bpm, a.info.auto_gain_db), (Some(128.0), Some(2.0)));
     assert_eq!(a.info.key.map(|k| k.to_string()).as_deref(), Some("Am"));
     assert_eq!(lib.beat_grid(ids[0]).unwrap().unwrap(), grid(12_800));
+
+    // Asked to redo the grid (Analyze on the track): replaced, with its BPM;
+    // a grid edited by hand stays.
+    let redo = |lib: &Library, bpm_centi| {
+        lib.save_analysis(
+            ids[0],
+            None,
+            None,
+            &[],
+            Some((bpm_centi as f64 / 100.0, &grid(bpm_centi))),
+            None,
+            None,
+            true,
+        )
+        .unwrap()
+    };
+    redo(&lib, 14_000);
+    assert_eq!(lib.beat_grid(ids[0]).unwrap().unwrap(), grid(14_000));
+    assert_eq!(lib.track(ids[0]).unwrap().unwrap().info.bpm, Some(140.0));
+    lib.edit_beat_grid(ids[0], Some(&grid(13_000))).unwrap();
+    redo(&lib, 12_500);
+    assert_eq!(lib.beat_grid(ids[0]).unwrap().unwrap(), grid(13_000));
 }
 
 #[test]
