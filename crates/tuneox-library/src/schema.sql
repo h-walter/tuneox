@@ -127,7 +127,10 @@ CREATE TABLE analysis (
     three_band_preview BLOB,
     three_band_detail  BLOB,
     rgb_detail         BLOB,
-    blue_detail        BLOB
+    blue_detail        BLOB,
+    -- Detected key and how clearly it won (0–1).
+    musical_key        TEXT,
+    key_confidence     REAL
 );
 
 -- Play history: sessions players recorded on sticks (history.rs).

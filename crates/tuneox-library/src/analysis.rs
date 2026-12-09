@@ -1,7 +1,7 @@
 //! TuneOx's own analysis results, for tracks rekordbox never analysed.
 
 use rusqlite::{OptionalExtension, params};
-use tuneox_core::{BeatGrid, TrackId, Waveform, WaveformResolution, WaveformStyle};
+use tuneox_core::{BeatGrid, MusicalKey, TrackId, Waveform, WaveformResolution, WaveformStyle};
 
 use crate::{IN_COLLECTION, Library, Result};
 
@@ -33,7 +33,9 @@ impl Library {
     /// Saves an analysis (or why it failed), replacing any earlier one. The
     /// track's auto gain becomes `gain_db` unless it already has one; a
     /// detected tempo becomes its beat grid unless it has one, and its BPM
-    /// unless its tags were edited in TuneOx.
+    /// unless its tags were edited in TuneOx; a detected key (with its
+    /// confidence) becomes its key the same way.
+    #[allow(clippy::too_many_arguments)]
     pub fn save_analysis(
         &self,
         track: TrackId,
@@ -41,6 +43,7 @@ impl Library {
         gain_db: Option<f64>,
         waveforms: &[Waveform],
         tempo: Option<(f64, &BeatGrid)>,
+        key: Option<(MusicalKey, f64)>,
         error: Option<&str>,
     ) -> Result<()> {
         let blob = |c: &str| {
@@ -53,8 +56,9 @@ impl Library {
         let now = crate::now_ms();
         tx.execute(
             "INSERT OR REPLACE INTO analysis (track_id, analyzed_at, error, loudness_lufs,
-                 three_band_preview, three_band_detail, rgb_detail, blue_detail)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                 three_band_preview, three_band_detail, rgb_detail, blue_detail,
+                 musical_key, key_confidence)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 track,
                 now,
@@ -64,8 +68,17 @@ impl Library {
                 blob(COLUMNS[1]),
                 blob(COLUMNS[2]),
                 blob(COLUMNS[3]),
+                key.map(|k| k.0.to_string()),
+                key.map(|k| k.1),
             ],
         )?;
+        if let Some((key, _)) = key {
+            tx.execute(
+                "UPDATE track SET musical_key = ?2, updated_at = ?3
+                 WHERE id = ?1 AND coalesce(musical_key, '') = '' AND NOT meta_edited",
+                params![track, key.to_string(), now],
+            )?;
+        }
         if gain_db.is_some() {
             tx.execute(
                 "UPDATE track SET auto_gain_db = ?2, updated_at = ?3
