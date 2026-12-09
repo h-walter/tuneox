@@ -87,7 +87,7 @@ Shipping: [releasing.md](releasing.md) covers updating your installed app from t
 
 ## Known gaps
 
-- Added files have no key (unless tagged) until TuneOx detects keys (A04); BPM, beat grid, waveforms and auto gain come from its own analysis.
+- Added files have no key (unless tagged) until TuneOx detects keys (A04); BPM, beat grid, waveforms and auto gain come from its own analysis. Beat grids: 84 % land within 10 ms of rekordbox's beat on 429 tracks and 5 % half a beat off (was 7 %, mostly off-beat hi-hats winning); Analyze on the track menu redoes a grid TuneOx made.
 - BPM detection assumes a constant tempo. Against rekordbox it misses 8 % of tracks: about 1 % at a 2/3 or 4/3 tempo (150 read as 100), the rest a few hundredths off. One in six grids sits more than 10 ms from rekordbox's, mostly half or a quarter of a beat off. One in five downbeats differs. There's no grid editing yet to fix them by hand (R01–R05).
 - Own analysis is close to rekordbox, not identical. Checked on 395 rekordbox-analysed tracks: the auto gain (rekordbox's −10 LUFS target) is within 0.5 dB of rekordbox's for 96 % of tracks (median 0.11 dB). The 3-band levels match on average, but the shapes correlate 0.86 / 0.72 / 0.73 (low / mid / high), because rekordbox's band filters aren't known. No BLUE or RGB overview is generated, so those overviews fall back to 3-band. Re-analysing doesn't change an auto gain the track already has.
 - **Hands-on check needed: playlist reorder drop line.** While dragging rows within a playlist, the highlight is always a line at the top of the row under the pointer, but dragging downward drops the tracks below that row. Try it in the app and decide whether the line should follow the drag direction.

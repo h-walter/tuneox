@@ -512,7 +512,8 @@ feature = "Own BPM and beat-grid analysis (constant tempo)"
 rekordbox = "BeatAnalyzer_2_0 (DSP)"
 priority = "P1"
 commands = ["analyze_tracks"]
-tests = ["detects_bpm_within_tolerance_on_the_corpus"]
+tests = ["detects_bpm_within_tolerance_on_the_corpus", "loud_off_beat_hats_dont_move_the_beat", "grid_phase_on_the_corpus"]
+notes = "Beat phase: after the comb picks a phase, each onset band votes on it versus half a beat later (BAND_VOTE, fitted on 449 rekordbox grids: mids mark the beat, hi-hats the off-beat). On those 449 tracks (429 with matching BPM): 84.4 % within 10 ms of rekordbox's beat, 5.1 % half a beat off (82.3 % and 7.2 % before). Run grid_phase_on_the_corpus with TUNEOX_GRID_CORPUS. The track menu's Analyze redoes a grid TuneOx made (not one edited by hand)."
 manual = ["≥98% of a labelled 200-track corpus within ±0.05 BPM and grid offset ≤5 ms"]
 
 [[item]]

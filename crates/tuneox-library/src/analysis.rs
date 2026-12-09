@@ -45,6 +45,7 @@ impl Library {
         tempo: Option<(f64, &BeatGrid)>,
         key: Option<(MusicalKey, f64)>,
         error: Option<&str>,
+        redo_grid: bool,
     ) -> Result<()> {
         let blob = |c: &str| {
             waveforms
@@ -88,11 +89,12 @@ impl Library {
         }
         if let Some((bpm, grid)) = tempo {
             let added = tx.execute(
-                // A stale rekordbox grid gives way to TuneOx's own.
+                // A stale rekordbox grid gives way to TuneOx's own, and so
+                // does any grid when asked to redo it, unless edited by hand.
                 "INSERT INTO beat_grid (track_id, beats) VALUES (?1, ?2)
                  ON CONFLICT (track_id) DO UPDATE SET beats = excluded.beats, stale = 0
-                 WHERE stale",
-                params![track, grid.to_bytes()],
+                 WHERE stale OR (?3 AND NOT (SELECT grid_edited FROM track WHERE id = ?1))",
+                params![track, grid.to_bytes(), redo_grid],
             )?;
             if added > 0 {
                 tx.execute(

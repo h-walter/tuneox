@@ -74,7 +74,7 @@ pub fn analyze(frames: impl Iterator<Item = (f32, f32)>, rate: f64) -> Analysis 
     }
     Analysis {
         loudness_lufs: loudness.integrated(),
-        tempo: tempo::detect(&envelope.onsets, frames_seen as f64 / rate),
+        tempo: tempo::detect(&envelope, frames_seen as f64 / rate),
         waveforms: waveforms(&columns),
         key: key.detect(),
     }
