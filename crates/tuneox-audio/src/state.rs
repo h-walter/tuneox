@@ -53,6 +53,9 @@ pub struct DeckState {
     pub pitch_bend: Option<BendDirection>,
     /// The cue point; none until one is set (a freshly loaded deck has none).
     pub cue_us: Option<i64>,
+    /// The hot cue slot Smart Cue moved the cue point to (the cue marker
+    /// and CUE button take its colour); none otherwise.
+    pub cue_hot_cue: Option<u8>,
     /// The active loop, if any.
     #[serde(rename = "loop")]
     pub active_loop: Option<LoopState>,
@@ -160,6 +163,7 @@ impl DeckState {
             master_tempo: false,
             pitch_bend: None,
             cue_us: None,
+            cue_hot_cue: None,
             active_loop: None,
             last_loop: None,
             loop_in_us: None,
@@ -223,6 +227,9 @@ pub struct PlayerStatus {
     /// "Gate playback during Pause": a hot cue pressed while paused plays
     /// only while held. Off by default (it jumps and plays).
     pub hot_cue_gate: bool,
+    /// rekordbox's Smart Cue: a hot cue press also moves the cue point
+    /// there. Off by default.
+    pub smart_cue: bool,
     /// Quantize resolution in beats for both decks: 0.125, 0.25, 0.5 or 1
     /// (rekordbox EXPORT's "Quantize Beat Value"; default 1).
     pub quantize_beats: f64,
@@ -241,6 +248,7 @@ impl PlayerStatus {
             decks: [DeckState::empty(1), DeckState::empty(2)],
             mixer: crate::Engine::default_mixer_state(),
             hot_cue_gate: false,
+            smart_cue: false,
             quantize_beats: 1.0,
             sync_phase: SyncPhase::Beat,
             preview: PreviewState::idle(),

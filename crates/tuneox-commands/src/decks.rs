@@ -795,6 +795,21 @@ impl Command for PlayerSetHotCueGate {
     }
 }
 
+pub struct PlayerSetSmartCue;
+
+impl Command for PlayerSetSmartCue {
+    const NAME: &'static str = "player_set_smart_cue";
+    const DESCRIPTION: &'static str = "rekordbox's Smart Cue preference, for both decks (off by default). On: pressing a stored hot cue also moves the deck's cue point there, and the deck reports which pad it came from (cue_hot_cue) so the cue marker and CUE button take its colour.";
+    const EFFECT: Effect = Effect::Playback;
+    const PLAYER: bool = true;
+    type Input = PlayerSetHotCueGateInput;
+    type Output = PlayerStatus;
+
+    fn run(ctx: &mut Context, input: PlayerSetHotCueGateInput) -> Result<PlayerStatus> {
+        Ok(ctx.engine()?.set_smart_cue(input.on)?)
+    }
+}
+
 pub struct PlayerSetQuantizeValue;
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1779,6 +1794,23 @@ mod tests {
 
         let status = run(ctx, "player_set_hot_cue_gate", json!({ "on": true }));
         assert_eq!(status["hot_cue_gate"], true);
+        let status = run(ctx, "player_set_smart_cue", json!({ "on": true }));
+        assert_eq!(status["smart_cue"], true);
+        let state = run(
+            ctx,
+            "deck_hot_cue",
+            json!({ "deck": 1, "slot": 0, "action": "press" }),
+        );
+        assert_eq!(
+            state["cue_hot_cue"], 0,
+            "Smart Cue: the cue point follows the pad"
+        );
+        run(
+            ctx,
+            "deck_hot_cue",
+            json!({ "deck": 1, "slot": 0, "action": "release" }),
+        );
+        run(ctx, "player_set_smart_cue", json!({ "on": false }));
         assert_eq!(status["running"], true);
 
         let mixer = run(

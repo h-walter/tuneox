@@ -242,12 +242,12 @@
 }
 
 .dbtn.cue.lit {
-  background: rgba(255, 185, 55, 0.2);
-  box-shadow: 0 0 10px rgba(255, 185, 55, 0.35);
+  background: color-mix(in srgb, var(--d-cue) 20%, transparent);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--d-cue) 35%, transparent);
 }
 
 .dbtn.cue.held {
-  background: rgba(255, 185, 55, 0.32);
+  background: color-mix(in srgb, var(--d-cue) 32%, transparent);
 }
 
 .dbtn.play {

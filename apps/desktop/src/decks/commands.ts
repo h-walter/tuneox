@@ -95,6 +95,7 @@ export const commands = {
   status: () => run<PlayerStatus>("player_status"),
   quantizeValue: (beats: number) => run<PlayerStatus>("player_set_quantize_value", { beats }),
   syncPhase: (unit: "beat" | "bar") => run<PlayerStatus>("player_set_sync_phase", { unit }),
+  smartCue: (on: boolean) => run<PlayerStatus>("player_set_smart_cue", { on }),
   waveform: (trackId: number, style: WaveformStyle, resolution: WaveformResolution) =>
     run<WaveformResponse>("get_waveform", { track_id: trackId, style, resolution }),
   beatGrid: (trackId: number) => run<{ track_id: number; beats: Beat[] }>("get_beat_grid", { track_id: trackId }),

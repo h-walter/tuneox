@@ -62,6 +62,8 @@ export interface DeckState {
   master_tempo: boolean;
   pitch_bend: BendDirection | null;
   cue_us: number | null;
+  /** The hot cue slot Smart Cue moved the cue point to; null otherwise. */
+  cue_hot_cue: number | null;
   loop: LoopState | null;
   last_loop: LoopState | null;
   loop_in_us: number | null;
@@ -141,6 +143,8 @@ export interface PlayerStatus {
   decks: [DeckState, DeckState];
   mixer: MixerState;
   hot_cue_gate: boolean;
+  /** rekordbox's Smart Cue: a hot cue press also moves the cue point there. */
+  smart_cue: boolean;
   /** Quantize resolution in beats: 0.125, 0.25, 0.5 or 1. */
   quantize_beats: number;
   /** What beat sync aligns: "beat" (rekordbox) or "bar" (a TuneOx extra). */
@@ -200,6 +204,7 @@ export function emptyDeck(deck: DeckId): DeckState {
     master_tempo: false,
     pitch_bend: null,
     cue_us: null,
+    cue_hot_cue: null,
     loop: null,
     last_loop: null,
     loop_in_us: null,

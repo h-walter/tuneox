@@ -2,7 +2,7 @@
 // DeckState carries each cue's colour and comment from the library (none for
 // cues stored on the deck, which use their slot's default colour).
 
-import { hotCueColor, memoryCueColor } from "./colors";
+import { hotCueColor, memoryCueColor, UI } from "./colors";
 import type { DeckState } from "./types";
 
 export interface ShownCue {
@@ -17,6 +17,13 @@ export interface ShownCue {
 }
 
 /** Hot cues A–P in slot order; null for an empty slot. */
+/** The cue point's colour: the pad's when Smart Cue moved it there, else
+ *  rekordbox's orange. */
+export function cuePointColor(state: DeckState): string {
+  const pad = state.cue_hot_cue == null ? null : hotCues(state)[state.cue_hot_cue];
+  return pad?.color ?? UI.currentCue;
+}
+
 /** Hot cue pads A–P, as rekordbox 7.3's PERFORMANCE screen. */
 export const HOT_CUE_SLOTS = 16;
 

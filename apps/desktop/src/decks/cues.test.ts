@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { HOT_CUE_PALETTE, MEMORY_CUE_DEFAULT } from "./colors";
-import { hotCues, memoryCueAt, memoryCues, withoutHotCue, withoutMemoryCue } from "./cues";
+import { HOT_CUE_PALETTE, MEMORY_CUE_DEFAULT, UI } from "./colors";
+import { cuePointColor, hotCues, memoryCueAt, memoryCues, withoutHotCue, withoutMemoryCue } from "./cues";
 import { emptyDeck, type DeckState } from "./types";
 
 function deck(): DeckState {
@@ -35,6 +35,12 @@ describe("cues from the deck state", () => {
     // Pads I–P repeat A–H's default colours (rekordbox 7.3).
     expect(slots[15]?.color).toBe("#C3AF04"); // as slot H
     expect(slots[15]?.comment).toBe("out");
+  });
+
+  test("Smart Cue: the cue point takes its pad's colour", () => {
+    expect(cuePointColor(deck())).toBe(UI.currentCue);
+    expect(cuePointColor({ ...deck(), cue_hot_cue: 0 })).toBe(HOT_CUE_PALETTE[22]);
+    expect(cuePointColor({ ...deck(), cue_hot_cue: 1 })).toBe(UI.currentCue); // pad since deleted
   });
 
   test("memory cues: palette colour or red", () => {

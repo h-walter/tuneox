@@ -222,6 +222,9 @@ pub(crate) struct Deck {
     held: Option<Held>,
     /// None until set: a freshly loaded deck has no cue.
     pub cue: Option<f64>,
+    /// The hot cue Smart Cue moved the cue point to; cleared when the cue
+    /// is set any other way.
+    pub cue_hot_cue: Option<u8>,
     pub hot_cues: [Option<HotCue>; HOT_CUES],
     /// Sorted by position, packed at the front.
     pub memory_cues: [Option<HotCue>; MEMORY_CUES],
@@ -273,6 +276,7 @@ impl Default for Deck {
             play_latched: false,
             held: None,
             cue: None,
+            cue_hot_cue: None,
             hot_cues: [None; HOT_CUES],
             memory_cues: [None; MEMORY_CUES],
             active_loop: None,
@@ -355,6 +359,7 @@ impl Deck {
         self.hot_cues = track.hot_cues;
         self.memory_cues = track.memory_cues;
         self.cue = None;
+        self.cue_hot_cue = None;
         self.pos = 0.0;
         self.play_latched = false;
         self.held = None;
@@ -443,10 +448,15 @@ impl Deck {
     }
 
     /// A hot cue pad. `gate`: the "Gate playback during Pause" preference.
-    pub fn hot_cue_press(&mut self, slot: usize, gate: bool) {
+    pub fn hot_cue_press(&mut self, slot: usize, gate: bool, smart_cue: bool) {
         let Some(hot_cue) = self.hot_cues.get(slot).copied() else {
             return;
         };
+        if let Some(stored) = hot_cue.filter(|_| smart_cue) {
+            // Smart Cue: the cue point follows the pad.
+            self.set_cue(stored.start);
+            self.cue_hot_cue = Some(slot as u8);
+        }
         match hot_cue {
             None => self.hot_cue_store(slot),
             Some(hot_cue) if self.play_latched => self.hot_cue_press_while_playing(hot_cue),
@@ -706,6 +716,7 @@ impl Deck {
 
     fn set_cue(&mut self, t: f64) {
         self.cue = Some(t);
+        self.cue_hot_cue = None;
         self.loop_is_latest = false;
     }
 

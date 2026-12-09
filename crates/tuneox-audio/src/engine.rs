@@ -269,6 +269,7 @@ impl Shared {
             _ => None,
         };
         state.cue_us = s.cue.map(us);
+        state.cue_hot_cue = s.cue_hot_cue;
         let loop_state = |lp: Loop, beats: Option<f64>| LoopState {
             start_us: us(lp.start),
             end_us: us(lp.end),
@@ -629,6 +630,7 @@ impl Engine {
             ],
             mixer: mixer_state(&snapshot.mixer),
             hot_cue_gate: snapshot.hot_cue_gate,
+            smart_cue: snapshot.smart_cue,
             quantize_beats: snapshot.quantize_beats,
             sync_phase: if snapshot.sync_bars {
                 SyncPhase::Bar
@@ -1219,6 +1221,13 @@ impl Engine {
     /// "Gate playback during Pause" for hot cues, both decks.
     pub fn set_hot_cue_gate(&self, on: bool) -> Result<PlayerStatus> {
         self.send(Control::HotCueGate(on))?;
+        Ok(self.status())
+    }
+
+    /// rekordbox's Smart Cue, both decks: a hot cue press also moves the
+    /// cue point there.
+    pub fn set_smart_cue(&self, on: bool) -> Result<PlayerStatus> {
+        self.send(Control::SmartCue(on))?;
         Ok(self.status())
     }
 

@@ -52,6 +52,7 @@ export function loadTrack(deck: DeckId, trackId: number): void {
     rate: 0,
     position_us: 0,
     cue_us: null,
+    cue_hot_cue: null,
     loop: null,
     last_loop: null,
     loop_in_us: null,
@@ -368,6 +369,12 @@ export function setQuantizeValue(beats: QuantizeValue): void {
   commands.quantizeValue(beats).catch(toast);
 }
 
+/** rekordbox's Smart Cue (persisted; sent to the engine). */
+export function setSmartCue(on: boolean): void {
+  settings.update({ smartCue: on });
+  commands.smartCue(on).catch(toast);
+}
+
 /** What beat sync aligns: the beat, or (a TuneOx extra) the bar. */
 export function setSyncPhase(unit: SyncPhase): void {
   settings.update({ syncPhase: unit });
@@ -375,7 +382,7 @@ export function setSyncPhase(unit: SyncPhase): void {
 }
 
 /** At launch: hands the persisted player preferences to the engine. */
-export function applyPlayerSettings(status: { quantize_beats: number; sync_phase: SyncPhase; decks: DeckState[] }): void {
+export function applyPlayerSettings(status: { quantize_beats: number; sync_phase: SyncPhase; smart_cue: boolean; decks: DeckState[] }): void {
   const s = settings.get();
   status.decks.forEach((d, i) => {
     const on = s.masterTempo[i];
@@ -383,6 +390,7 @@ export function applyPlayerSettings(status: { quantize_beats: number; sync_phase
   });
   if (status.quantize_beats !== s.quantizeBeats) commands.quantizeValue(s.quantizeBeats).catch(toast);
   if (status.sync_phase !== s.syncPhase) commands.syncPhase(s.syncPhase).catch(toast);
+  if (status.smart_cue !== s.smartCue) commands.smartCue(s.smartCue).catch(toast);
 }
 
 // ── Cue colours and names ───────────────────────────────────────────────────

@@ -26,7 +26,7 @@ import { forgetThumbnail } from "./decks/thumbnails";
 import { trackData } from "./decks/trackData";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { loadToFreeDeck, loadTrack, setQuantizeValue, setSyncPhase } from "./decks/actions";
+import { loadToFreeDeck, loadTrack, setQuantizeValue, setSmartCue, setSyncPhase } from "./decks/actions";
 import { beginTrackDrag, setTrackDropHandler } from "./decks/drag";
 import { useDeckEngine, useSettings } from "./decks/hooks";
 import { useDeckKeys } from "./decks/keyboard";
@@ -979,6 +979,14 @@ export default function App() {
               </button>
             ))}
           </div>
+          <button
+            className={`tool-toggle${decks.smartCue ? " on" : ""}`}
+            aria-pressed={decks.smartCue}
+            title="Smart Cue (rekordbox, off by default): pressing a hot cue also moves the cue point there; the cue marker and CUE take the pad's colour"
+            onClick={() => setSmartCue(!decks.smartCue)}
+          >
+            Smart Cue
+          </button>
           <button
             className={`tool-toggle${decks.mixerOpen ? " on" : ""}`}
             title="Show channel faders, EQ and master volume"

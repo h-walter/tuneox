@@ -147,6 +147,7 @@ pub(crate) enum Control {
         on: bool,
     },
     HotCueGate(bool),
+    SmartCue(bool),
     /// Quantize resolution in beats, both decks.
     QuantizeBeats(f64),
     /// Beat sync aligns bars (true) or beats.
@@ -194,6 +195,7 @@ pub(crate) struct DeckSnapshot {
     pub key_lock: bool,
     pub bend: i8,
     pub cue: Option<f64>,
+    pub cue_hot_cue: Option<u8>,
     pub active_loop: Option<Loop>,
     pub active_loop_beats: Option<f64>,
     pub last_loop: Option<Loop>,
@@ -221,6 +223,7 @@ pub(crate) struct Snapshot {
     pub preview: PreviewSnapshot,
     pub mixer: MixerSettings,
     pub hot_cue_gate: bool,
+    pub smart_cue: bool,
     pub quantize_beats: f64,
     pub sync_bars: bool,
     /// Sequence number of the last command applied.
@@ -236,6 +239,9 @@ pub(crate) struct Core {
     master: Option<usize>,
     /// "Gate playback during Pause" for hot cues (off by default).
     hot_cue_gate: bool,
+    /// rekordbox's Smart Cue (off by default): a hot cue press also moves
+    /// the cue point there.
+    smart_cue: bool,
     /// Beat sync aligns the bar, not just the beat (a TuneOx extra).
     sync_bars: bool,
     device_rate: f64,
@@ -262,6 +268,7 @@ impl Core {
             mixer: Mixer::new(device_rate as f64),
             master: None,
             hot_cue_gate: false,
+            smart_cue: false,
             sync_bars: false,
             device_rate: device_rate as f64,
             commands,
@@ -396,7 +403,7 @@ impl Core {
             }
             Control::HotCue { deck, slot, press } => {
                 if press {
-                    self.decks[deck].hot_cue_press(slot, self.hot_cue_gate);
+                    self.decks[deck].hot_cue_press(slot, self.hot_cue_gate, self.smart_cue);
                 } else {
                     self.decks[deck].hot_cue_release(slot);
                 }
@@ -489,6 +496,7 @@ impl Core {
             Control::Quantize { deck, on } => self.decks[deck].quantize = on,
             Control::KeyLock { deck, on } => self.decks[deck].key_lock = on,
             Control::HotCueGate(on) => self.hot_cue_gate = on,
+            Control::SmartCue(on) => self.smart_cue = on,
             Control::QuantizeBeats(beats) => {
                 for deck in &mut self.decks {
                     deck.quantize_beats = beats;
@@ -727,6 +735,7 @@ impl Core {
             },
             mixer: self.mixer.settings,
             hot_cue_gate: self.hot_cue_gate,
+            smart_cue: self.smart_cue,
             quantize_beats: self.decks[0].quantize_beats,
             sync_bars: self.sync_bars,
             applied_seq: self.applied_seq,
@@ -763,6 +772,7 @@ impl Core {
             key_lock: d.key_lock,
             bend: d.bend,
             cue: d.cue,
+            cue_hot_cue: d.cue_hot_cue,
             active_loop: d.active_loop,
             active_loop_beats: d.active_loop.and_then(|lp| d.loop_beats(&lp)),
             last_loop: d.last_loop,
