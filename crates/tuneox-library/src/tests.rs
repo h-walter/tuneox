@@ -582,6 +582,19 @@ fn stick_only_tracks_stay_out_of_the_collection() {
         .collect();
     assert_eq!(titles, ["B"]);
     assert_eq!(lib.summary().unwrap().tracks, 1);
+    let found = |q: SearchQuery| -> Vec<String> {
+        lib.search(&q)
+            .unwrap()
+            .into_iter()
+            .map(|t| t.info.title)
+            .collect()
+    };
+    let everything = SearchQuery {
+        limit: 10,
+        ..SearchQuery::default()
+    };
+    assert_eq!(found(everything), ["B"], "search sees the collection too");
+    assert!(found(query("A")).is_empty());
     assert!(lib.track(stick).unwrap().is_some(), "still loadable by id");
 }
 
@@ -1091,7 +1104,7 @@ fn writes_wait_for_another_connections_write_lock() {
         .id;
     import.commit().unwrap();
     // A connection that hasn't written yet, like the desktop's saver.
-    let lib = Library::open(&path).unwrap();
+    let mut lib = Library::open(&path).unwrap();
     lib.set_lock_wait(std::time::Duration::from_secs(10))
         .unwrap();
 
