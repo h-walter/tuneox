@@ -45,6 +45,14 @@ pub(crate) struct Contexts {
 /// Commands that run on [`Contexts::background`].
 const BACKGROUND: [&str; 3] = ["export_usb", "sync_usb_sticks", "consolidate_tracks"];
 
+/// Edits that change nothing a stick holds, so they don't sync sticks: the
+/// window runs some of them on its own (at launch, when a stick appears).
+const NO_SYNC: [&str; 3] = [
+    "analyze_tracks",
+    "import_usb_history",
+    "check_audio_quality",
+];
+
 /// How long after the last edit sticks are synced: edits made together
 /// (a batch of tags, a run of cue changes) go to the stick in one go.
 const SYNC_AFTER: Duration = Duration::from_secs(3);
@@ -173,7 +181,9 @@ fn open_contexts() -> Result<Contexts, String> {
         player_commands: names(|c| c.player),
         reads: names(|c| c.effect == Effect::Read),
         edits: names(|c| {
-            matches!(c.effect, Effect::Edit | Effect::Destructive) && !BACKGROUND.contains(&c.name)
+            matches!(c.effect, Effect::Edit | Effect::Destructive)
+                && !BACKGROUND.contains(&c.name)
+                && !NO_SYNC.contains(&c.name)
         }),
     };
     start_stick_sync(&contexts);

@@ -1025,7 +1025,9 @@ pub(crate) mod tests {
         assert_eq!(m.files[a].size, 4);
         assert!(m.files.keys().any(|f| f.ends_with("ANLZ0000.DAT")));
         assert!(
-            m.files.iter().any(|(f, w)| f.ends_with("ANLZ0000.DAT") && w.hash.is_some()),
+            m.files
+                .iter()
+                .any(|(f, w)| f.ends_with("ANLZ0000.DAT") && w.hash.is_some()),
             "analysis is recorded by hash, so it needn't be read back"
         );
         assert_eq!(
