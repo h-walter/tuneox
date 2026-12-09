@@ -253,6 +253,51 @@ impl Command for ConsolidateTracks {
     }
 }
 
+pub struct ReplaceTrackFile;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReplaceTrackFileInput {
+    pub track_id: TrackId,
+    /// The new audio file, as an absolute path.
+    pub path: String,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ReplaceTrackFileOutput {
+    /// Where the track's audio now is.
+    pub path: String,
+}
+
+impl Command for ReplaceTrackFile {
+    const NAME: &'static str = "replace_track_file";
+    const DESCRIPTION: &'static str = "Swaps a track's audio for another file of the same song (a better download), keeping its title, artist and other tags, cues, beat grid, playlists and play count. The new file is copied into ~/Music/TuneOx/Collection and the track points at the copy; the old file is left where it is (a USB stick is never written). The file type, sample rate, bitrate, size and length come from the new file, and its sound quality is checked again. Cues stay at the same times, so a copy that starts earlier or later than the old one needs them moved.";
+    const EFFECT: Effect = Effect::Edit;
+    type Input = ReplaceTrackFileInput;
+    type Output = ReplaceTrackFileOutput;
+
+    fn run(ctx: &mut Context, input: ReplaceTrackFileInput) -> Result<ReplaceTrackFileOutput> {
+        ctx.library
+            .track(input.track_id)?
+            .ok_or_else(|| Error::NotFound(format!("track {}", input.track_id)))?;
+        let file = PathBuf::from(&input.path);
+        let mut info = tuneox_audio::read_tags(&file).ok_or_else(|| {
+            Error::InvalidInput(format!(
+                "{} isn't readable as audio (damaged, or an unsupported codec)",
+                input.path
+            ))
+        })?;
+        if let Some(music) = &ctx.music_folder {
+            let copy = copy_into(&file, &music.join("Collection"))?;
+            info.path = copy.to_string_lossy().into_owned();
+        }
+        let import = ctx.library.import("files", "local")?;
+        import.replace_file(input.track_id, &info)?;
+        import.commit()?;
+        Ok(ReplaceTrackFileOutput { path: info.path })
+    }
+}
+
 /// Copies `file` into `dir` under its own name, or `name (2).ext` and so on
 /// if that's taken: never over another file. The copy is written to a hidden
 /// temporary file first and renamed, so a failed copy leaves nothing behind.
@@ -562,5 +607,94 @@ mod tests {
         let out = run(&mut ctx, "consolidate_tracks", json!({}));
         assert_eq!(out["copied"], json!([]));
         assert_eq!(out["already_inside"], 2);
+    }
+
+    #[test]
+    fn a_track_gets_a_better_file_and_keeps_its_cues_tags_and_playlists() {
+        let dir = tempfile::tempdir().unwrap();
+        let music = dir.path().join("TuneOx");
+        write_tagged_mp3(&dir.path().join("rip.mp3"), "Rip", "Nobody");
+        write_wav(&dir.path().join("better.wav"));
+        let mut ctx = Context::new(Library::open_in_memory().unwrap(), None);
+        ctx.music_folder = Some(music.clone());
+        let out = run(
+            &mut ctx,
+            "add_files",
+            json!({ "paths": [dir.path().join("rip.mp3")] }),
+        );
+        let id = out["added"][0].as_i64().unwrap();
+        let cue = tuneox_core::Cue {
+            hot_cue: Some(0),
+            start_us: 500_000,
+            end_us: None,
+            color: None,
+            comment: Some("drop".into()),
+            active_loop: false,
+        };
+        ctx.library.add_cue(id, &cue).unwrap();
+        let list = run(&mut ctx, "create_playlist", json!({ "name": "Set" }))["id"].clone();
+        run(
+            &mut ctx,
+            "add_to_playlist",
+            json!({ "id": list, "track_ids": [id] }),
+        );
+        ctx.library
+            .save_quality_check(&tuneox_library::QualityCheck {
+                track: id,
+                cutoff_hz: Some(16_000),
+                file_size: Some(1),
+            })
+            .unwrap();
+
+        let better = dir.path().join("better.wav");
+        let out = run(
+            &mut ctx,
+            "replace_track_file",
+            json!({ "track_id": id, "path": better }),
+        );
+        let copy = music.join("Collection").join("better.wav");
+        assert_eq!(out["path"], copy.display().to_string());
+        assert!(better.is_file(), "the original is left alone");
+        let track = |ctx: &mut Context| run(ctx, "get_track", json!({ "id": id }))["track"].clone();
+        let t = track(&mut ctx);
+        assert_eq!(
+            (t["title"].clone(), t["artist"].clone()),
+            (json!("Rip"), json!("Nobody"))
+        );
+        assert_eq!(t["file_type"], "wav", "{t}");
+        assert_eq!(t["sample_rate"], 44_100);
+        assert!((t["duration_secs"].as_f64().unwrap() - 1.0).abs() < 0.01);
+        assert_eq!(ctx.library.cues(id).unwrap(), vec![cue]);
+        assert_eq!(
+            ctx.library.playlist_tracks(list.as_i64().unwrap()).unwrap(),
+            vec![id]
+        );
+        assert!(
+            ctx.library.quality_checks().unwrap().is_empty(),
+            "checked again"
+        );
+
+        // Re-importing the old file's source keeps the new file and its details.
+        let old = tuneox_audio::read_tags(&dir.path().join("rip.mp3")).unwrap();
+        let import = ctx.library.import("files", "local").unwrap();
+        import
+            .upsert_track(&dir.path().join("rip.mp3").to_string_lossy(), &old, None)
+            .unwrap();
+        import.commit().unwrap();
+        let t = track(&mut ctx);
+        assert_eq!(
+            (t["path"].clone(), t["file_type"].clone()),
+            (json!(copy.display().to_string()), json!("wav"))
+        );
+
+        let bad = dir.path().join("bad.mp3");
+        std::fs::write(&bad, b"not audio").unwrap();
+        let err = run_json(
+            &mut ctx,
+            "replace_track_file",
+            json!({ "track_id": id, "path": bad }),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("isn't readable"), "{err}");
     }
 }

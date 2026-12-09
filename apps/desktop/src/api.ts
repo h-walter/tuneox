@@ -248,6 +248,8 @@ export const api = {
   cancelAnalysis: () => run<{ count: number }>("cancel_analysis"),
   addFiles: (paths: string[]) => run<AddFilesReport>("add_files", { paths }),
   /** Copies tracks into ~/Music/TuneOx/Collection and points them at the copies. */
+  replaceTrackFile: (trackId: number, path: string) =>
+    run<{ path: string }>("replace_track_file", { track_id: trackId, path }),
   consolidateTracks: (ids?: number[]) =>
     run<{ copied: number[]; already_inside: number; failed: { path: string; error: string }[]; failed_count: number }>(
       "consolidate_tracks",

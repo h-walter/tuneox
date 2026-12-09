@@ -937,6 +937,20 @@ export default function App() {
   };
 
   // Right-click on tracks: acts on the whole selection, in view order.
+  // A better copy of a track's audio: cues, tags and playlists stay.
+  const replaceFile = async (id: number) => {
+    const picked = await openDialog({
+      title: "Choose the new file for this track",
+      filters: [{ name: "Audio", extensions: ["mp3", "wav", "wave", "aif", "aiff", "flac", "m4a", "mp4", "aac"] }],
+    });
+    if (typeof picked !== "string") return;
+    const r = await attempt(api.replaceTrackFile(id, picked));
+    if (!r) return;
+    tried.current.delete(id);
+    await load();
+    await loadIssues().catch(() => {});
+    toast(onDevice ? "File replaced · the stick gets it when you next export to it" : "File replaced · cues and playlists kept");
+  };
   const trackMenuItems = (): MenuItem[] => {
     const chosen = base.filter((item) => selectedKeys.has(itemKey(item))).map((item) => item.row.id);
     if (chosen.length === 0) return [];
@@ -974,6 +988,7 @@ export default function App() {
       { label: "Load to Deck A", onSelect: () => loadTrack(1, chosen[0]) },
       { label: "Load to Deck B", onSelect: () => loadTrack(2, chosen[0]) },
     ];
+    if (chosen.length === 1) items.push({ label: "Replace file…", onSelect: () => replaceFile(chosen[0]) });
     if (onDevice) {
       items.push({ label: `Add to playlist${plural}`, onSelect: () => {}, submenu: targets });
       if (stickPlaylist) {

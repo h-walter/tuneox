@@ -230,8 +230,10 @@ area = "Collection"
 feature = "Add files and folders (drag-drop or picker); read tags; deduplicate by path/content; copy into the TuneOx music folder"
 rekordbox = "File > Import > Track/Folder; drag from Finder"
 priority = "P1"
-commands = ["add_files", "add_folder", "consolidate_tracks"]
-ui = ["add_files", "consolidate_tracks"]
+commands = ["add_files", "add_folder", "consolidate_tracks", "replace_track_file"]
+ui = ["add_files", "consolidate_tracks", "replace_track_file"]
+tests = ["a_track_gets_a_better_file_and_keeps_its_cues_tags_and_playlists"]
+notes = "Replace file… (track menu, one track) swaps in a better copy of the audio and keeps tags, cues, grid and playlists; the quality check runs again."
 
 [[item]]
 id = "L03"

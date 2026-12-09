@@ -41,7 +41,8 @@ use tuneox_library::Library;
 
 pub use add_files::{
     AddFailure, AddFiles, AddFilesInput, AddFilesOutput, AddFolder, AddFolderInput,
-    ConsolidateTracks, ConsolidateTracksInput, ConsolidateTracksOutput,
+    ConsolidateTracks, ConsolidateTracksInput, ConsolidateTracksOutput, ReplaceTrackFile,
+    ReplaceTrackFileInput, ReplaceTrackFileOutput,
 };
 pub use analysis::{
     AnalysisStatus, AnalysisStatusInput, AnalysisStatusOutput, AnalyzeTracks, AnalyzeTracksInput,
@@ -418,6 +419,7 @@ registry![
     AddFiles,
     AddFolder,
     ConsolidateTracks,
+    ReplaceTrackFile,
     UpdateTracks,
     RemoveTracks,
     AnalyzeTracks,
