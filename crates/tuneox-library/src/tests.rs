@@ -1,6 +1,6 @@
 use tuneox_core::{Beat, BeatGrid, Cue, MusicalKey, PlaylistKind, TrackId, TrackInfo};
 
-use crate::{Library, SearchQuery};
+use crate::{Library, SearchQuery, TrackEdit};
 
 fn track(path: &str, title: &str, artist: &str, bpm: f64, key: &str) -> TrackInfo {
     TrackInfo {
@@ -25,6 +25,11 @@ fn cue(hot_cue: Option<u8>, start_ms: i64) -> Cue {
 
 fn seeded() -> Library {
     let mut lib = Library::open_in_memory().unwrap();
+    seed(&mut lib);
+    lib
+}
+
+fn seed(lib: &mut Library) {
     let import = lib.import("rekordbox", "db1").unwrap();
     let a = import
         .upsert_track(
@@ -92,7 +97,6 @@ fn seeded() -> Library {
         .replace_playlist_tracks(set.id, &[c.id, a.id, b.id])
         .unwrap();
     import.commit().unwrap();
-    lib
 }
 
 #[test]
@@ -894,4 +898,107 @@ fn reimport_keeps_beat_grids_edited_in_tuneox() {
         None,
         "removing it is an edit too"
     );
+}
+
+#[test]
+fn edits_undo_and_redo_newest_first() {
+    let lib = seeded();
+    let record = |command: &str, edit: &dyn Fn(&Library)| {
+        // SAFETY: finished before `lib` goes.
+        let recording = unsafe { lib.record() }.unwrap();
+        edit(&lib);
+        lib.finish(recording, command).unwrap()
+    };
+    let titles = |text: &str| -> Vec<String> {
+        lib.search(&query(text))
+            .unwrap()
+            .into_iter()
+            .map(|t| t.info.title)
+            .collect()
+    };
+    let set = lib.playlists().unwrap()[1].id;
+    let cinema = lib.playlist_tracks(set).unwrap()[1];
+
+    // Three edits: a tag, a track to the trash, the playlist deleted.
+    let renamed = record("edit_tracks", &|lib| {
+        let edit = TrackEdit {
+            title: Some("Cinema (Skrillex Remix)".into()),
+            ..Default::default()
+        };
+        lib.update_tracks(&[cinema], &edit).unwrap();
+    })
+    .unwrap();
+    assert_eq!(renamed.rows, 1);
+    record("remove_tracks", &|lib| {
+        lib.trash_tracks(&[cinema]).unwrap();
+    });
+    record("delete_playlist", &|lib| {
+        lib.delete_playlist(set).unwrap();
+    });
+    assert!(record("dry_run", &|_| {}).is_none(), "no change, no edit");
+    assert_eq!(lib.edits(10).unwrap().len(), 3);
+
+    // Undo the delete: the playlist comes back with its tracks in order.
+    assert_eq!(lib.undo(None).unwrap().unwrap().command, "delete_playlist");
+    assert_eq!(lib.playlists().unwrap().len(), 2);
+    assert_eq!(lib.playlist_tracks(set).unwrap().len(), 2);
+    // Only the newest can be undone by id.
+    let err = lib.undo(Some(renamed.id)).unwrap_err().to_string();
+    assert!(err.contains("remove_tracks first"), "{err}");
+    lib.undo(None).unwrap();
+    assert_eq!(lib.playlist_tracks(set).unwrap()[1], cinema);
+    lib.undo(Some(renamed.id)).unwrap();
+    assert_eq!(
+        titles("skrillex"),
+        Vec::<String>::new(),
+        "search index follows"
+    );
+    assert_eq!(titles("cinema"), ["Cinema"]);
+    assert!(lib.undo(None).unwrap().is_none());
+
+    // Redo oldest first; a new edit drops what's left to redo.
+    assert_eq!(lib.redo(None).unwrap().unwrap().command, "edit_tracks");
+    assert_eq!(titles("skrillex"), ["Cinema (Skrillex Remix)"]);
+    record("rename_playlist", &|lib| {
+        lib.rename_playlist(set, "Ibiza").unwrap()
+    });
+    assert!(lib.redo(None).unwrap().is_none());
+    assert_eq!(lib.edits(10).unwrap().len(), 2);
+
+    // A change made outside the log to the same value stops the undo.
+    lib.conn
+        .execute(
+            "UPDATE playlist SET name = 'Elsewhere' WHERE id = ?1",
+            [set],
+        )
+        .unwrap();
+    let err = lib.undo(None).unwrap_err().to_string();
+    assert!(err.contains("changed since"), "{err}");
+    assert_eq!(lib.playlists().unwrap()[1].name, "Elsewhere");
+}
+
+#[test]
+fn undoing_an_import_takes_cues_grids_and_entries_with_its_tracks() {
+    let mut lib = Library::open_in_memory().unwrap();
+    // SAFETY: finished before `lib` goes.
+    let recording = unsafe { lib.record() }.unwrap();
+    seed(&mut lib);
+    lib.finish(recording, "import_rekordbox").unwrap().unwrap();
+    let counts = |lib: &Library| -> (i64, i64, i64) {
+        lib.conn
+            .query_row(
+                "SELECT (SELECT count(*) FROM track), (SELECT count(*) FROM cue),
+                        (SELECT count(*) FROM playlist_track)",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap()
+    };
+    assert_eq!(counts(&lib), (3, 2, 3));
+    lib.undo(None).unwrap().unwrap();
+    assert_eq!(counts(&lib), (0, 0, 0));
+    assert!(lib.playlists().unwrap().is_empty());
+    lib.redo(None).unwrap().unwrap();
+    assert_eq!(counts(&lib), (3, 2, 3));
+    assert_eq!(lib.search(&query("diablo")).unwrap().len(), 1);
 }

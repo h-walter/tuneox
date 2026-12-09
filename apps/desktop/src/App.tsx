@@ -125,9 +125,26 @@ export default function App() {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const unlisten = onLibraryChanged(() => {
       clearTimeout(timer);
-      timer = setTimeout(() => {
+      timer = setTimeout(async () => {
         load();
         setView((v) => ({ ...v }));
+        // Offer to undo it: every outside edit is recorded in the core.
+        const [edit] = await api.listEdits(1).catch(() => []);
+        if (!edit || edit.undone) return;
+        const what = edit.command.replace(/_/g, " ");
+        toast(`Changed from outside TuneOx: ${what}`, {
+          label: "Undo",
+          run: async () => {
+            try {
+              await api.undoEdit(edit.id);
+              toast(`Undone: ${what}`);
+              load();
+              setView((v) => ({ ...v }));
+            } catch (e) {
+              toast(e);
+            }
+          },
+        });
       }, 300);
     });
     return () => {

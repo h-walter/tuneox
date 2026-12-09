@@ -115,6 +115,9 @@ feature = "Undo/redo for library edits (cues, grid, metadata, playlists)"
 rekordbox = "rekordbox has undo in grid edit, lighting and EDIT mode only"
 priority = "P1"
 commands = ["undo", "redo", "list_history_of_edits"]
+tests = ["edits_undo_and_redo_newest_first", "undoing_an_import_takes_cues_grids_and_entries_with_its_tracks", "any_edit_command_can_be_undone"]
+manual = ["Edit tags, delete a playlist and import from rekordbox, then undo all three and redo them: the library matches each step"]
+notes = "Every non-deck edit command runs under an SQLite session; its changeset goes in edit_log (last 100, at most 256 MB). Undo applies the inverse newest first and stops if the same values changed since. Deck edits (they save on their own path) and analysis aren't recorded. The window's own ⌘Z stack is unchanged; it offers Undo for edits made from outside."
 
 [[item]]
 id = "I12"
@@ -1052,7 +1055,7 @@ rekordbox = "n/a (TuneOx automation requirement)"
 priority = "P1"
 commands = ["undo", "redo", "list_history_of_edits"]
 manual = ["An agent edits tags on 50 tracks through `tuneox mcp`; one undo puts them all back, files included"]
-notes = "Decided 2026-12-09: a foundation, built before agent jobs. Lives in the command layer (with I11), not the panel, so external MCP clients get it too. Files an agent changes have their old tags and artwork kept first."
+notes = "Decided 2026-12-09: a foundation, built before agent jobs. Lives in the command layer (with I11), not the panel, so external MCP clients get it too. Files an agent changes have their old tags and artwork kept first. Library part done with I11 (undo, redo, list_history_of_edits); file backups come with tag writing."
 
 [[item]]
 id = "AI02"
