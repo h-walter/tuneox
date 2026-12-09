@@ -10,7 +10,7 @@ use tuneox_core::{
 };
 
 const SCHEMA: &str = include_str!("schema.sql");
-const SCHEMA_VERSION: i64 = 13;
+const SCHEMA_VERSION: i64 = 14;
 
 /// Upgrades from each older schema version: `MIGRATIONS[n]` takes a library
 /// from version n + 1 to n + 2. New libraries get `schema.sql` directly.
@@ -97,6 +97,16 @@ const MIGRATIONS: &[&str] = &[
      ALTER TABLE analysis ADD COLUMN key_confidence REAL;
      DELETE FROM analysis
      WHERE track_id IN (SELECT id FROM track WHERE coalesce(musical_key, '') = '');",
+    // 13 → 14: tags written into audio files, for undo.
+    "CREATE TABLE file_write (
+         id       INTEGER PRIMARY KEY,
+         edit_id  INTEGER,         -- edit_log.id; null while its command runs
+         track_id INTEGER NOT NULL,
+         path     TEXT NOT NULL,
+         before   TEXT NOT NULL,   -- JSON: the tag values it replaced
+         after    TEXT NOT NULL    -- JSON: the values it wrote
+     );
+     CREATE INDEX file_write_edit ON file_write (edit_id);",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -1010,6 +1020,6 @@ mod undo;
 
 pub use history::{History, HistoryEntry, Played};
 pub use tracks::TrackEdit;
-pub use undo::{Edit, Recording};
+pub use undo::{Edit, FileWrite, Recording};
 #[cfg(test)]
 mod tests;
