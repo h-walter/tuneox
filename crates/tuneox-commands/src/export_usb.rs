@@ -75,6 +75,9 @@ pub struct ExportUsbOutput {
     /// Audio and analysis files only an earlier export needed, removed from
     /// the stick.
     pub removed: usize,
+    /// Cue changes made on players brought home first: tracks whose cues
+    /// the player's replaced, plus player cues added as memory cues.
+    pub cue_changes: u32,
 }
 
 pub struct ExportUsb;
@@ -117,8 +120,8 @@ impl Command for ExportUsb {
             )));
         }
 
-        // Players' history goes home before the stick's library is replaced.
-        // A stick whose library won't read still gets exported to.
+        // Players' history and cue changes go home before the stick is
+        // rewritten. A stick whose library won't read still gets exported to.
         let history_plays = if existing.is_empty() {
             0
         } else {
@@ -130,6 +133,15 @@ impl Command for ExportUsb {
                 0
             })
         };
+        let cue_changes = crate::stick_cues::import(ctx, &root)
+            .map(|c| c.replaced + c.added)
+            .unwrap_or_else(|e| {
+                eprintln!(
+                    "export_usb: couldn't bring cue changes home from {}: {e}",
+                    input.path
+                );
+                0
+            });
 
         // Which playlists: the chosen ones, everything inside them, and the
         // folders above them so the tree keeps its shape.
@@ -177,11 +189,13 @@ impl Command for ExportUsb {
             newer_players: newer,
             history_plays,
             removed: 0,
+            cue_changes,
         };
         let mut stick_ids: HashMap<TrackId, u32> = HashMap::new();
         let mut tracks = Vec::new();
         let mut used_paths = HashSet::new();
         let mut covers = HashMap::new();
+        let mut analysed = Vec::new();
         let mut playlists = Vec::new();
         let before_files = before.as_ref();
         // Where each file went last time, to keep it there (a renamed artist
@@ -279,6 +293,9 @@ impl Command for ExportUsb {
                         None => None,
                     };
                     out.analysed += analysis.is_some() as usize;
+                    if let Some(a) = &analysis {
+                        analysed.push((id, a.clone()));
+                    }
                     files.extend(written);
                     let mut row = pdb_track(stick_id, &track, dest, analysis);
                     row.artwork_path = stick_artwork(
@@ -385,11 +402,13 @@ impl Command for ExportUsb {
         if let Some(before) = &before {
             out.removed = stick_manifest::remove_stale(&root, before, &manifest);
         }
+        crate::stick_cues::record(ctx, &root, &analysed)?;
         for stored in written.iter().map(String::as_str).chain([
             "/PIONEER/rekordbox/export.pdb",
             "/PIONEER/rekordbox/exportExt.pdb",
             "/PIONEER/rekordbox/exportLibrary.db",
             "/PIONEER/TuneOx/stick.json",
+            "/PIONEER/TuneOx/cues.json",
         ]) {
             remove_apple_double(&root, stored);
         }

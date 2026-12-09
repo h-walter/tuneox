@@ -1232,8 +1232,9 @@ feature = "Both formats consistent; device-only playlists/history offered for im
 rekordbox = "LibraryUnificationWindowManager; DeviceMasterDBController::unificateDeviceDB"
 priority = "P1"
 commands = ["read_usb_library", "export_usb", "import_usb_history"]
-tests = ["export_leaves_no_wal_or_shm_files", "a_players_history_comes_home_before_export_replaces_it"]
-notes = "Histories come home automatically (B09). Foreign playlists aren't offered yet: a full export still drops playlists made only on the stick."
+tests = ["export_leaves_no_wal_or_shm_files", "a_players_history_comes_home_before_export_replaces_it", "cue_changes_made_on_a_player_come_home", "a_stick_tuneox_never_exported_to_is_left_alone"]
+manual = ["Save a memory cue and a hot cue on the XDJ-RX3, plug the stick in: TuneOx shows them on the track"]
+notes = "Histories come home automatically (B09). Cue changes made on players come home on sticks TuneOx exported to (import_usb_cues; reads the analysis files; checked on an XDJ-RX3 2026-12-10). Foreign playlists aren't offered yet: a full export still drops playlists made only on the stick."
 
 [[item]]
 id = "U05"

@@ -590,6 +590,33 @@ impl Library {
         Ok(before)
     }
 
+    /// Replaces all of a track's cues, as an edit (a re-import keeps them).
+    pub fn set_cues(&self, track: TrackId, cues: &[Cue]) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        touch(&tx, track)?;
+        mark_cues_edited(&tx, track)?;
+        tx.prepare_cached("DELETE FROM cue WHERE track_id = ?1")?
+            .execute([track])?;
+        let mut insert = tx.prepare_cached(
+            "INSERT INTO cue (track_id, hot_cue, start_us, end_us, color, comment, active_loop, source_kind)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL)",
+        )?;
+        for cue in cues {
+            insert.execute(params![
+                track,
+                cue.hot_cue,
+                cue.start_us,
+                cue.end_us,
+                cue.color,
+                cue.comment,
+                cue.active_loop
+            ])?;
+        }
+        drop(insert);
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Deletes a track's hot cue in `slot` (0 = A … 15 = P). Returns whether
     /// there was one.
     pub fn delete_hot_cue(&self, track: TrackId, slot: u8) -> Result<bool> {

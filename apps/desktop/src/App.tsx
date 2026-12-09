@@ -585,14 +585,18 @@ export default function App() {
           for (const d of list) {
             if (checked.has(d.path) || !(d.device_library || d.onelibrary)) continue;
             checked.add(d.path);
-            api
-              .importUsbHistory(d.path)
-              .then((plays) => {
-                if (plays === 0) return;
-                toast(`Brought home ${plays} plays from ${d.name}'s history`);
-                load(); // play counts changed
+            Promise.all([api.importUsbHistory(d.path), api.importUsbCues(d.path)])
+              .then(([plays, cues]) => {
+                const news = [
+                  plays > 0 && `${plays} plays`,
+                  cues.replaced > 0 && `cue changes on ${cues.replaced} tracks`,
+                  cues.added > 0 && `${cues.added} cues as memory cues`,
+                ].filter(Boolean);
+                if (news.length === 0) return;
+                toast(`Brought home ${news.join(", ")} from ${d.name}`);
+                load(); // play counts and cues changed
               })
-              .catch((e) => console.warn(`history from ${d.path}:`, e));
+              .catch((e) => console.warn(`bringing ${d.path} home:`, e));
           }
           setDevices((old) => (JSON.stringify(old) === JSON.stringify(list) ? old : list));
           setView((v) => (v.kind === "device" && !list.some((d) => d.path === v.path) ? { kind: "collection" } : v));
@@ -1449,7 +1453,7 @@ export default function App() {
           onDone={(path, report) => {
             setStickVersion((v) => v + 1);
             toast(`Exported to ${stickName(path)} · ${report.tracks.toLocaleString()} tracks`);
-            if (report.history_plays > 0) load(); // new history, play counts
+            if (report.history_plays > 0 || report.cue_changes > 0) load(); // history, play counts, cues
           }}
         />
       )}
