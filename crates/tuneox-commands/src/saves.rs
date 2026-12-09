@@ -125,7 +125,7 @@ impl Saver {
         engine: Option<Engine>,
         on_failure: impl Fn(SaveFailure) + Send + 'static,
     ) -> Result<Self> {
-        let library = Library::open(path)?;
+        let mut library = Library::open(path)?;
         library.set_lock_wait(LOCK_WAIT)?;
         let (queue, saves) = mpsc::channel::<Save>();
         let pending = Arc::new((Mutex::new(0usize), Condvar::new()));

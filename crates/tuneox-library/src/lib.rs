@@ -267,9 +267,13 @@ impl Library {
     }
 
     /// How long a write waits for another connection's lock (e.g. an import
-    /// holding the write lock) before failing.
-    pub fn set_lock_wait(&self, wait: std::time::Duration) -> Result<()> {
+    /// holding the write lock) before failing. Writes then begin IMMEDIATE:
+    /// a deferred transaction can get "database is locked" at once instead
+    /// of waiting.
+    pub fn set_lock_wait(&mut self, wait: std::time::Duration) -> Result<()> {
         self.conn.busy_timeout(wait)?;
+        self.conn
+            .set_transaction_behavior(rusqlite::TransactionBehavior::Immediate);
         Ok(())
     }
 

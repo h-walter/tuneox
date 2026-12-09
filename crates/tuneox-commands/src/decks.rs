@@ -1503,6 +1503,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(300));
         import.execute_batch("COMMIT").unwrap();
         ctx.flush_saves();
+        assert!(failures.lock().unwrap().is_empty(), "{failures:?}");
         assert_eq!(
             library_cues(ctx, track),
             [
@@ -1511,7 +1512,6 @@ mod tests {
                 (Some(1), 2_000_000, None),
             ]
         );
-        assert!(failures.lock().unwrap().is_empty());
     }
 
     #[test]
