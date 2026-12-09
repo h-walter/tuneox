@@ -35,6 +35,7 @@ mod mixer;
 mod output;
 mod pcm;
 mod preview;
+mod quality;
 mod state;
 mod tempo;
 
@@ -52,6 +53,7 @@ pub use engine::{
 };
 pub use key_detect::DetectedKey;
 pub use mixer::{AUTO_GAIN_MAX_DB, AUTO_GAIN_MIN_DB, EQ_KILL_DB, EQ_MAX_DB};
+pub use quality::{Bandwidth, bandwidth};
 pub use state::{
     BendDirection, ChannelState, DeckEvent, DeckState, EngineEvent, HotCueState, LoopState,
     MemoryCueState, MixerState, OutputInfo, PlayerStatus, PreviewEvent, PreviewState, SyncMode,

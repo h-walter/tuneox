@@ -289,7 +289,7 @@ pub(crate) fn copy_atomic(from: &Path, to: &Path) -> std::io::Result<()> {
 /// Audio files at `path` (a file, or a folder searched recursively), in name
 /// order. Hidden files inside folders (macOS `._` resource forks, `.DS_Store`
 /// and the like) are skipped.
-fn collect(path: &Path, files: &mut Vec<PathBuf>, not_audio: &mut u64) {
+pub(crate) fn collect(path: &Path, files: &mut Vec<PathBuf>, not_audio: &mut u64) {
     if path.is_dir() {
         let Ok(entries) = std::fs::read_dir(path) else {
             return;
