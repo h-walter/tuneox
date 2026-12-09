@@ -45,7 +45,11 @@ pub use analysis::{
     AnalysisStatus, AnalysisStatusInput, AnalysisStatusOutput, AnalyzeTracks, AnalyzeTracksInput,
     Analyzer, CancelAnalysis,
 };
-pub use artwork::{GetArtwork, GetArtworkInput, GetArtworkOutput};
+pub use artwork::{
+    ArtworkGroup, FindTracksWithoutArtwork, FindTracksWithoutArtworkInput,
+    FindTracksWithoutArtworkOutput, GetArtwork, GetArtworkInput, GetArtworkOutput, SetArtwork,
+    SetArtworkInput, SetArtworkOutput,
+};
 pub use change_sets::{
     ApplyChangeSet, ApplyChangeSetInput, ApplyChangeSetOutput, ChangeSetIdInput, ChangeSetOutput,
     ChangeSetSummary, DiscardChangeSet, GetChangeSet, ListChangeSets, ListChangeSetsInput,
@@ -423,6 +427,8 @@ registry![
     ListHistoryOfEdits,
     ReadFileTags,
     WriteFileTags,
+    FindTracksWithoutArtwork,
+    SetArtwork,
     StageChanges,
     GetChangeSet,
     ListChangeSets,

@@ -1,13 +1,21 @@
 // A track's artwork (from its audio file's tags, or rekordbox's copy on a USB
-// stick), or an empty square when it has none. Fetched once per track.
+// stick), or an empty square when it has none. Fetched once per track, and
+// again after the library changes.
 
 import { useEffect, useState } from "react";
-import { run } from "../api";
+import { onLibraryChanged, run } from "../api";
 
 // ponytail: keeps the last 400 tracks' images (full size, as data URLs);
 // downscale in the backend if memory shows up while scrolling big libraries.
 const cache = new Map<number, Promise<string | null>>();
 const CACHED = 400;
+
+// An agent may have set artwork (or undone it): fetch again.
+const shown = new Set<() => void>();
+onLibraryChanged(() => {
+  cache.clear();
+  shown.forEach((refresh) => refresh());
+});
 
 function artwork(trackId: number) {
   let url = cache.get(trackId);
@@ -25,6 +33,12 @@ function artwork(trackId: number) {
 
 export function Artwork({ trackId, className }: { trackId: number | null; className: string }) {
   const [url, setUrl] = useState<string | null>(null);
+  const [changes, setChanges] = useState(0);
+  useEffect(() => {
+    const refresh = () => setChanges((n) => n + 1);
+    shown.add(refresh);
+    return () => void shown.delete(refresh);
+  }, []);
   useEffect(() => {
     setUrl(null);
     if (trackId === null) return;
@@ -33,6 +47,6 @@ export function Artwork({ trackId, className }: { trackId: number | null; classN
     return () => {
       current = false;
     };
-  }, [trackId]);
+  }, [trackId, changes]);
   return <div className={`artwork ${className}`}>{url && <img src={url} alt="" draggable={false} />}</div>;
 }
