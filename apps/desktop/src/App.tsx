@@ -4,6 +4,7 @@ import {
   loadAllTracks,
   onLibraryChanged,
   onProgress,
+  run,
   type Device,
   type HistorySession,
   type ImportReport,
@@ -18,6 +19,7 @@ import { TrackTable } from "./components/TrackTable";
 import { TrackDetail } from "./components/TrackDetail";
 import { DualPlayer } from "./components/decks/DualPlayer";
 import { ExportDialog } from "./components/ExportDialog";
+import { ReviewDialog } from "./components/ReviewDialog";
 import { Splitter } from "./components/Splitter";
 import { ContextMenu, Dialog, Toasts, type MenuItem } from "./components/decks/Overlays";
 import { toast } from "./decks/toast";
@@ -78,6 +80,16 @@ export default function App() {
   const [devices, setDevices] = useState<Device[]>([]);
   const [usb, setUsb] = useState<{ path: string; library: UsbLibrary } | null>(null);
   const [exporting, setExporting] = useState(false);
+  // Change sets an agent staged for review.
+  const [staged, setStaged] = useState(0);
+  const [reviewing, setReviewing] = useState(false);
+  const refreshStaged = useCallback(async () => {
+    const { change_sets } = await run<{ change_sets: unknown[] }>("list_change_sets", { status: "staged" });
+    setStaged(change_sets.length);
+  }, []);
+  useEffect(() => {
+    refreshStaged().catch(() => {});
+  }, [refreshStaged]);
   // Bumped after an export so an open stick is read again.
   const [stickVersion, setStickVersion] = useState(0);
   const decks = useSettings();
@@ -123,14 +135,20 @@ export default function App() {
   // the open playlist, once the burst of changes settles.
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const unlisten = onLibraryChanged(() => {
+    const unlisten = onLibraryChanged((command) => {
       clearTimeout(timer);
       timer = setTimeout(async () => {
         load();
+        refreshStaged().catch(() => {});
         setView((v) => ({ ...v }));
-        // Offer to undo it: every outside edit is recorded in the core.
+        if (command === "stage_changes") {
+          toast("An agent has changes for you to review", { label: "Review", run: () => setReviewing(true) });
+          return;
+        }
+        // Offer to undo it: every outside edit is recorded in the core. Not
+        // when the last command made no edit (the newest is an older one).
         const [edit] = await api.listEdits(1).catch(() => []);
-        if (!edit || edit.undone) return;
+        if (!edit || edit.undone || edit.command !== command) return;
         const what = edit.command.replace(/_/g, " ");
         toast(`Changed from outside TuneOx: ${what}`, {
           label: "Undo",
@@ -151,7 +169,7 @@ export default function App() {
       clearTimeout(timer);
       unlisten.then((stop) => stop());
     };
-  }, [load]);
+  }, [load, refreshStaged]);
 
   // Playlist and history contents come from the core; everything else is local.
   useEffect(() => {
@@ -1054,6 +1072,11 @@ export default function App() {
                   </button>
                 </span>
               )}
+              {staged > 0 && (
+                <button className="link-button review-button" onClick={() => setReviewing(true)}>
+                  Review changes ({staged})
+                </button>
+              )}
               <button className="link-button" onClick={() => setExporting(true)}>
                 Export to USB…
               </button>
@@ -1231,6 +1254,30 @@ export default function App() {
           onDone={(_, report) => {
             setStickVersion((v) => v + 1);
             if (report.history_plays > 0) load(); // new history, play counts
+          }}
+        />
+      )}
+      {reviewing && (
+        <ReviewDialog
+          tracks={tracks}
+          onClose={() => {
+            setReviewing(false);
+            refreshStaged().catch(() => {});
+          }}
+          onApplied={(title) => {
+            toast(`Applied: ${title}`, {
+              label: "Undo",
+              run: async () => {
+                try {
+                  await run("undo", {});
+                  toast(`Undone: ${title}`);
+                  load();
+                } catch (e) {
+                  toast(e);
+                }
+              },
+            });
+            load();
           }}
         />
       )}

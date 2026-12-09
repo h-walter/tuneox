@@ -188,6 +188,8 @@ CREATE TABLE change_set_step (
     position      INTEGER NOT NULL,
     command       TEXT NOT NULL,
     input         TEXT NOT NULL,   -- JSON
+    note          TEXT,            -- e.g. where an image came from
+    unsure        INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (change_set_id, position)
 );
 

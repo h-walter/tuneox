@@ -393,25 +393,12 @@ fn stick_artwork(
     let n = covers.values().flatten().count() + 1;
     let stored = (|| {
         let image = image::load_from_memory(&data).ok()?;
-        let side = image.width().min(image.height());
-        let square = image.crop_imm(
-            (image.width() - side) / 2,
-            (image.height() - side) / 2,
-            side,
-            side,
-        );
         let small = format!("{ARTWORK_DIR}/a{n}.jpg");
         for (path, px) in [
             (format!("{ARTWORK_DIR}/a{n}_m.jpg"), 240),
             (small.clone(), 80),
         ] {
-            let rgb = square
-                .resize_exact(px, px, image::imageops::FilterType::Lanczos3)
-                .to_rgb8();
-            let mut jpeg = Vec::new();
-            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90)
-                .encode_image(&rgb)
-                .ok()?;
+            let jpeg = crate::artwork::square_jpeg(&image, px)?;
             let file = crate::devices::on_stick(root, &path);
             // Unchanged since the last export: leave it.
             if std::fs::read(&file).ok().as_deref() != Some(&jpeg[..]) {

@@ -88,7 +88,7 @@ You say *"Lots of my tracks have no artwork. Find it and put it in properly."* T
 6. **On the players:** the next USB export writes the artwork onto the stick, in the Device Library and in OneLibrary, so it comes up on the CDJs and XDJs.
 7. **Report:** "Added artwork to 214 tracks. 31 found nothing (list). 9 skipped by you."
 
-Built: tag writing, change sets, undo, `find_tracks_without_artwork` (step 1, reading the files rather than a search filter) and `set_artwork` from an image file. USB export writes artwork. Still needed: artwork in the review screen.
+Built: tag writing, change sets, undo, `find_tracks_without_artwork` (step 1, reading the files rather than a search filter) and `set_artwork` from an image file. USB export writes artwork, and the app has a review screen for staged change sets (artwork side by side, untick tracks, Apply or Discard). The AI panel will reuse it.
 
 ## Everything it should be able to do
 

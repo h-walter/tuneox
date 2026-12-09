@@ -24,8 +24,19 @@ pub struct ChangeSet {
     pub edit_id: Option<i64>,
     /// Why applying it failed.
     pub error: Option<String>,
-    /// Each step's command and JSON input, in order.
-    pub steps: Vec<(String, String)>,
+    pub steps: Vec<StagedStep>,
+}
+
+/// One step of a change set.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StagedStep {
+    pub command: String,
+    /// JSON.
+    pub input: String,
+    /// What the agent wants the reviewer to know, e.g. the image's source.
+    pub note: Option<String>,
+    /// The agent isn't sure: the reviewer should look closely.
+    pub unsure: bool,
 }
 
 /// One row an edit changes.
@@ -137,18 +148,18 @@ impl Library {
     }
 
     /// Stages a change set; returns its id.
-    pub fn stage_change_set(&self, title: &str, steps: &[(String, String)]) -> Result<i64> {
+    pub fn stage_change_set(&self, title: &str, steps: &[StagedStep]) -> Result<i64> {
         let tx = self.conn.unchecked_transaction()?;
         tx.execute(
             "INSERT INTO change_set (title, created_at, status) VALUES (?1, ?2, 'staged')",
             params![title, now_ms()],
         )?;
         let id = tx.last_insert_rowid();
-        for (position, (command, input)) in steps.iter().enumerate() {
+        for (position, s) in steps.iter().enumerate() {
             tx.execute(
-                "INSERT INTO change_set_step (change_set_id, position, command, input)
-                 VALUES (?1, ?2, ?3, ?4)",
-                params![id, position, command, input],
+                "INSERT INTO change_set_step (change_set_id, position, command, input, note, unsure)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![id, position, s.command, s.input, s.note, s.unsure],
             )?;
         }
         tx.commit()?;
@@ -178,10 +189,18 @@ impl Library {
             return Ok(None);
         };
         let mut stmt = self.conn.prepare(
-            "SELECT command, input FROM change_set_step WHERE change_set_id = ?1 ORDER BY position",
+            "SELECT command, input, note, unsure FROM change_set_step
+             WHERE change_set_id = ?1 ORDER BY position",
         )?;
         set.steps = stmt
-            .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .query_map([id], |r| {
+                Ok(StagedStep {
+                    command: r.get(0)?,
+                    input: r.get(1)?,
+                    note: r.get(2)?,
+                    unsure: r.get(3)?,
+                })
+            })?
             .collect::<rusqlite::Result<_>>()?;
         Ok(Some(set))
     }

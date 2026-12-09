@@ -43,6 +43,12 @@ pub struct Step {
     /// Its input, as the command takes it.
     #[serde(default)]
     pub input: Value,
+    /// For the reviewer, e.g. where an image came from and why it matches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// Not sure this one is right: the reviewer is asked to look closely.
+    #[serde(default)]
+    pub unsure: bool,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -101,9 +107,11 @@ pub struct ChangeSetOutput {
 fn steps_of(set: &tuneox_library::ChangeSet) -> Vec<Step> {
     set.steps
         .iter()
-        .map(|(command, input)| Step {
-            command: command.clone(),
-            input: serde_json::from_str(input).unwrap_or(Value::Null),
+        .map(|s| Step {
+            command: s.command.clone(),
+            input: serde_json::from_str(&s.input).unwrap_or(Value::Null),
+            note: s.note.clone(),
+            unsure: s.unsure,
         })
         .collect()
 }
@@ -233,7 +241,12 @@ impl Command for StageChanges {
             }
             validate_json(&step.command, step.input.clone())
                 .map_err(|e| Error::InvalidInput(format!("step {}: {e}", i + 1)))?;
-            stored.push((step.command.clone(), step.input.to_string()));
+            stored.push(tuneox_library::StagedStep {
+                command: step.command.clone(),
+                input: step.input.to_string(),
+                note: step.note.clone(),
+                unsure: step.unsure,
+            });
         }
         let id = ctx.library.stage_change_set(&input.title, &stored)?;
         output(ctx, find(ctx, id)?)
@@ -318,6 +331,10 @@ pub struct ApplyChangeSetInput {
     pub id: i64,
     /// Apply only these steps (1-based); default all.
     pub steps: Option<Vec<usize>>,
+    /// Leave these tracks out of every step that lists track `ids` (a step
+    /// left with none is skipped), e.g. artwork the reviewer unticked.
+    #[serde(default)]
+    pub exclude_track_ids: Vec<TrackId>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -366,7 +383,17 @@ impl Command for ApplyChangeSet {
         let mut failure = None;
         if recording.is_ok() {
             for (i, step) in chosen.iter().enumerate() {
-                match run_json(ctx, &step.command, step.input.clone()) {
+                let mut step_input = step.input.clone();
+                if let Some(Value::Array(ids)) = step_input.get_mut("ids") {
+                    ids.retain(|id| {
+                        !serde_json::from_value::<TrackId>(id.clone())
+                            .is_ok_and(|id| input.exclude_track_ids.contains(&id))
+                    });
+                    if ids.is_empty() {
+                        continue;
+                    }
+                }
+                match run_json(ctx, &step.command, step_input) {
                     Ok(out) => outputs.push(out),
                     Err(e) => {
                         failure = Some(format!("step {} ({}): {e}", i + 1, step.command));
@@ -533,5 +560,50 @@ mod tests {
 
         let listed = run(&mut ctx, "list_change_sets", json!({ "status": "failed" }));
         assert_eq!(listed["change_sets"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn reviewers_see_notes_and_can_leave_tracks_out() {
+        let mut lib = Library::open_in_memory().unwrap();
+        let import = lib.import("test", "db").unwrap();
+        let ids: Vec<i64> = ["a", "b", "c"]
+            .iter()
+            .map(|n| {
+                let info = tuneox_core::TrackInfo {
+                    path: format!("/m/{n}.mp3"),
+                    title: n.to_string(),
+                    ..Default::default()
+                };
+                import.upsert_track(n, &info, None).unwrap().id
+            })
+            .collect();
+        import.commit().unwrap();
+        let mut ctx = Context::new(lib, None);
+        let staged = run(
+            &mut ctx,
+            "stage_changes",
+            json!({ "title": "Genres", "steps": [
+                { "command": "update_tracks", "input": { "ids": ids, "genre": "House" },
+                  "note": "from Discogs", "unsure": true },
+                { "command": "update_tracks", "input": { "ids": [ids[2]], "genre": "Techno" } },
+            ]}),
+        );
+        let got = run(&mut ctx, "get_change_set", json!({ "id": staged["id"] }));
+        assert_eq!(got["steps"][0]["note"], "from Discogs");
+        assert_eq!(got["steps"][0]["unsure"], true);
+        assert_eq!(got["steps"][1]["unsure"], false);
+
+        // Leaving track c out drops it from the first step and skips the
+        // second, which only had c.
+        run(
+            &mut ctx,
+            "apply_change_set",
+            json!({ "id": staged["id"], "exclude_track_ids": [ids[2]] }),
+        );
+        let genres: Vec<_> = ids
+            .iter()
+            .map(|&id| ctx.library.track(id).unwrap().unwrap().info.genre)
+            .collect();
+        assert_eq!(genres, [Some("House".into()), Some("House".into()), None]);
     }
 }

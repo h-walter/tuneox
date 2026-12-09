@@ -10,7 +10,7 @@ use tuneox_core::{
 };
 
 const SCHEMA: &str = include_str!("schema.sql");
-const SCHEMA_VERSION: i64 = 17;
+const SCHEMA_VERSION: i64 = 18;
 
 /// Upgrades from each older schema version: `MIGRATIONS[n]` takes a library
 /// from version n + 1 to n + 2. New libraries get `schema.sql` directly.
@@ -129,6 +129,9 @@ const MIGRATIONS: &[&str] = &[
      );",
     // 16 → 17: active loops.
     "ALTER TABLE cue ADD COLUMN active_loop INTEGER NOT NULL DEFAULT 0;",
+    // 17 → 18: a change set step's note and doubt, for the person reviewing.
+    "ALTER TABLE change_set_step ADD COLUMN note TEXT;
+     ALTER TABLE change_set_step ADD COLUMN unsure INTEGER NOT NULL DEFAULT 0;",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -1099,7 +1102,7 @@ mod tracks;
 mod trash;
 mod undo;
 
-pub use change_sets::{ChangeSet, RowChange};
+pub use change_sets::{ChangeSet, RowChange, StagedStep};
 pub use history::{History, HistoryEntry, Played};
 pub use tracks::TrackEdit;
 pub use undo::{Edit, FileWrite, Recording};
