@@ -35,6 +35,8 @@ CREATE TABLE track (
     meta_edited   INTEGER NOT NULL DEFAULT 0,
     -- Set once the track's beat grid is edited in TuneOx; its BPM follows it.
     grid_edited   INTEGER NOT NULL DEFAULT 0,
+    -- Set once the track is pointed at a copy in the TuneOx folder; re-imports keep the path.
+    path_edited   INTEGER NOT NULL DEFAULT 0,
     -- Removed from the collection: when it went to the trash (ms), or -1 once
     -- the trash was emptied (kept so a re-import doesn't bring it back).
     trashed_at    INTEGER,

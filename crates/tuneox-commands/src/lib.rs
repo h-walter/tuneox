@@ -40,6 +40,7 @@ use tuneox_library::Library;
 
 pub use add_files::{
     AddFailure, AddFiles, AddFilesInput, AddFilesOutput, AddFolder, AddFolderInput,
+    ConsolidateTracks, ConsolidateTracksInput, ConsolidateTracksOutput,
 };
 pub use analysis::{
     AnalysisStatus, AnalysisStatusInput, AnalysisStatusOutput, AnalyzeTracks, AnalyzeTracksInput,
@@ -410,6 +411,7 @@ registry![
     ImportRekordbox,
     AddFiles,
     AddFolder,
+    ConsolidateTracks,
     UpdateTracks,
     RemoveTracks,
     AnalyzeTracks,

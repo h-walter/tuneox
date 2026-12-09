@@ -7,7 +7,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tuneox_core::{FileType, TrackId};
 
-use crate::{Command, Context, Effect, Progress, Result};
+use crate::{Command, Context, Effect, Error, Progress, Result};
 
 /// Files TuneOx doesn't add are listed up to this many; the rest are counted.
 const MAX_LISTED_FAILURES: usize = 50;
@@ -152,11 +152,105 @@ fn add(ctx: &mut Context, paths: Vec<PathBuf>) -> Result<AddFilesOutput> {
         }
         info.date_added = Some(today.clone());
         let id = import.upsert_track(&text, &info, None)?.id;
+        if !inside && copies.is_some() {
+            // Also when re-copying for a track moved into the folder before,
+            // whose path re-imports otherwise keep.
+            import.set_path(id, &info.path)?;
+        }
         out.added.push(id);
         out.track_ids.push(id);
     }
     import.commit()?;
     Ok(out)
+}
+
+pub struct ConsolidateTracks;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ConsolidateTracksInput {
+    /// Tracks to copy; default every track in the collection.
+    #[serde(default)]
+    pub ids: Option<Vec<TrackId>>,
+}
+
+#[derive(Debug, Default, Serialize, JsonSchema)]
+pub struct ConsolidateTracksOutput {
+    /// Tracks now pointing at a new copy in the TuneOx folder.
+    pub copied: Vec<TrackId>,
+    /// Tracks whose file was already in the TuneOx folder.
+    pub already_inside: u64,
+    /// Tracks that couldn't be copied (missing file, disk full…), with why (first 50).
+    pub failed: Vec<AddFailure>,
+    pub failed_count: u64,
+}
+
+impl Command for ConsolidateTracks {
+    const NAME: &'static str = "consolidate_tracks";
+    const DESCRIPTION: &'static str = "Copies tracks whose files live outside the TuneOx folder (rekordbox imports, music added before TuneOx copied it) into ~/Music/TuneOx/Collection and points them at the copy, so moving or deleting the originals loses nothing. The originals are left where they are. A rekordbox re-import keeps the new path. Without ids, every track in the collection.";
+    const EFFECT: Effect = Effect::Edit;
+    type Input = ConsolidateTracksInput;
+    type Output = ConsolidateTracksOutput;
+
+    fn run(ctx: &mut Context, input: ConsolidateTracksInput) -> Result<ConsolidateTracksOutput> {
+        let music = ctx
+            .music_folder
+            .clone()
+            .ok_or_else(|| Error::InvalidInput("this library has no TuneOx music folder".into()))?;
+        let dir = music.join("Collection");
+        let tracks = match input.ids {
+            Some(ids) => ids
+                .into_iter()
+                .map(|id| {
+                    ctx.library
+                        .track(id)?
+                        .ok_or_else(|| Error::NotFound(format!("track {id}")))
+                })
+                .collect::<Result<Vec<_>>>()?,
+            None => ctx.library.tracks(0, u32::MAX)?,
+        };
+        let mut out = ConsolidateTracksOutput::default();
+        let mut moves = Vec::new();
+        let total = tracks.len() as u64;
+        for (i, t) in tracks.into_iter().enumerate() {
+            ctx.progress("copying tracks", i as u64, total);
+            let file = PathBuf::from(&t.info.path);
+            if file.starts_with(&music) {
+                out.already_inside += 1;
+                continue;
+            }
+            let copied = if file.is_file() {
+                copy_into(&file, &dir).map_err(|e| e.to_string())
+            } else {
+                Err(
+                    "the file isn't there (moved, deleted, or on a drive that isn't plugged in)"
+                        .into(),
+                )
+            };
+            match copied {
+                Ok(copy) => moves.push((t.id, t.info.path, copy)),
+                Err(error) => {
+                    out.failed_count += 1;
+                    if out.failed.len() < MAX_LISTED_FAILURES {
+                        out.failed.push(AddFailure {
+                            path: t.info.path,
+                            error,
+                        });
+                    }
+                }
+            }
+        }
+        let import = ctx.library.import("files", "local")?;
+        for (id, original, copy) in moves {
+            import.set_path(id, &copy.to_string_lossy())?;
+            // Adding the original file later finds this track instead of
+            // copying it again.
+            import.link_source(&original, id)?;
+            out.copied.push(id);
+        }
+        import.commit()?;
+        Ok(out)
+    }
 }
 
 /// Copies `file` into `dir` under its own name, or `name (2).ext` and so on
@@ -389,5 +483,84 @@ mod tests {
             stick.join("kept.wav").display().to_string()
         );
         assert_eq!(run(&mut ctx, "library_summary", json!({}))["tracks"], 3);
+    }
+
+    #[test]
+    fn consolidate_copies_outside_tracks_and_reimports_keep_the_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let music = dir.path().join("TuneOx");
+        let rb = dir.path().join("rekordbox");
+        std::fs::create_dir_all(&rb).unwrap();
+        write_wav(&rb.join("a.wav"));
+        let mut ctx = Context::new(Library::open_in_memory().unwrap(), None);
+
+        // A rekordbox import, and a file added while files stayed in place.
+        let rekordbox_track = |ctx: &mut Context| {
+            let import = ctx.library.import("rekordbox", "test").unwrap();
+            let mut info = tuneox_audio::read_tags(&rb.join("a.wav")).unwrap();
+            info.path = rb.join("a.wav").display().to_string();
+            let id = import.upsert_track("1", &info, None).unwrap().id;
+            import.commit().unwrap();
+            id
+        };
+        let a = rekordbox_track(&mut ctx);
+        write_wav(&dir.path().join("b.wav"));
+        let b = run(
+            &mut ctx,
+            "add_files",
+            json!({ "paths": [dir.path().join("b.wav")] }),
+        )["added"][0]
+            .clone();
+        write_wav(&dir.path().join("gone.wav"));
+        let gone = run(
+            &mut ctx,
+            "add_files",
+            json!({ "paths": [dir.path().join("gone.wav")] }),
+        )["added"][0]
+            .clone();
+        std::fs::remove_file(dir.path().join("gone.wav")).unwrap();
+
+        assert!(
+            run_json(&mut ctx, "consolidate_tracks", json!({})).is_err(),
+            "no folder"
+        );
+        ctx.music_folder = Some(music.clone());
+        let out = run(&mut ctx, "consolidate_tracks", json!({}));
+        assert_eq!(out["copied"], json!([a, b]), "{out}");
+        assert_eq!(out["failed_count"], 1, "gone.wav");
+        assert_eq!(
+            out["failed"][0]["path"],
+            dir.path().join("gone.wav").display().to_string()
+        );
+        let path = |ctx: &mut Context, id: &Value| {
+            run(ctx, "get_track", json!({ "id": id }))["track"]["path"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let copy = music.join("Collection").join("a.wav").display().to_string();
+        assert_eq!(path(&mut ctx, &json!(a)), copy);
+        assert!(rb.join("a.wav").is_file(), "originals stay");
+        assert!(Path::new(&path(&mut ctx, &b)).starts_with(&music));
+        assert_eq!(
+            path(&mut ctx, &gone),
+            dir.path().join("gone.wav").display().to_string()
+        );
+
+        // A rekordbox re-import doesn't point it back; adding the original
+        // file finds the track instead of copying it again.
+        assert_eq!(rekordbox_track(&mut ctx), a);
+        assert_eq!(path(&mut ctx, &json!(a)), copy);
+        let again = run(
+            &mut ctx,
+            "add_files",
+            json!({ "paths": [rb.join("a.wav")] }),
+        );
+        assert_eq!(again["already_in_library"], 1, "{again}");
+
+        // Running it again copies nothing.
+        let out = run(&mut ctx, "consolidate_tracks", json!({}));
+        assert_eq!(out["copied"], json!([]));
+        assert_eq!(out["already_inside"], 2);
     }
 }

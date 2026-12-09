@@ -237,6 +237,12 @@ export const api = {
   analysisStatus: (since: number) => run<AnalysisStatus>("analysis_status", { since }),
   cancelAnalysis: () => run<{ count: number }>("cancel_analysis"),
   addFiles: (paths: string[]) => run<AddFilesReport>("add_files", { paths }),
+  /** Copies tracks into ~/Music/TuneOx/Collection and points them at the copies. */
+  consolidateTracks: (ids?: number[]) =>
+    run<{ copied: number[]; already_inside: number; failed: { path: string; error: string }[]; failed_count: number }>(
+      "consolidate_tracks",
+      ids ? { ids } : {},
+    ),
   summary: () => run<Summary>("library_summary"),
   playlists: () =>
     run<{ playlists: Playlist[] }>("list_playlists").then((r) => r.playlists),

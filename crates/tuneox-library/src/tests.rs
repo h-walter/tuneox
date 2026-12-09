@@ -1040,6 +1040,7 @@ fn migration_turns_imported_kinds_10_to_17_into_hot_cues_i_to_p() {
              ALTER TABLE cue DROP COLUMN active_loop;
              ALTER TABLE change_set_step DROP COLUMN note;
              ALTER TABLE change_set_step DROP COLUMN unsure;
+             ALTER TABLE track DROP COLUMN path_edited;
              PRAGMA user_version = 14;"
         ))
         .unwrap();

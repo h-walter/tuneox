@@ -10,7 +10,7 @@ use tuneox_core::{
 };
 
 const SCHEMA: &str = include_str!("schema.sql");
-const SCHEMA_VERSION: i64 = 18;
+const SCHEMA_VERSION: i64 = 19;
 
 /// Upgrades from each older schema version: `MIGRATIONS[n]` takes a library
 /// from version n + 1 to n + 2. New libraries get `schema.sql` directly.
@@ -132,6 +132,8 @@ const MIGRATIONS: &[&str] = &[
     // 17 → 18: a change set step's note and doubt, for the person reviewing.
     "ALTER TABLE change_set_step ADD COLUMN note TEXT;
      ALTER TABLE change_set_step ADD COLUMN unsure INTEGER NOT NULL DEFAULT 0;",
+    // 18 → 19: tracks moved into the TuneOx folder keep their new path on re-import.
+    "ALTER TABLE track ADD COLUMN path_edited INTEGER NOT NULL DEFAULT 0;",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -681,6 +683,19 @@ impl Import<'_> {
             .optional()?)
     }
 
+    /// Points a track at a new file (a copy in the TuneOx folder). Re-imports
+    /// keep the new path.
+    pub fn set_path(&self, id: TrackId, path: &str) -> Result<()> {
+        let changed = self.tx.execute(
+            "UPDATE track SET path = ?2, path_edited = 1, updated_at = ?3 WHERE id = ?1",
+            params![id, path, self.now],
+        )?;
+        if changed == 0 {
+            return Err(Error::NoTrack(id));
+        }
+        Ok(())
+    }
+
     /// Brings a track back into the collection, whether it's in the trash or
     /// the trash was emptied (used when its file is added again).
     pub fn untrash(&self, id: TrackId) -> Result<()> {
@@ -717,7 +732,7 @@ impl Import<'_> {
             Some(id) => {
                 self.tx
                     .prepare_cached(
-                        "UPDATE track SET path = ?2,
+                        "UPDATE track SET path = CASE WHEN path_edited THEN path ELSE ?2 END,
                             title = CASE WHEN meta_edited THEN title ELSE ?3 END,
                             artist = CASE WHEN meta_edited THEN artist ELSE ?4 END,
                             album = CASE WHEN meta_edited THEN album ELSE ?5 END,

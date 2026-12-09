@@ -230,8 +230,8 @@ area = "Collection"
 feature = "Add files and folders (drag-drop or picker); read tags; deduplicate by path/content; copy into the TuneOx music folder"
 rekordbox = "File > Import > Track/Folder; drag from Finder"
 priority = "P1"
-commands = ["add_files", "add_folder"]
-ui = ["add_files"]
+commands = ["add_files", "add_folder", "consolidate_tracks"]
+ui = ["add_files", "consolidate_tracks"]
 
 [[item]]
 id = "L03"
