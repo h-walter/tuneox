@@ -64,6 +64,7 @@ export function useDeckEngine(): void {
         applyPlayerSettings(status);
         // Without a device the engine still runs, silently.
         if (status.output?.error) toast(`No audio output: ${status.output.error}`);
+        else if (status.output?.note) toast(status.output.note);
       })
       .catch(toast);
     const loaded: (number | null)[] = [null, null];

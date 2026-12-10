@@ -17,7 +17,7 @@ use crate::deck::{
 use crate::events::EventPump;
 use crate::grid::Grid;
 use crate::mixer::{AUTO_GAIN_MAX_DB, AUTO_GAIN_MIN_DB, MixerSettings};
-use crate::output::{self, OutputMessage};
+use crate::output::{self, OutputChoice, OutputMessage};
 use crate::pcm::TrackPcm;
 use crate::preview::PreviewTrack;
 use crate::state::{
@@ -168,6 +168,8 @@ pub(crate) struct Shared {
     /// The core's output rate, readable without touching the core (which
     /// only the audio thread may lock while a stream runs).
     pub device_rate: AtomicU32,
+    /// The output to open (`set_output`).
+    pub choice: Mutex<OutputChoice>,
 }
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -196,6 +198,7 @@ impl Shared {
             shutdown: AtomicBool::new(false),
             output_ready: AtomicBool::new(false),
             device_rate: AtomicU32::new(device_rate),
+            choice: Mutex::new(OutputChoice::default()),
         })
     }
 
@@ -461,7 +464,13 @@ impl Engine {
     /// wait for it instead. If no device can be opened the engine runs
     /// silently on a timer (see [`OutputInfo::error`]) so decks still work.
     pub fn start() -> Result<Engine> {
+        Self::start_with(OutputChoice::default())
+    }
+
+    /// Starts the engine on a chosen output (see [`Engine::set_output`]).
+    pub fn start_with(choice: OutputChoice) -> Result<Engine> {
         let shared = Shared::new(OFFLINE_SAMPLE_RATE, Clock::Real(Instant::now()));
+        *lock(&shared.choice) = choice;
         let (output, output_thread) = output::start(shared.clone())?;
         let events = std::thread::Builder::new()
             .name("tuneox-audio-events".into())
@@ -542,6 +551,17 @@ impl Engine {
     /// The output sample rate.
     pub fn sample_rate(&self) -> u32 {
         self.inner.shared.device_rate.load(Ordering::Relaxed)
+    }
+
+    /// Switches output device, buffer size or sample rate. Playing decks
+    /// keep going; the sound drops out for the moment the device takes to
+    /// open.
+    pub fn set_output(&self, choice: OutputChoice) -> Result<()> {
+        *lock(&self.inner.shared.choice) = choice;
+        if let Some(output) = &self.inner.output {
+            let _ = lock(output).send(OutputMessage::Reopen);
+        }
+        Ok(())
     }
 
     pub fn output(&self) -> Option<OutputInfo> {

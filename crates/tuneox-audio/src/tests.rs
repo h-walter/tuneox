@@ -2611,3 +2611,82 @@ fn opens_the_default_device_silently() {
     assert!(status.running && status.hot_cue_gate);
     drop(engine);
 }
+
+/// Lists the devices, asks for one that isn't there (the default stands in,
+/// with a note), then for a real one at a chosen buffer size. Silent. Run by
+/// hand: `cargo test -p tuneox-audio -- --ignored switches_output_device`.
+#[test]
+#[ignore = "opens the real audio device (silently)"]
+fn switches_output_device() {
+    let devices = crate::output_devices();
+    eprintln!("{devices:#?}");
+    let engine = Engine::start_with(crate::OutputChoice {
+        device: Some("No Such Device".into()),
+        ..Default::default()
+    })
+    .unwrap();
+    engine.set_hot_cue_gate(false).unwrap();
+    let output = engine.output().unwrap();
+    assert!(
+        output
+            .note
+            .as_deref()
+            .is_some_and(|n| n.contains("No Such Device")),
+        "{output:?}"
+    );
+    let Some(real) = devices.first() else { return };
+    engine
+        .set_output(crate::OutputChoice {
+            device: Some(real.name.clone()),
+            buffer_frames: Some(512),
+            sample_rate: real.sample_rates.last().copied(),
+        })
+        .unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let output = loop {
+        let output = engine.output().unwrap();
+        if output.device.as_deref() == Some(&real.name) && output.note.is_none()
+            || std::time::Instant::now() > deadline
+        {
+            break output;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(
+        output.device.as_deref(),
+        Some(real.name.as_str()),
+        "{output:?}"
+    );
+    let before = engine.deck(1).unwrap().at_ms;
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(
+        engine.deck(1).unwrap().at_ms > before + 100.0,
+        "clock moves after the switch"
+    );
+    assert_eq!(
+        Some(output.sample_rate),
+        real.sample_rates.last().copied(),
+        "{output:?}"
+    );
+    // Leave the device at the rate it had.
+    let original = std::env::var("RESTORE_RATE")
+        .ok()
+        .and_then(|r| r.parse().ok())
+        .unwrap_or(real.sample_rates[0]);
+    engine
+        .set_output(crate::OutputChoice {
+            device: Some(real.name.clone()),
+            buffer_frames: None,
+            sample_rate: Some(original),
+        })
+        .unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while engine.output().unwrap().sample_rate != original && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(
+        engine.output().unwrap().sample_rate,
+        original,
+        "back to the rate it had"
+    );
+}

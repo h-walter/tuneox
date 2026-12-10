@@ -215,6 +215,9 @@ pub struct OutputInfo {
     pub latency_ms: f64,
     /// Why no device is in use, if one couldn't be opened.
     pub error: Option<String>,
+    /// Something to know about the device in use (a chosen one missing).
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

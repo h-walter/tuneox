@@ -16,6 +16,7 @@ pub(crate) const UNRECORDED: &[&str] = &[
     // Settings live in their own file; setting them back undoes a change.
     crate::SetPlayerSettings::NAME,
     crate::SetSettings::NAME,
+    crate::SetAudioDevice::NAME,
     crate::SaveRelatedTracksRule::NAME,
     // Replaces the record itself; it saves the library first instead.
     crate::RestoreLibrary::NAME,

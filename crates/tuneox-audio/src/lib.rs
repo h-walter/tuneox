@@ -53,6 +53,7 @@ pub use engine::{
 };
 pub use key_detect::DetectedKey;
 pub use mixer::{AUTO_GAIN_MAX_DB, AUTO_GAIN_MIN_DB, EQ_KILL_DB, EQ_MAX_DB};
+pub use output::{OutputChoice, OutputDevice, output_devices};
 pub use quality::{Bandwidth, bandwidth};
 pub use state::{
     BendDirection, ChannelState, DeckEvent, DeckState, EngineEvent, HotCueState, LoopState,

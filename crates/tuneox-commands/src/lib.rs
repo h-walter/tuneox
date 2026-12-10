@@ -10,6 +10,7 @@ mod add_files;
 mod analysis;
 mod app_settings;
 mod artwork;
+mod audio_device;
 mod backup;
 mod change_sets;
 mod cue_edit;
@@ -63,6 +64,7 @@ pub use artwork::{
     FindTracksWithoutArtworkOutput, GetArtwork, GetArtworkInput, GetArtworkOutput, SetArtwork,
     SetArtworkInput, SetArtworkOutput,
 };
+pub use audio_device::{ListAudioDevices, SetAudioDevice};
 pub use backup::{BackupLibrary, RestoreLibrary};
 pub use change_sets::{
     ApplyChangeSet, ApplyChangeSetInput, ApplyChangeSetOutput, ChangeSetIdInput, ChangeSetOutput,
@@ -279,7 +281,7 @@ impl Context {
     /// asked to play.
     pub fn engine(&mut self) -> Result<&Engine> {
         if self.engine.is_none() {
-            self.engine = Some(Engine::start()?);
+            self.engine = Some(Engine::start_with(audio_device::saved(self))?);
         }
         Ok(self.engine.as_ref().expect("just started"))
     }
@@ -474,6 +476,8 @@ registry![
     SetPlayerSettings,
     GetSettings,
     SetSettings,
+    ListAudioDevices,
+    SetAudioDevice,
     RelatedTracks,
     SaveRelatedTracksRule,
     ListMissingFiles,

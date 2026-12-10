@@ -136,6 +136,8 @@ export interface OutputInfo {
   channels: number;
   latency_ms: number;
   error: string | null;
+  /** A chosen device that isn't connected, and the default standing in. */
+  note?: string | null;
 }
 
 export interface PlayerStatus {

@@ -34,6 +34,12 @@ export const BackupIcon = () => (
   </svg>
 );
 
+export const SpeakerIcon = () => (
+  <svg {...props}>
+    <path d="M4 9v6h4l5 4V5L8 9H4zM16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11" />
+  </svg>
+);
+
 export const ImportIcon = () => (
   <svg {...props}>
     <path d="M12 4v11M7 10l5 5 5-5M5 15v4h14v-4" />

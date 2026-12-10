@@ -3,6 +3,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { OutputInfo } from "./decks/types";
 
 export type TrackColor =
   | "pink"
@@ -312,6 +313,8 @@ export const api = {
   emptyTrash: (ids?: number[]) => run<{ count: number }>("empty_trash", ids ? { ids } : {}),
   setAnalysisLock: (ids: number[], locked: boolean) =>
     run<{ count: number }>("set_analysis_lock", { ids, locked }),
+  audioDevices: () => run<AudioDevices>("list_audio_devices"),
+  setAudioDevice: (choice: OutputChoice) => run<OutputChoice>("set_audio_device", choice),
   updateTracks: (ids: number[], changes: object) =>
     run<{ updated: number }>("update_tracks", { ids, ...changes }),
   analyzeTracks: (ids?: number[]) => run<{ count: number }>("analyze_tracks", ids ? { ids } : {}),
@@ -461,6 +464,19 @@ export interface RelatedRuleSet {
   rules: RelatedRule[];
   /** Any rule rather than all. */
   any: boolean;
+}
+
+/** Which audio output to use; null follows the system default. */
+export interface OutputChoice {
+  device: string | null;
+  buffer_frames: number | null;
+  sample_rate: number | null;
+}
+/** `list_audio_devices`. */
+export interface AudioDevices {
+  devices: { name: string; default: boolean; sample_rates: number[]; buffer_frames: [number, number] | null }[];
+  choice: OutputChoice;
+  output: OutputInfo | null;
 }
 
 /** A player or mixer setting (`get_player_settings`). */

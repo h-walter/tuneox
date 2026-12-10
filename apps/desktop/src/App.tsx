@@ -65,7 +65,8 @@ import { useDeckEngine, useSettings } from "./decks/hooks";
 import { useDeckKeys } from "./decks/keyboard";
 import { settings as deckSettings, type QuantizeValue } from "./decks/settings";
 import type { WaveformStyle } from "./decks/types";
-import { BackupIcon, ExportIcon, ImportIcon, PlusIcon } from "./components/icons";
+import { BackupIcon, ExportIcon, ImportIcon, PlusIcon, SpeakerIcon } from "./components/icons";
+import { AudioDialog } from "./components/AudioDialog";
 import "./App.css";
 import "./decks.css";
 
@@ -928,6 +929,7 @@ export default function App() {
   const [dropping, setDropping] = useState(false);
   const [addMenu, setAddMenu] = useState<{ x: number; y: number } | null>(null);
   const [backupMenu, setBackupMenu] = useState<{ x: number; y: number } | null>(null);
+  const [audioOpen, setAudioOpen] = useState(false);
   const [importMenu, setImportMenu] = useState<{ x: number; y: number } | null>(null);
   const pickXml = async () => {
     const picked = await openDialog({
@@ -1506,6 +1508,14 @@ export default function App() {
               >
                 <BackupIcon />
               </button>
+              <button
+                className="icon-button"
+                data-tip="Audio output: device, sample rate, buffer"
+                aria-label="Audio output"
+                onClick={() => setAudioOpen(true)}
+              >
+                <SpeakerIcon />
+              </button>
               {analyzing > 0 && (
                 <span className="analyzing">
                   Analyzing {analyzing} {analyzing === 1 ? "track" : "tracks"}…{" "}
@@ -1658,6 +1668,7 @@ export default function App() {
           ]}
         />
       )}
+      {audioOpen && <AudioDialog onClose={() => setAudioOpen(false)} />}
       {backupMenu && (
         <ContextMenu
           x={backupMenu.x}
