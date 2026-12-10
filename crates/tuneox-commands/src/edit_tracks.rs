@@ -65,6 +65,7 @@ impl Command for UpdateTracks {
             comment: input.comment,
             year: input.year,
             track_number: input.track_number,
+            ..TrackEdit::default()
         };
         let updated = ctx.library.update_tracks(&input.ids, &edit)?;
         Ok(UpdateTracksOutput { updated })

@@ -67,7 +67,7 @@ Players add things to a stick: play history, playlists made on the player, cue c
 5. **Cue changes made on players** (an XDJ-RX3 saves them into the track's analysis files) come home through `import_usb_cues`: each export records the cues it left on the stick and the library's cues in `PIONEER/TuneOx/cues.json`. If only the player changed a track's cues, the player's replace the library's; if both changed, the library keeps its cues and gains the player's new ones as memory cues.
 6. Then export as usual. Export writes the library's cues into each analysis file it copies (`AnlzFile::with_path_and_cues`), laid out as rekordbox does: a `.DAT` gets hot cues A–C and every memory cue in `PCOB`; an `.EXT` gets the hot cues after C in `PCOB` and all of them in `PCO2`, with rekordbox's palette index and pad colour. So cues edited in TuneOx and cues brought home from a player both end up on the stick. Hot cues past H are left off, because players have only eight.
 
-Not yet: a stick shared by two Macs, and edits to ratings, colours, keys and BPM (only the tags `update_tracks` edits come home).
+Not yet: a stick shared by two Macs. Rating, colour and key come home with the tags; BPM doesn't, because it follows the beat grid in the analysis files. A later rekordbox import still overwrites rating, colour and key.
 
 A stick last written by rekordbox goes through the same steps the first time. That's how a user moves an existing stick to TuneOx without losing anything.
 

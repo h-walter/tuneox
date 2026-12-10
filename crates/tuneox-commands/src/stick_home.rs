@@ -10,7 +10,7 @@ use std::time::UNIX_EPOCH;
 
 use schemars::JsonSchema;
 use serde::Serialize;
-use tuneox_core::{PlaylistId, PlaylistKind, TrackId};
+use tuneox_core::{MusicalKey, PlaylistId, PlaylistKind, TrackColor, TrackId};
 use tuneox_library::TrackEdit;
 use tuneox_pioneer::pdb::{DeviceLibrary, PdbTrack};
 
@@ -268,6 +268,13 @@ pub(crate) fn bring_home(ctx: &mut Context, root: &Path, lib: &DeviceLibrary) ->
                     comment: text(&t.comment),
                     year: Some((t.year > 0).then_some(t.year)),
                     track_number: Some((t.track_number > 0).then_some(t.track_number)),
+                    rating: Some(t.rating.min(5)),
+                    color: Some(
+                        (1..=8)
+                            .contains(&t.color)
+                            .then(|| TrackColor::ALL[t.color as usize - 1]),
+                    ),
+                    key: Some(t.key.as_deref().and_then(MusicalKey::parse)),
                 },
             )?;
             home.tags_updated += 1;
@@ -417,6 +424,7 @@ mod tests {
         let mut lib = pdb::read(&pdb_file).unwrap();
         let a = lib.tracks.iter_mut().find(|t| t.title == "A").unwrap();
         a.title = "A (Extended Mix)".into();
+        (a.rating, a.color, a.key) = (4, 2, Some("11B".into()));
         let dat = a.analysis_path.clone().unwrap();
         let mut n = lib.tracks[0].clone();
         n.id = 99;
@@ -487,6 +495,10 @@ mod tests {
         assert_eq!(
             a.info.title, "A (Extended Mix)",
             "changed only on the stick"
+        );
+        assert_eq!(
+            (a.info.rating, a.info.color, a.info.key),
+            (4, Some(TrackColor::ALL[1]), MusicalKey::parse("11B"))
         );
         assert_eq!(
             ctx.library.track(b).unwrap().unwrap().info.title,
