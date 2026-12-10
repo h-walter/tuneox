@@ -7,7 +7,7 @@ use std::time::Instant;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tuneox_core::{BeatGrid, PlaylistKind, TrackId};
-use tuneox_library::PlaylistUpsert;
+use tuneox_library::{MyTagUpsert, PlaylistUpsert};
 use tuneox_pioneer::anlz::AnlzFile;
 use tuneox_pioneer::masterdb::{self, MasterDb, RbPlaylist};
 
@@ -78,6 +78,9 @@ pub struct ImportReport {
     pub my_tags: u64,
     /// Tags put on tracks.
     pub my_tag_assignments: u64,
+    /// My Tag columns and tags edited or deleted in TuneOx, left as TuneOx
+    /// has them (with their tracks).
+    pub kept_tuneox_my_tags: u64,
     pub elapsed_ms: u64,
     /// The first few problems worth a human look.
     pub warnings: Vec<String>,
@@ -401,6 +404,7 @@ pub(crate) fn import(
 
     // My Tags: columns first, so tags can point at them.
     let mut columns = HashMap::new();
+    let mut deleted_columns = HashSet::new();
     let mut tags: Vec<_> = rb.my_tags.iter().collect();
     tags.sort_by_key(|t| (t.parent_id.is_some(), t.seq));
     for tag in tags {
@@ -408,6 +412,7 @@ pub(crate) fn import(
             None => None,
             Some(p) => match columns.get(p.as_str()) {
                 Some(&id) => Some(id),
+                None if deleted_columns.contains(p.as_str()) => continue,
                 None => {
                     report.warn(format!(
                         "My Tag \"{}\" is in a column that doesn't exist; skipped",
@@ -418,10 +423,28 @@ pub(crate) fn import(
             },
         };
         let position = tag.seq.max(0) as u32;
-        let id = import.upsert_my_tag(&tag.id, parent, &tag.name, position)?;
-        report.my_tags += 1;
+        let (id, kept) = match import.upsert_my_tag(&tag.id, parent, &tag.name, position)? {
+            None => {
+                report.kept_tuneox_my_tags += 1;
+                if parent.is_none() {
+                    deleted_columns.insert(tag.id.as_str());
+                }
+                continue;
+            }
+            Some(MyTagUpsert::Kept(id)) => {
+                report.kept_tuneox_my_tags += 1;
+                (id, true)
+            }
+            Some(MyTagUpsert::Written(id)) => {
+                report.my_tags += 1;
+                (id, false)
+            }
+        };
         if parent.is_none() {
             columns.insert(tag.id.as_str(), id);
+            continue;
+        }
+        if kept {
             continue;
         }
         let tracks: Vec<_> = tag

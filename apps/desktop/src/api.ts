@@ -250,6 +250,20 @@ export const api = {
   listMyTags: () => run<{ tags: MyTag[] }>("list_my_tags").then((r) => r.tags),
   myTagTrackIds: (id: number) =>
     run<{ track_ids: number[] }>("get_my_tag_tracks", { id }).then((r) => r.track_ids),
+  /** For each tag any of these tracks has: how many of them have it. */
+  tracksMyTags: (trackIds: number[]) =>
+    run<{ tags: { track_id: number; my_tag_id: number }[] }>("get_tracks_my_tags", { track_ids: trackIds }).then((r) => {
+      const counts = new Map<number, number>();
+      for (const t of r.tags) counts.set(t.my_tag_id, (counts.get(t.my_tag_id) ?? 0) + 1);
+      return counts;
+    }),
+  tagTracks: (id: number, trackIds: number[]) => run<{ count: number }>("tag_tracks", { id, track_ids: trackIds }),
+  untagTracks: (id: number, trackIds: number[]) => run<{ count: number }>("untag_tracks", { id, track_ids: trackIds }),
+  createMyTag: (name: string, columnId: number | null) =>
+    run<{ id: number }>("create_my_tag", columnId === null ? { name } : { name, column_id: columnId }),
+  renameMyTag: (id: number, name: string) => run<{ tags: MyTag[] }>("rename_my_tag", { id, name }),
+  moveMyTag: (id: number, position: number) => run<{ tags: MyTag[] }>("move_my_tag", { id, position }),
+  deleteMyTag: (id: number) => run<{ count: number }>("delete_my_tag", { id }),
   listHistory: () => run<{ sessions: HistorySession[] }>("list_history").then((r) => r.sessions),
   /** Collection track IDs in play order; plays of tracks not in the collection are left out. */
   historyTrackIds: (id: number) =>

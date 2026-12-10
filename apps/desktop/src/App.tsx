@@ -31,7 +31,14 @@ import {
   type TrackRow,
 } from "./model";
 import { EditTracks, type TrackChanges } from "./components/EditTracks";
-import { Sidebar, historyName, type DeviceEdits, type PlaylistEdits, type View } from "./components/Sidebar";
+import {
+  Sidebar,
+  historyName,
+  type DeviceEdits,
+  type MyTagEdits,
+  type PlaylistEdits,
+  type View,
+} from "./components/Sidebar";
 import { TrackTable } from "./components/TrackTable";
 import { TrackDetail } from "./components/TrackDetail";
 import { DualPlayer } from "./components/decks/DualPlayer";
@@ -91,6 +98,8 @@ export default function App() {
   const [lastImport, setLastImport] = useState<ImportReport | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  /** For the open track menu: how many of the chosen tracks have each My Tag. */
+  const [menuTags, setMenuTags] = useState<Map<number, number> | null>(null);
   const [ask, setAsk] = useState<
     | { kind: "new"; trackIds: number[] }
     | { kind: "dupes"; playlist: Playlist; trackIds: number[]; dupes: number }
@@ -1026,8 +1035,89 @@ export default function App() {
     }
     await loadIssues().catch(() => {});
   };
+  const menuChosen = useMemo(
+    () => base.filter((item) => selectedKeys.has(itemKey(item))).map((item) => item.row.id),
+    [base, selectedKeys],
+  );
+  useEffect(() => {
+    setMenuTags(null);
+    if (!menu || onDevice || myTags.length === 0 || menuChosen.length === 0) return;
+    let current = true;
+    api.tracksMyTags(menuChosen).then(
+      (t) => current && setMenuTags(t),
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, [menu, onDevice, myTags, menuChosen]);
+  /** Offers Cmd+Z for the My Tag edit just made: the core recorded it. */
+  const undoableTagEdit = async (label: string) => {
+    const [edit] = await api.listEdits(1).catch(() => []);
+    if (!edit || edit.undone) return;
+    pushUndo(label, async () => {
+      await api.undoEdit(edit.id);
+      await refreshMyTags();
+      setView((v) => ({ ...v }));
+    });
+  };
+  const myTagEdits: MyTagEdits = {
+    create: async (name, column) => {
+      if (!(await attempt(api.createMyTag(name, column)))) return;
+      await refreshMyTags();
+      undoableTagEdit(`Created "${name.trim()}"`);
+    },
+    rename: async (id, name) => {
+      const r = await attempt(api.renameMyTag(id, name));
+      if (!r) return;
+      setMyTags(r.tags);
+      undoableTagEdit(`Renamed to "${name.trim()}"`);
+    },
+    move: async (id, position) => {
+      const r = await attempt(api.moveMyTag(id, position));
+      if (!r) return;
+      setMyTags(r.tags);
+      undoableTagEdit("Moved");
+    },
+    remove: async (id) => {
+      const name = myTags.find((t) => t.id === id)?.name ?? "";
+      if (!(await attempt(api.deleteMyTag(id)))) return;
+      undoableTagEdit(`Deleted "${name}"`);
+      if (view.kind === "my_tag" && (view.id === id || myTags.find((t) => t.id === view.id)?.parent_id === id)) {
+        setView({ kind: "collection" });
+      }
+      await refreshMyTags();
+    },
+  };
+  /** Tags the tracks, or takes the tag off when they all have it already. */
+  const toggleTag = async (tag: MyTag, chosen: number[], all: boolean) => {
+    const r = await attempt(all ? api.untagTracks(tag.id, chosen) : api.tagTracks(tag.id, chosen));
+    if (!r) return;
+    await refreshMyTags();
+    if (view.kind === "my_tag" && view.id === tag.id) setView({ ...view }); // reload its tracks
+    const n = `${r.count} ${r.count === 1 ? "track" : "tracks"}`;
+    undoableTagEdit(all ? `Took ${tag.name} off ${n}` : `Put ${tag.name} on ${n}`);
+  };
+  const tagItems = (chosen: number[]): MenuItem[] =>
+    myTags
+      .filter((c) => c.parent_id === null)
+      .flatMap((column) => [
+        { label: column.name, disabled: true, onSelect: () => {} },
+        ...myTags
+          .filter((t) => t.parent_id === column.id)
+          .map((t) => {
+            const has = menuTags?.get(t.id) ?? 0;
+            const all = has === chosen.length;
+            return {
+              label: `${all ? "✓ " : has ? "– " : ""}${t.name}`,
+              indent: 1,
+              disabled: menuTags === null,
+              onSelect: () => toggleTag(t, chosen, all),
+            };
+          }),
+      ]);
   const trackMenuItems = (): MenuItem[] => {
-    const chosen = base.filter((item) => selectedKeys.has(itemKey(item))).map((item) => item.row.id);
+    const chosen = menuChosen;
     if (chosen.length === 0) return [];
     const plural = chosen.length > 1 ? ` (${chosen.length})` : "";
     const targets: MenuItem[] = [];
@@ -1112,6 +1202,9 @@ export default function App() {
       { label: `Add to playlist${plural}`, onSelect: () => {}, submenu: targets },
       { label: `New playlist from selection${plural}…`, onSelect: () => setAsk({ kind: "new", trackIds: chosen }) },
     );
+    if (myTags.some((t) => t.parent_id !== null)) {
+      items.push({ label: `My Tags${plural}`, onSelect: () => {}, submenu: tagItems(chosen) });
+    }
     if (editablePlaylist) {
       items.push({ label: `Remove from playlist${plural}`, danger: true, onSelect: () => removeSelected.current() });
     }
@@ -1260,6 +1353,7 @@ export default function App() {
           trashCount={trash.length}
           histories={histories}
           myTags={myTags}
+          myTagEdits={myTagEdits}
           devices={devices}
           usb={usb}
           view={view}

@@ -50,6 +50,7 @@ interface Props {
   trashCount: number;
   histories: HistorySession[];
   myTags: MyTag[];
+  myTagEdits: MyTagEdits;
   devices: Device[];
   /** The open stick's contents, once read. */
   usb: { path: string; library: UsbLibrary } | null;
@@ -70,6 +71,7 @@ export function Sidebar({
   trashCount,
   histories,
   myTags,
+  myTagEdits,
   devices,
   usb,
   view,
@@ -411,7 +413,7 @@ export function Sidebar({
                 Drop tracks here for a new playlist
               </div>
             )}
-            {myTags.length > 0 && <MyTagTree tags={myTags} view={view} onSelect={onSelect} />}
+            <MyTagTree tags={myTags} view={view} onSelect={onSelect} edits={myTagEdits} />
             {histories.length > 0 && <HistoryTree histories={histories} view={view} onSelect={onSelect} />}
           </>
         )}
@@ -612,17 +614,93 @@ function deviceMenuItems(d: Device, p: UsbPlaylist | null, ask: (a: DeviceAsk) =
   return items;
 }
 
-/** My Tags from rekordbox: each column a folder of its tags; closed until opened. */
-function MyTagTree({ tags, view, onSelect }: { tags: MyTag[]; view: View; onSelect: (view: View) => void }) {
+/** My Tag edits; each refreshes the tags when done. */
+export interface MyTagEdits {
+  create: (name: string, column: number | null) => void;
+  rename: (id: number, name: string) => void;
+  move: (id: number, position: number) => void;
+  remove: (id: number) => void;
+}
+
+type TagAsk =
+  { kind: "create"; column: MyTag | null } | { kind: "rename"; tag: MyTag } | { kind: "delete"; tag: MyTag };
+
+/** My Tags: each column a folder of its tags; closed until opened. Right-click to edit. */
+function MyTagTree({
+  tags,
+  view,
+  onSelect,
+  edits,
+}: {
+  tags: MyTag[];
+  view: View;
+  onSelect: (view: View) => void;
+  edits: MyTagEdits;
+}) {
   const [open, setOpen] = useState<Set<number | "root">>(new Set());
+  const [menu, setMenu] = useState<{
+    x: number;
+    y: number;
+    tag: MyTag | null;
+  } | null>(null);
+  const [ask, setAsk] = useState<TagAsk | null>(null);
   const toggle = (id: number | "root") =>
     setOpen((o) => {
       const next = new Set(o);
       if (!next.delete(id)) next.add(id);
       return next;
     });
-  const folder = (id: number | "root", name: string, depth: number, title?: string) => (
-    <button className="tree-item" style={{ paddingLeft: 26 + 14 * depth }} title={title} onClick={() => toggle(id)}>
+  const onMenu = (e: React.MouseEvent, tag: MyTag | null) => {
+    e.preventDefault();
+    setMenu({ x: e.clientX, y: e.clientY, tag });
+  };
+  const siblings = (t: MyTag) => tags.filter((x) => x.parent_id === t.parent_id);
+  const menuItems = (tag: MyTag | null): MenuItem[] => {
+    if (!tag)
+      return [
+        {
+          label: "New column…",
+          onSelect: () => setAsk({ kind: "create", column: null }),
+        },
+      ];
+    const sibs = siblings(tag);
+    const at = sibs.findIndex((x) => x.id === tag.id);
+    const column = tag.parent_id === null;
+    return [
+      ...(column
+        ? [
+            {
+              label: "New tag…",
+              onSelect: () => setAsk({ kind: "create", column: tag }),
+            },
+          ]
+        : []),
+      { label: "Rename…", onSelect: () => setAsk({ kind: "rename", tag }) },
+      {
+        label: "Move up",
+        disabled: at === 0,
+        onSelect: () => edits.move(tag.id, at - 1),
+      },
+      {
+        label: "Move down",
+        disabled: at === sibs.length - 1,
+        onSelect: () => edits.move(tag.id, at + 1),
+      },
+      {
+        label: column ? "Delete column…" : "Delete tag…",
+        danger: true,
+        onSelect: () => setAsk({ kind: "delete", tag }),
+      },
+    ];
+  };
+  const folder = (id: number | "root", name: string, depth: number, tag: MyTag | null, title?: string) => (
+    <button
+      className="tree-item"
+      style={{ paddingLeft: 26 + 14 * depth }}
+      title={title}
+      onClick={() => toggle(id)}
+      onContextMenu={(e) => onMenu(e, tag)}
+    >
       <span className="tree-icon" aria-hidden>
         {open.has(id) ? "▾" : "▸"}
       </span>
@@ -630,43 +708,109 @@ function MyTagTree({ tags, view, onSelect }: { tags: MyTag[]; view: View; onSele
     </button>
   );
   return (
-    <ul className="tree">
-      <li>
-        {folder("root", "My Tags", 0, "Tags from rekordbox's My Tag columns")}
-        {open.has("root") && (
-          <ul>
-            {tags
-              .filter((c) => c.parent_id === null)
-              .map((column) => (
-                <li key={column.id}>
-                  {folder(column.id, column.name, 1)}
-                  {open.has(column.id) && (
-                    <ul>
-                      {tags
-                        .filter((t) => t.parent_id === column.id)
-                        .map((t) => (
-                          <li key={t.id}>
+    <>
+      <ul className="tree">
+        <li>
+          {folder("root", "My Tags", 0, null, "Tags for your tracks, in columns. Right-click to add or edit.")}
+          {open.has("root") && (
+            <ul>
+              {tags.length === 0 && (
+                <li>
+                  <button
+                    className="tree-item"
+                    style={{ paddingLeft: 40 }}
+                    onClick={() => setAsk({ kind: "create", column: null })}
+                  >
+                    <span className="tree-name">+ New column</span>
+                  </button>
+                </li>
+              )}
+              {tags
+                .filter((c) => c.parent_id === null)
+                .map((column) => (
+                  <li key={column.id}>
+                    {folder(column.id, column.name, 1, column)}
+                    {open.has(column.id) && (
+                      <ul>
+                        {tags
+                          .filter((t) => t.parent_id === column.id)
+                          .map((t) => (
+                            <li key={t.id}>
+                              <button
+                                className={`tree-item${view.kind === "my_tag" && view.id === t.id ? " selected" : ""}`}
+                                style={{ paddingLeft: 54 }}
+                                onClick={() => onSelect({ kind: "my_tag", id: t.id })}
+                                onContextMenu={(e) => onMenu(e, t)}
+                              >
+                                <span className="tree-icon" aria-hidden>
+                                  #
+                                </span>
+                                <span className="tree-name">{t.name}</span>
+                                <span className="tree-count">{t.tracks}</span>
+                              </button>
+                            </li>
+                          ))}
+                        {!tags.some((t) => t.parent_id === column.id) && (
+                          <li>
                             <button
-                              className={`tree-item${view.kind === "my_tag" && view.id === t.id ? " selected" : ""}`}
+                              className="tree-item"
                               style={{ paddingLeft: 54 }}
-                              onClick={() => onSelect({ kind: "my_tag", id: t.id })}
+                              onClick={() => setAsk({ kind: "create", column })}
                             >
-                              <span className="tree-icon" aria-hidden>
-                                #
-                              </span>
-                              <span className="tree-name">{t.name}</span>
-                              <span className="tree-count">{t.tracks}</span>
+                              <span className="tree-name">+ New tag</span>
                             </button>
                           </li>
-                        ))}
-                    </ul>
-                  )}
-                </li>
-              ))}
-          </ul>
-        )}
-      </li>
-    </ul>
+                        )}
+                      </ul>
+                    )}
+                  </li>
+                ))}
+            </ul>
+          )}
+        </li>
+      </ul>
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.tag)} onClose={() => setMenu(null)} />}
+      {ask && ask.kind !== "delete" && (
+        <Dialog
+          title={
+            ask.kind === "rename"
+              ? `Rename "${ask.tag.name}"`
+              : ask.column
+                ? `New tag in ${ask.column.name}`
+                : "New My Tag column"
+          }
+          initial={ask.kind === "rename" ? ask.tag.name : ""}
+          confirmLabel={ask.kind === "rename" ? "Rename" : "Create"}
+          onCancel={() => setAsk(null)}
+          onSubmit={(name) => {
+            setAsk(null);
+            if (!name.trim()) return;
+            if (ask.kind === "rename") edits.rename(ask.tag.id, name);
+            else {
+              edits.create(name, ask.column?.id ?? null);
+              setOpen((o) => new Set([...o, "root", ...(ask.column ? [ask.column.id] : [])]));
+            }
+          }}
+        />
+      )}
+      {ask?.kind === "delete" && (
+        <Dialog
+          title={`Delete "${ask.tag.name}"?`}
+          message={
+            ask.tag.parent_id === null
+              ? "The column goes with all its tags, and they come off your tracks. The tracks stay."
+              : "It comes off your tracks. The tracks stay."
+          }
+          confirmLabel="Delete"
+          danger
+          onCancel={() => setAsk(null)}
+          onSubmit={() => {
+            setAsk(null);
+            edits.remove(ask.tag.id);
+          }}
+        />
+      )}
+    </>
   );
 }
 

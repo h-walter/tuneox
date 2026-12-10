@@ -111,8 +111,10 @@ pub use library::{
     ListTracksOutput, NoInput, SearchTracks, SearchTracksInput, SearchTracksOutput,
 };
 pub use my_tags::{
-    GetMyTagTracks, GetMyTagTracksInput, GetMyTagTracksOutput, ListMyTags, ListMyTagsOutput,
-    MyTagInfo,
+    CreateMyTag, CreateMyTagInput, CreateMyTagOutput, DeleteMyTag, GetMyTagTracks,
+    GetMyTagTracksInput, GetMyTagTracksOutput, GetTracksMyTags, ListMyTags, ListMyTagsOutput,
+    MoveMyTag, MoveMyTagInput, MyTagIdInput, MyTagInfo, RenameMyTag, RenameMyTagInput, TagTracks,
+    TagTracksInput, TrackMyTag, TracksMyTagsInput, TracksMyTagsOutput, UntagTracks,
 };
 pub use playlists::{
     AddToPlaylist, AddToPlaylistInput, CreatePlaylist, CreatePlaylistInput, DeletePlaylist,
@@ -459,6 +461,13 @@ registry![
     GetHistory,
     ListMyTags,
     GetMyTagTracks,
+    GetTracksMyTags,
+    CreateMyTag,
+    RenameMyTag,
+    MoveMyTag,
+    DeleteMyTag,
+    TagTracks,
+    UntagTracks,
     Undo,
     Redo,
     ListHistoryOfEdits,

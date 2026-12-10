@@ -487,3 +487,35 @@ fn imports_my_tags() {
     let missing = serde_json::json!({ "id": 999 });
     assert!(crate::run_json(&mut ctx, "get_my_tag_tracks", missing).is_err());
 }
+
+#[test]
+fn reimport_keeps_my_tags_edited_or_deleted_in_tuneox() {
+    let root = tempfile::tempdir().unwrap();
+    let master = rekordbox_dir(root.path());
+    let mut ctx = Context::new(Library::open_in_memory().unwrap(), None);
+    run(&mut ctx, root.path(), &master, false);
+    let tags = ctx.library.my_tags().unwrap();
+    let id = |name: &str| tags.iter().find(|t| t.name == name).unwrap().id;
+    // Peak Time loses its tracks and is renamed; Genre (with Acid) is deleted.
+    let peak = id("Peak Time");
+    let on_peak = ctx.library.my_tag_tracks(peak).unwrap();
+    ctx.library.untag_tracks(peak, &on_peak).unwrap();
+    ctx.library.rename_my_tag(peak, "Peak").unwrap();
+    ctx.library.delete_my_tag(id("Genre")).unwrap();
+
+    let report = run(&mut ctx, root.path(), &master, false);
+    assert_eq!(
+        report.kept_tuneox_my_tags, 2,
+        "Peak and Genre (Acid went with it)"
+    );
+    assert!(!report.warnings.iter().any(|w| w.contains("Acid")));
+    let names: Vec<_> = ctx
+        .library
+        .my_tags()
+        .unwrap()
+        .into_iter()
+        .map(|t| t.name)
+        .collect();
+    assert_eq!(names, ["Situation", "Warm Up", "Peak"]);
+    assert!(ctx.library.my_tag_tracks(peak).unwrap().is_empty());
+}
