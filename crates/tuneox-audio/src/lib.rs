@@ -28,6 +28,7 @@ mod deck;
 mod decode;
 mod engine;
 mod events;
+mod fx;
 mod grid;
 mod key_detect;
 mod key_lock;
@@ -51,6 +52,7 @@ pub use engine::{
     Engine, LoadRequest, MemoryCueTarget, MixerSettingsUpdate, OFFLINE_SAMPLE_RATE, PreviewRequest,
     QUANTIZE_BEAT_VALUES, ScrubAction, Source, TEMPO_RANGES,
 };
+pub use fx::ColorFx;
 pub use key_detect::DetectedKey;
 pub use mixer::Levels;
 pub use mixer::{AUTO_GAIN_MAX_DB, AUTO_GAIN_MIN_DB, EQ_KILL_DB, EQ_MAX_DB};

@@ -500,6 +500,14 @@
   align-self: stretch;
 }
 
+.color-fx {
+  width: 52px;
+  font-size: 9px;
+  background: #111;
+  color: #ccc;
+  border: 1px solid var(--d-line);
+}
+
 .master {
   display: flex;
   flex-direction: column;

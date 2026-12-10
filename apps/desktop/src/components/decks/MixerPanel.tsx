@@ -5,7 +5,7 @@
 
 import { mixerSet } from "../../decks/actions";
 import { useLevels, useMixer, useTrackData, useDeck } from "../../decks/hooks";
-import type { DeckId } from "../../decks/types";
+import type { ColorFx, DeckId } from "../../decks/types";
 import { DeckButton, Fader, Knob } from "./controls";
 
 /** A-GAIN range: what the spec lets a track's gain apply. */
@@ -90,6 +90,15 @@ function formatEq(db: number): string {
   return db <= -80 ? "−∞ dB" : `${db > 0 ? "+" : ""}${db.toFixed(1)} dB`;
 }
 
+/** Colour FX names as the DJM shows them. */
+const COLOR_FX: Record<ColorFx, string> = {
+  filter: "FILTER",
+  space: "SPACE",
+  dub_echo: "DUB ECHO",
+  noise: "NOISE",
+  crush: "CRUSH",
+};
+
 /** A level's height on a meter: −48 dBFS at the bottom to 0 dBFS at the top. */
 export function meterFill(level: number): number {
   if (level <= 0) return 0;
@@ -130,6 +139,30 @@ function ExtrasChannel({ deck }: { deck: DeckId }) {
         {eq("eq_high", "HI")}
         {eq("eq_mid", "MID")}
         {eq("eq_low", "LOW")}
+        <Knob
+          className="color"
+          size={26}
+          bipolar
+          label="COLOR"
+          value={channel.color}
+          min={-1}
+          max={1}
+          title={`Colour FX: ${COLOR_FX[channel.color_fx]}${channel.color === 0 ? " (off)" : ""} · double-click for off`}
+          onChange={(v) => mixerSet({ deck, color: Math.abs(v) < 0.02 ? 0 : Math.round(v * 100) / 100 })}
+          onReset={() => mixerSet({ deck, color: 0 })}
+        />
+        <select
+          className="color-fx"
+          value={channel.color_fx}
+          title="Colour FX for this channel"
+          onChange={(e) => mixerSet({ deck, color_fx: e.target.value as ColorFx })}
+        >
+          {(Object.keys(COLOR_FX) as ColorFx[]).map((fx) => (
+            <option key={fx} value={fx}>
+              {COLOR_FX[fx]}
+            </option>
+          ))}
+        </select>
       </div>
       <Fader
         className="channel-fader"
