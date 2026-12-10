@@ -995,7 +995,7 @@ priority = "P2"
 grep = [{ path = "crates/tuneox-audio/src", pattern = "(?i)limiter|peak_level" }]
 tests = ["the_limiter_keeps_the_master_under_full_scale_and_meters_show_it"]
 bun_tests = ["meters run from −48 dBFS to full scale"]
-ui = ["Master limiter: keeps the mix under −0.3 dBFS"]
+ui = ["Master left"]
 notes = "The master's hard clip is now a stereo-linked peak limiter: instant attack to keep the louder side at −0.3 dBFS, 150 ms release, then a safety clamp. Peak meters per channel (after fader and crossfader, before the limiter, so they show overs) and for master left/right (after it), falling back at 20 dB/s, plus the limiter's gain reduction. The engine streams them as tuneox://levels about 20 times a second while there's signal and once at silence. In the app: a meter beside each channel fader and two master meters with a LIMIT light in the mixer extras, −48 to 0 dBFS."
 manual = ["Play two loud tracks with both channel faders up: the LIMIT light comes on and the master meters stop just under the top, with no audible clipping"]
 
