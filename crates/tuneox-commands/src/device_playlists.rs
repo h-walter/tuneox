@@ -28,6 +28,11 @@ use crate::{Command, Context, Effect, Error, Result};
 /// place (tables the edit didn't touch keep their bytes) and writes it back.
 fn edit<T>(path: &str, f: impl FnOnce(&Path, &mut DeviceLibrary) -> Result<T>) -> Result<T> {
     let root = PathBuf::from(path);
+    if crate::export_usb::marked_broken(&root) {
+        return Err(Error::InvalidInput(format!(
+            "rekordbox marked the library on {path} as broken (it stopped while writing it), so it isn't edited in place. Export to the stick again (export_usb) to write a new one."
+        )));
+    }
     let file = root.join(REKORDBOX_DIR).join("export.pdb");
     let data = std::fs::read(&file).map_err(|_| {
         Error::InvalidInput(format!(

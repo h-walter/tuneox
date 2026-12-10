@@ -1358,8 +1358,8 @@ area = "USB"
 feature = "Filesystems: FAT32/FAT16/exFAT/HFS+ sticks detected; free-space check before export; broken-DB marker respected"
 rekordbox = "Filesystem names in export code; isEnoughDeviceAvailSize; brokenDBIndicatorFileExists"
 priority = "P1"
-tests = ["export_checks_free_space_first", "export_refuses_a_stick_marked_broken"]
-notes = "Free space is checked before anything is written (audio to copy plus 32 MB for databases and analysis). The broken-DB marker isn't respected yet: rekordbox 7.3 checks for it (brokenDBIndicatorFileExists), but the file's name hasn't been found."
+tests = ["export_checks_free_space_first", "a_stick_marked_broken_is_set_aside_and_rewritten"]
+notes = "Free space is checked before anything is written (audio to copy plus 32 MB for databases and analysis). Broken-DB marker (found 2026-12-11 in rekordbox 7.3's symbols and strings): rekordbox's crash handler writes PIONEER/rekordbox/brokendb (one space) when it stops while writing a stick; on its next start (startupDeviceDB -> removeBrokenDBIfExist) it moves that folder's database files to Broken/<name>_<YYYY-MM-DD>.<ext> and deletes the marker. TuneOx does the same when it exports to a marked stick (no replace_existing needed, nothing read from the broken library, the report warns; a dry run only says so), and refuses in-place playlist edits there."
 manual = ["Export to a FAT32 stick and an exFAT stick; both load on a CDJ-3000"]
 
 # ───────────────────────── Network ─────────────────────────
