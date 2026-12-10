@@ -81,6 +81,9 @@ pub struct ImportReport {
     /// My Tag columns and tags edited or deleted in TuneOx, left as TuneOx
     /// has them (with their tracks).
     pub kept_tuneox_my_tags: u64,
+    /// Related Tracks rule sets added (one already saved under the same
+    /// name is kept as it is).
+    pub related_rule_sets: u64,
     pub elapsed_ms: u64,
     /// The first few problems worth a human look.
     pub warnings: Vec<String>,
@@ -624,11 +627,33 @@ pub(crate) fn import_library(
         ));
     }
 
+    let mut rule_sets = Vec::new();
+    for rules in &rb.related_rules {
+        match crate::related::from_rekordbox(&rules.name, &rules.criteria) {
+            Some((set, dropped)) => {
+                if !dropped.is_empty() {
+                    report.warn(format!(
+                        "Related Tracks \"{}\": TuneOx has no {} condition; imported without it",
+                        set.name,
+                        dropped.join(" or ")
+                    ));
+                }
+                rule_sets.push(set);
+            }
+            None => report.warn(format!(
+                "Related Tracks \"{}\": no condition TuneOx can apply; not imported",
+                rules.name
+            )),
+        }
+    }
+
     if dry_run {
         drop(import);
+        report.related_rule_sets = rule_sets.len() as u64;
     } else {
         progress("saving", 0, 1);
         import.commit()?;
+        report.related_rule_sets = crate::related::add_imported(ctx, rule_sets)?;
     }
     report.elapsed_ms = started.elapsed().as_millis() as u64;
     Ok(report)
