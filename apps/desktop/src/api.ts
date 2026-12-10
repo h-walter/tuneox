@@ -355,6 +355,11 @@ export const api = {
     ),
   saveRelatedTracksRule: (ruleSet: RelatedRuleSet) =>
     run<{ rule_sets: RelatedRuleSet[] }>("save_related_tracks_rule", { rule_set: ruleSet }),
+  duplicateTracks: () =>
+    run<{ groups: DuplicateGroup[] }>("find_duplicate_tracks", {}).then((r) => r.groups),
+  duplicatePlaylists: () =>
+    run<{ groups: number[][] }>("find_duplicate_playlists", {}).then((r) => r.groups),
+  mergeDuplicateTracks: (groups: DuplicateGroup[]) => run<{ trashed: number }>("merge_duplicate_tracks", { groups }),
   missingFiles: () => run<{ missing: MissingFile[] }>("list_missing_files", {}).then((r) => r.missing),
   relocateTracks: (input: { moves?: { track_id: number; path: string }[]; from?: string; to?: string }) =>
     run<Relocated>("relocate_tracks", input),
@@ -379,6 +384,12 @@ export function onProgress(
 }
 
 /** A background job writing to a stick (an export, a sync). */
+/** Copies of one song (`find_duplicate_tracks`): the one to keep and the rest. */
+export interface DuplicateGroup {
+  keep: number;
+  others: number[];
+}
+
 /** A track whose file isn't where the library says (`list_missing_files`). */
 export interface MissingFile {
   track_id: number;

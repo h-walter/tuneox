@@ -13,6 +13,7 @@ import {
   type Progress,
   type UsbLibrary,
   type MissingFile,
+  type DuplicateGroup,
 } from "./api";
 import {
   ISSUE_COMMANDS,
@@ -47,6 +48,7 @@ import { describeBusy, stickName, useBusy } from "./busy";
 import { AiPanel } from "./components/AiPanel";
 import { ReviewDialog } from "./components/ReviewDialog";
 import { MissingFilesDialog } from "./components/MissingFilesDialog";
+import { DuplicatesDialog } from "./components/DuplicatesDialog";
 import { Splitter } from "./components/Splitter";
 import { ContextMenu, Dialog, Toasts, type MenuItem } from "./components/decks/Overlays";
 import { toast } from "./decks/toast";
@@ -116,6 +118,14 @@ export default function App() {
   // Tracks whose file isn't where the library says, checked on each load.
   const [missing, setMissing] = useState<MissingFile[]>([]);
   const [relocating, setRelocating] = useState(false);
+  // Duplicate tracks and playlists, checked on each load.
+  const [dupes, setDupes] = useState<{ tracks: DuplicateGroup[]; playlists: number[][] }>({ tracks: [], playlists: [] });
+  const [deduping, setDeduping] = useState(false);
+  const refreshDupes = () =>
+    Promise.all([api.duplicateTracks(), api.duplicatePlaylists()]).then(
+      ([tracks, playlists]) => setDupes({ tracks, playlists }),
+      () => {},
+    );
   const [aiOpen, setAiOpen] = useState(() => localStorage.getItem("ai-open") === "1");
   const refreshStaged = useCallback(async () => {
     const { change_sets } = await run<{ change_sets: unknown[] }>("list_change_sets", { status: "staged" });
@@ -145,6 +155,7 @@ export default function App() {
       refreshTrash();
       refreshHistory();
       api.missingFiles().then(setMissing, () => {});
+      refreshDupes();
       refreshMyTags();
       const next = new Map<number, TrackRow>();
       await loadAllTracks((page, loaded, total) => {
@@ -1460,6 +1471,11 @@ export default function App() {
                   Missing files ({missing.length})
                 </button>
               )}
+              {dupes.tracks.length + dupes.playlists.length > 0 && (
+                <button className="link-button review-button" onClick={() => setDeduping(true)}>
+                  Duplicates ({dupes.tracks.length + dupes.playlists.length})
+                </button>
+              )}
               {staged > 0 && (
                 <button className="link-button review-button" onClick={() => setReviewing(true)}>
                   Review changes ({staged})
@@ -1668,6 +1684,22 @@ export default function App() {
             toast(`Exported to ${stickName(path)} · ${report.tracks.toLocaleString()} tracks`);
             if (report.history_plays > 0 || report.cue_changes > 0) load(); // history, play counts, cues
           }}
+        />
+      )}
+      {deduping && (
+        <DuplicatesDialog
+          groups={dupes.tracks}
+          playlistGroups={dupes.playlists}
+          tracks={tracks}
+          playlists={playlists}
+          onMerged={(n) => {
+            toast(`Merged ${n} duplicate ${n === 1 ? "track" : "tracks"} (they're in the trash)`, {
+              label: "Undo",
+              run: () => run("undo", {}).then(load, toast),
+            });
+            load();
+          }}
+          onClose={() => setDeduping(false)}
         />
       )}
       {relocating && (

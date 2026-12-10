@@ -271,6 +271,8 @@ feature = "Find and merge duplicate files; find duplicate playlists"
 rekordbox = "SearchDuplicatedFile, DuplicatedFileMergeDialog, SearchDuplicatedPlaylist"
 priority = "P1"
 commands = ["find_duplicate_tracks", "merge_duplicate_tracks", "find_duplicate_playlists"]
+tests = ["duplicates_are_found_and_merged"]
+notes = "Duplicates: same artist and title (ignoring case and spacing), lengths within 3 s, so radio edits stay apart. The copy kept is lossless, then highest bitrate, most played, oldest. Merging moves playlist entries, history plays and My Tags to it, adds play counts, takes cues/grid/analysis if it has none, and trashes the rest (files stay; one undo step). Checked on every load; the toolbar shows 'Duplicates (n)'. Duplicate playlists are listed, not merged. Not matched by audio fingerprint."
 
 [[item]]
 id = "L07"

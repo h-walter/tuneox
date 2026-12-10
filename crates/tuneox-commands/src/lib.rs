@@ -15,6 +15,7 @@ mod cue_edit;
 mod decks;
 mod device_playlists;
 mod devices;
+mod duplicates;
 mod edit_tracks;
 mod export_usb;
 mod file_tags;
@@ -91,6 +92,7 @@ pub use devices::{
     ImportUsbTracksOutput, ListDevices, ListDevicesOutput, ReadUsbLibrary, ReadUsbLibraryOutput,
     UsbPlaylist,
 };
+pub use duplicates::{FindDuplicatePlaylists, FindDuplicateTracks, MergeDuplicateTracks};
 pub use edit_tracks::{UpdateTracks, UpdateTracksInput, UpdateTracksOutput};
 pub use export_usb::{
     ExportUsb, ExportUsbInput, ExportUsbOutput, SyncUsbSticks, SyncUsbSticksInput,
@@ -466,6 +468,9 @@ registry![
     AutoRelocate,
     BackupLibrary,
     RestoreLibrary,
+    FindDuplicateTracks,
+    MergeDuplicateTracks,
+    FindDuplicatePlaylists,
     CreateDevicePlaylist,
     RenameDevicePlaylist,
     MoveDevicePlaylist,
