@@ -449,6 +449,8 @@ pub(crate) fn mixer_state(settings: &MixerSettings) -> MixerState {
             kill_mid: c.kill[1],
             kill_high: c.kill[2],
             auto_gain_db: c.auto_gain_db,
+            color_fx: c.color_fx,
+            color: c.color,
         }
     };
     MixerState {
@@ -1291,9 +1293,11 @@ impl Engine {
             update.eq_mid,
             update.eq_high,
             update.auto_gain_db,
+            update.color,
         ]
         .iter()
         .any(Option::is_some)
+            || update.color_fx.is_some()
             || [update.kill_low, update.kill_mid, update.kill_high]
                 .iter()
                 .any(Option::is_some);
@@ -1308,6 +1312,7 @@ impl Engine {
             update.eq_mid,
             update.eq_high,
             update.auto_gain_db,
+            update.color,
             update.crossfader,
             update.master_volume,
         ];
@@ -1320,6 +1325,8 @@ impl Engine {
             eq: [update.eq_low, update.eq_mid, update.eq_high],
             kill: [update.kill_low, update.kill_mid, update.kill_high],
             auto_gain_db: update.auto_gain_db,
+            color_fx: update.color_fx,
+            color: update.color,
             crossfader: update.crossfader,
             master_volume: update.master_volume,
         }))?;
@@ -1351,6 +1358,9 @@ pub struct MixerSettingsUpdate {
     pub kill_mid: Option<bool>,
     pub kill_high: Option<bool>,
     pub auto_gain_db: Option<f32>,
+    /// The channel's Sound Colour FX, and its knob (−1…1, 0 = off).
+    pub color_fx: Option<crate::ColorFx>,
+    pub color: Option<f32>,
     pub crossfader: Option<f32>,
     pub master_volume: Option<f32>,
 }

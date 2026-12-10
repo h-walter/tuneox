@@ -876,6 +876,12 @@ pub struct MixerSetInput {
     pub kill_high: Option<bool>,
     /// Auto gain in dB (rekordbox's A-GAIN), −24 to +24.
     pub auto_gain_db: Option<f32>,
+    /// Sound Colour FX (filter, space, dub_echo, noise, crush), as fx_set_color.
+    #[serde(default)]
+    pub color_fx: Option<tuneox_audio::ColorFx>,
+    /// Colour knob, −1…1 (0 = off), as fx_set_color.
+    #[serde(default)]
+    pub color: Option<f32>,
     /// −1 = deck 1 only, 0 = both, 1 = deck 2 only.
     pub crossfader: Option<f32>,
     /// 0–1.
@@ -903,6 +909,8 @@ impl Command for MixerSet {
             kill_mid: input.kill_mid,
             kill_high: input.kill_high,
             auto_gain_db: input.auto_gain_db,
+            color_fx: input.color_fx,
+            color: input.color,
             crossfader: input.crossfader,
             master_volume: input.master_volume,
         };
@@ -919,6 +927,41 @@ impl Command for MixerSet {
             })?;
         }
         Ok(mixer)
+    }
+}
+
+pub struct FxSetColor;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FxSetColorInput {
+    /// The channel, 1 or 2.
+    pub deck: u8,
+    /// filter, space, dub_echo, noise or crush.
+    #[serde(default)]
+    pub fx: Option<tuneox_audio::ColorFx>,
+    /// The colour knob, −1…1: 0 is off; filter is a low-pass to the left and a
+    /// high-pass to the right; the others go darker left and brighter right.
+    #[serde(default)]
+    pub knob: Option<f32>,
+}
+
+impl Command for FxSetColor {
+    const NAME: &'static str = "fx_set_color";
+    const DESCRIPTION: &'static str = "Sets a channel's Sound Colour FX (filter, space, dub_echo, noise, crush) and/or its knob (−1…1, 0 = off), as a DJM mixer's COLOR knob. The dub echo follows the deck's tempo (¾ beat). Left out, a setting doesn't change.";
+    const EFFECT: Effect = Effect::Playback;
+    const PLAYER: bool = true;
+    type Input = FxSetColorInput;
+    type Output = MixerState;
+
+    fn run(ctx: &mut Context, input: FxSetColorInput) -> Result<MixerState> {
+        let deck = check_deck(input.deck)?;
+        Ok(ctx.engine()?.set_mixer(MixerSettingsUpdate {
+            deck: Some(deck),
+            color_fx: input.fx,
+            color: input.knob,
+            ..Default::default()
+        })?)
     }
 }
 
@@ -2279,7 +2322,7 @@ mod tests {
         }
         // Every deck, mixer, preview and player command runs on the player.
         for info in &catalog {
-            let player = ["deck_", "mixer_", "player_", "preview_"]
+            let player = ["deck_", "mixer_", "player_", "preview_", "fx_"]
                 .iter()
                 .any(|prefix| info.name.starts_with(prefix));
             assert_eq!(info.player, player, "{}", info.name);

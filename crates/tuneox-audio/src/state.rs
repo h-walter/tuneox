@@ -191,6 +191,11 @@ pub struct ChannelState {
     pub kill_high: bool,
     /// Per-track loudness trim in dB (rekordbox's A-GAIN).
     pub auto_gain_db: f32,
+    /// Sound Colour FX on this channel, and its knob: −1…1, 0 = off.
+    #[serde(default)]
+    pub color_fx: crate::ColorFx,
+    #[serde(default)]
+    pub color: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]

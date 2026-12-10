@@ -111,6 +111,9 @@ export interface DeckEvent extends DeckState {
   sent_at_ms: number;
 }
 
+/** A channel's Sound Colour FX. */
+export type ColorFx = "filter" | "space" | "dub_echo" | "noise" | "crush";
+
 export interface ChannelState {
   deck: DeckId;
   volume: number;
@@ -121,6 +124,9 @@ export interface ChannelState {
   kill_mid: boolean;
   kill_high: boolean;
   auto_gain_db: number;
+  color_fx: ColorFx;
+  /** The colour knob, −1…1; 0 is off. */
+  color: number;
 }
 
 export interface MixerState {
@@ -227,6 +233,8 @@ export function emptyMixer(): MixerState {
     kill_mid: false,
     kill_high: false,
     auto_gain_db: 0,
+    color_fx: "filter",
+    color: 0,
   });
   return { channels: [channel(1), channel(2)], crossfader: 0, master_volume: 1 };
 }

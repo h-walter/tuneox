@@ -166,6 +166,8 @@ pub struct MixerUpdate {
     /// low, mid, high kills.
     pub kill: [Option<bool>; 3],
     pub auto_gain_db: Option<f32>,
+    pub color_fx: Option<crate::ColorFx>,
+    pub color: Option<f32>,
     pub crossfader: Option<f32>,
     pub master_volume: Option<f32>,
 }
@@ -325,8 +327,10 @@ impl Core {
             lp[..n].fill(0.0);
             rp[..n].fill(0.0);
             self.preview.render(&mut lp[..n], &mut rp[..n], rate);
+            let bpm = |d: &Deck| d.original_bpm().map(|b| b * d.nominal_rate);
             self.mixer.process(
                 [(&l0[..n], &r0[..n]), (&l1[..n], &r1[..n])],
+                [bpm(&self.decks[0]), bpm(&self.decks[1])],
                 (&lp[..n], &rp[..n]),
                 &mut self.block[2 * start..2 * (start + n)],
             );
@@ -606,6 +610,12 @@ impl Core {
             }
             if let Some(db) = update.auto_gain_db {
                 channel.auto_gain_db = db.clamp(AUTO_GAIN_MIN_DB, AUTO_GAIN_MAX_DB);
+            }
+            if let Some(fx) = update.color_fx {
+                channel.color_fx = fx;
+            }
+            if let Some(knob) = update.color {
+                channel.color = knob.clamp(-1.0, 1.0);
             }
         }
         if let Some(x) = update.crossfader {

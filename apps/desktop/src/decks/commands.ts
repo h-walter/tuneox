@@ -5,6 +5,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { run } from "../api";
 import type { SaveFailure } from "./errors";
 import type {
+  ColorFx,
   Beat,
   BendDirection,
   ButtonAction,
@@ -32,6 +33,8 @@ export interface MixerInput {
   auto_gain_db?: number;
   crossfader?: number;
   master_volume?: number;
+  color_fx?: ColorFx;
+  color?: number;
 }
 
 const deck = (name: string) => (d: DeckId) => run<DeckState>(name, { deck: d });

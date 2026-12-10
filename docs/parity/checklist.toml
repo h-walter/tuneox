@@ -1024,6 +1024,10 @@ feature = "Sound Colour FX (filter, space, dub echo, noise, crush) per channel"
 rekordbox = "Colour FX"
 priority = "P2"
 commands = ["fx_set_color"]
+ui = ["Colour FX for this channel"]
+tests = ["centred_knob_leaves_the_signal_alone", "the_filter_cuts_lows_to_the_right_and_highs_to_the_left", "effects_add_to_or_change_the_sound", "the_dub_echo_repeats_three_quarters_of_a_beat_later", "a_channels_colour_fx_plays_between_eq_and_fader"]
+notes = "Five DJM-style Sound Colour FX per channel, between the EQ and the fader, each on one knob (−1…1, 0 = bypassed, faded in and out over 256 samples): FILTER (resonant low-pass left, high-pass right, exponential sweep), SPACE (Schroeder reverb, dark or bright send), DUB ECHO (¾ beat at the deck's tempo, darker or brighter repeats), NOISE (filtered white noise) and CRUSH (bit depth and sample-rate reduction). fx_set_color sets them, and mixer_set takes color_fx/color too. In the app: a COLOR knob and an FX picker under each channel's EQ in the mixer extras. Not checked by ear."
+manual = ["Play a track and sweep each colour FX's knob both ways: FILTER, SPACE, DUB ECHO (in time), NOISE and CRUSH sound right, and centring the knob gives the dry sound back without a click"]
 
 [[item]]
 id = "F03"

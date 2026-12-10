@@ -7,6 +7,8 @@
 
 use std::f64::consts::PI;
 
+use crate::fx::{ColorFx, ColorUnit};
+
 /// Low/mid crossover. A DJM-style isolator split; to be confirmed against
 /// rekordbox (research part A).
 const LOW_MID_HZ: f64 = 250.0;
@@ -64,6 +66,9 @@ pub(crate) struct ChannelSettings {
     pub kill: [bool; 3],
     /// Per-track loudness trim.
     pub auto_gain_db: f32,
+    /// The channel's Sound Colour FX and its knob (−1…1, 0 = off).
+    pub color_fx: ColorFx,
+    pub color: f32,
 }
 
 impl Default for ChannelSettings {
@@ -73,6 +78,8 @@ impl Default for ChannelSettings {
             eq_db: [0.0; 3],
             kill: [false; 3],
             auto_gain_db: 0.0,
+            color_fx: ColorFx::default(),
+            color: 0.0,
         }
     }
 }
@@ -229,11 +236,13 @@ struct Channel {
     /// 1 when the filters are in use, 0 when bypassed; ramps between.
     wet: f32,
     gain: f32,
+    color: ColorUnit,
 }
 
 impl Channel {
     fn new(sample_rate: f64) -> Self {
         Self {
+            color: ColorUnit::new(sample_rate as f32),
             filters: [Isolator::new(sample_rate); 2],
             bands: [1.0; 3],
             wet: 0.0,
@@ -250,6 +259,9 @@ pub(crate) struct Mixer {
     /// The limiter's current gain (1 = not limiting).
     limiter: f32,
     pub levels: Levels,
+    /// A channel's signal between the EQ and the fader (sized for the
+    /// largest block, so the audio thread doesn't allocate).
+    scratch: [Vec<f32>; 2],
 }
 
 impl Mixer {
@@ -262,6 +274,10 @@ impl Mixer {
             sample_rate: sample_rate as f32,
             limiter: 1.0,
             levels: Levels::default(),
+            scratch: [
+                vec![0.0; crate::core::MAX_BLOCK],
+                vec![0.0; crate::core::MAX_BLOCK],
+            ],
         };
         let xf = crossfader_gains(settings.crossfader);
         for (channel, xf) in mixer.channels.iter_mut().zip(xf) {
@@ -274,16 +290,19 @@ impl Mixer {
         self.sample_rate = sample_rate as f32;
         for channel in &mut self.channels {
             channel.filters = [Isolator::new(sample_rate); 2];
+            channel.color = ColorUnit::new(sample_rate as f32);
         }
     }
 
     /// Mixes the two decks' stereo signals into `out` (interleaved stereo).
     /// `decks[d]` is `(left, right)` for deck `d`, each `out.len() / 2` long.
     /// `bus` (the preview player, already at its own gain) joins after the
-    /// channels, before the master volume.
+    /// channels, before the master volume. `bpms` are the decks' tempos,
+    /// for effects that follow the beat.
     pub(crate) fn process(
         &mut self,
         decks: [(&[f32], &[f32]); 2],
+        bpms: [Option<f64>; 2],
         bus: (&[f32], &[f32]),
         out: &mut [f32],
     ) {
@@ -292,6 +311,9 @@ impl Mixer {
         let fall = 10f32.powf(-METER_FALL_DB_S * frames as f32 / self.sample_rate / 20.0);
         let floor = |x: f32| if x < 1e-4 { 0.0 } else { x };
         let mut peaks = [0f32; 2];
+        if self.scratch[0].len() < frames {
+            self.scratch = [vec![0.0; frames], vec![0.0; frames]];
+        }
         let xf = crossfader_gains(self.settings.crossfader);
         for (d, (left, right)) in decks.into_iter().enumerate() {
             let settings = self.settings.channels[d];
@@ -304,6 +326,7 @@ impl Mixer {
             let start_gain = channel.gain;
             let start_wet = channel.wet;
             let silent = start_gain == 0.0 && target_gain == 0.0;
+            let [sl, sr] = &mut self.scratch;
             for i in 0..frames {
                 let t = ((i + 1) as f32 / RAMP as f32).min(1.0);
                 let lerp = |a: f32, b: f32| a + (b - a) * t;
@@ -315,7 +338,6 @@ impl Mixer {
                     continue;
                 }
                 let wet = lerp(start_wet, target_wet);
-                let gain = lerp(start_gain, target_gain);
                 let (mut yl, mut yr) = (l, r);
                 if wet > 0.0 {
                     let mut el = 0.0;
@@ -328,9 +350,23 @@ impl Mixer {
                     yl = l + (el as f32 - l) * wet;
                     yr = r + (er as f32 - r) * wet;
                 }
-                out[2 * i] += yl * gain;
-                out[2 * i + 1] += yr * gain;
-                peaks[d] = peaks[d].max((yl * gain).abs()).max((yr * gain).abs());
+                sl[i] = yl;
+                sr[i] = yr;
+            }
+            channel.color.set_kind(settings.color_fx);
+            channel.color.knob = settings.color;
+            if !silent {
+                channel
+                    .color
+                    .process(&mut sl[..frames], &mut sr[..frames], bpms[d]);
+                for i in 0..frames {
+                    let t = ((i + 1) as f32 / RAMP as f32).min(1.0);
+                    let gain = start_gain + (target_gain - start_gain) * t;
+                    let (yl, yr) = (sl[i] * gain, sr[i] * gain);
+                    out[2 * i] += yl;
+                    out[2 * i + 1] += yr;
+                    peaks[d] = peaks[d].max(yl.abs()).max(yr.abs());
+                }
             }
             let done = frames >= RAMP;
             let reach = |a: f32, b: f32| {
@@ -398,10 +434,11 @@ mod tests {
         mixer.settings.crossfader = 0.0;
         mixer.process(
             [(&tone, &tone), (&tone, &tone)],
+            [None; 2],
             (&silence, &silence),
             &mut out,
         );
-        let peak = out.iter().fold(0f32, |m, x| m.max(x.abs()));
+        let peak = out.iter().fold(0f32, |m: f32, x: &f32| m.max(x.abs()));
         assert!(peak <= LIMIT + 1e-6, "{peak}");
         assert!(peak > 0.9, "{peak}");
         let levels = mixer.levels;
@@ -415,12 +452,43 @@ mod tests {
         for _ in 0..50 {
             mixer.process(
                 [(&silence, &silence), (&silence, &silence)],
+                [None; 2],
                 (&silence, &silence),
                 &mut out,
             );
         }
         assert_eq!(mixer.levels.limiter_db, 0.0);
         assert!(mixer.levels.master[0] < 0.1, "{:?}", mixer.levels);
+    }
+
+    #[test]
+    fn a_channels_colour_fx_plays_between_eq_and_fader() {
+        let mut mixer = Mixer::new(48_000.0);
+        let n = 1024;
+        let low: Vec<f32> = (0..n)
+            .map(|i| (2.0 * std::f32::consts::PI * 60.0 * i as f32 / 48_000.0).sin() * 0.5)
+            .collect();
+        let silence = vec![0.0; n];
+        let mut out = vec![0.0; 2 * n];
+        let mut run = |mixer: &mut Mixer| {
+            let mut total = 0.0;
+            for _ in 0..20 {
+                mixer.process(
+                    [(&low, &low), (&silence, &silence)],
+                    [None; 2],
+                    (&silence, &silence),
+                    &mut out,
+                );
+                total = out.iter().map(|x| x * x).sum::<f32>();
+            }
+            total
+        };
+        let dry = run(&mut mixer);
+        mixer.settings.channels[0].color = 0.9; // the filter, high-pass
+        let filtered = run(&mut mixer);
+        assert!(filtered < dry * 0.01, "{filtered} vs {dry}");
+        mixer.settings.channels[0].color = 0.0;
+        assert!((run(&mut mixer) - dry).abs() < dry * 0.01, "back to dry");
     }
 
     #[test]
