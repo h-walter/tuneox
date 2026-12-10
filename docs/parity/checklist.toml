@@ -261,6 +261,8 @@ feature = "Find missing files; relocate one, relocate by folder, auto-relocate"
 rekordbox = "MissingFileDialog, MissingFileTable::relocateSelectedFiles, DetailAutoRelocate"
 priority = "P1"
 commands = ["list_missing_files", "relocate_tracks", "auto_relocate"]
+tests = ["missing_files_are_found_and_relocated"]
+notes = "Checked on every library load; the toolbar shows 'Missing files (n)' when any are. Locate one file and the rest of its old folder follows if it moved to the same place; or search a folder, matching by file name (and size when several share a name). Tracks with more than one candidate are left to locate by hand."
 
 [[item]]
 id = "L06"

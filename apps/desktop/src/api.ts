@@ -355,6 +355,10 @@ export const api = {
     ),
   saveRelatedTracksRule: (ruleSet: RelatedRuleSet) =>
     run<{ rule_sets: RelatedRuleSet[] }>("save_related_tracks_rule", { rule_set: ruleSet }),
+  missingFiles: () => run<{ missing: MissingFile[] }>("list_missing_files", {}).then((r) => r.missing),
+  relocateTracks: (input: { moves?: { track_id: number; path: string }[]; from?: string; to?: string }) =>
+    run<Relocated>("relocate_tracks", input),
+  autoRelocate: (folders: string[]) => run<Relocated>("auto_relocate", { folders }),
   playerSettings: () => run<{ settings: PlayerSetting[] }>("get_player_settings", {}).then((r) => r.settings),
   setPlayerSettings: (settings: Record<string, string>) => run("set_player_settings", { settings }),
   exportUsb: (path: string, playlistIds: number[] | null, replaceExisting: boolean, newerPlayers: boolean) =>
@@ -375,6 +379,20 @@ export function onProgress(
 }
 
 /** A background job writing to a stick (an export, a sync). */
+/** A track whose file isn't where the library says (`list_missing_files`). */
+export interface MissingFile {
+  track_id: number;
+  path: string;
+  title: string;
+  artist: string | null;
+}
+
+export interface Relocated {
+  relocated: number[];
+  not_found: number;
+  ambiguous: number[];
+}
+
 /** A Related Tracks condition (`related_tracks`). */
 export type RelatedRule =
   | { field: "key"; compatible: boolean }
