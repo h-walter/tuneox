@@ -316,6 +316,7 @@ export const api = {
     run<{ tracks: Track[]; total: number }>("list_tracks", { offset, limit }),
   track: (id: number) => run<TrackDetails>("get_track", { id }),
   importRekordbox: () => run<ImportReport>("import_rekordbox", {}),
+  importRekordboxXml: (path: string) => run<ImportReport>("import_rekordbox_xml", { path }),
   devices: () => run<{ devices: Device[] }>("list_devices").then((r) => r.devices),
   usbLibrary: (path: string) => run<UsbLibrary>("read_usb_library", { path }),
   /** Adds stick tracks to the library (audio stays on the stick); returns library ids. */

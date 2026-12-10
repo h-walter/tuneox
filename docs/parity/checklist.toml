@@ -189,6 +189,8 @@ feature = "Import and export rekordbox XML (collection, playlists, cues, grids)"
 rekordbox = "File > Export Collection in xml format; Bridge setting 'Imported Library'"
 priority = "P1"
 commands = ["import_rekordbox_xml", "export_rekordbox_xml"]
+tests = ["imports_a_rekordbox_xml_collection", "reads_a_rekordbox_xml_collection"]
+notes = "Import done: tracks and tags, rating, colour, hot cues, memory cues and loops (colours matched to rekordbox's palette), beat grids from TEMPO markers, and the playlist tree (by track ID or location). Goes through the master.db import, so re-imports update, tracks already in TuneOx merge by path, and TuneOx cue edits are kept. Export not yet."
 
 [[item]]
 id = "M07"

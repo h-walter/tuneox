@@ -519,3 +519,82 @@ fn reimport_keeps_my_tags_edited_or_deleted_in_tuneox() {
     assert_eq!(names, ["Situation", "Warm Up", "Peak"]);
     assert!(ctx.library.my_tag_tracks(peak).unwrap().is_empty());
 }
+
+#[test]
+fn imports_a_rekordbox_xml_collection() {
+    use serde_json::json;
+    let tmp = tempfile::tempdir().unwrap();
+    let xml = tmp.path().join("collection.xml");
+    std::fs::write(
+        &xml,
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<DJ_PLAYLISTS Version="1.0.0">
+  <COLLECTION Entries="2">
+    <TRACK TrackID="1" Name="One" Artist="A" TotalTime="10" AverageBpm="120" Location="file://localhost/music/one.mp3">
+      <TEMPO Inizio="0" Bpm="120" Metro="4/4" Battito="1"/>
+      <POSITION_MARK Name="in" Type="0" Start="2" Num="0"/>
+      <POSITION_MARK Type="0" Start="4" Num="-1"/>
+    </TRACK>
+    <TRACK TrackID="2" Name="Two" Location="file://localhost/music/two%20b.mp3"/>
+  </COLLECTION>
+  <PLAYLISTS>
+    <NODE Type="0" Name="ROOT"><NODE Type="0" Name="Sets"><NODE Type="1" Name="Set" KeyType="0">
+      <TRACK Key="2"/><TRACK Key="1"/>
+    </NODE></NODE></NODE>
+  </PLAYLISTS>
+</DJ_PLAYLISTS>"#,
+    )
+    .unwrap();
+    let mut ctx = Context::new(tuneox_library::Library::open_in_memory().unwrap(), None);
+    let report = crate::run_json(&mut ctx, "import_rekordbox_xml", json!({ "path": xml })).unwrap();
+    assert_eq!(report["tracks"]["created"], 2, "{report}");
+    assert_eq!(
+        (
+            report["cues"].as_u64(),
+            report["beat_grids"].as_u64(),
+            report["playlists"]["created"].as_u64()
+        ),
+        (Some(2), Some(1), Some(2))
+    );
+    assert_eq!(report["stale_beat_grids"], 0);
+
+    let one = ctx
+        .library
+        .track_by_path("/music/one.mp3")
+        .unwrap()
+        .unwrap();
+    let two = ctx
+        .library
+        .track_by_path("/music/two b.mp3")
+        .unwrap()
+        .unwrap();
+    assert_eq!(ctx.library.beat_grid(one).unwrap().unwrap().beats.len(), 20);
+    let set = ctx
+        .library
+        .playlists()
+        .unwrap()
+        .into_iter()
+        .find(|p| p.name == "Set")
+        .unwrap();
+    assert!(set.parent_id.is_some());
+    assert_eq!(ctx.library.playlist_tracks(set.id).unwrap(), [two, one]);
+
+    // Again: updated, not duplicated.
+    let again = crate::run_json(&mut ctx, "import_rekordbox_xml", json!({ "path": xml })).unwrap();
+    assert_eq!(
+        (
+            again["tracks"]["created"].as_u64(),
+            again["tracks"]["updated"].as_u64()
+        ),
+        (Some(0), Some(2))
+    );
+    assert_eq!(ctx.library.playlists().unwrap().len(), 2);
+    assert!(
+        crate::run_json(
+            &mut ctx,
+            "import_rekordbox_xml",
+            json!({ "path": tmp.path().join("nope.xml") })
+        )
+        .is_err()
+    );
+}
