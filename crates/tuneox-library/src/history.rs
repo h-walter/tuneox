@@ -44,6 +44,23 @@ impl Library {
     /// than added again. Matched tracks' play counts go up by the new plays.
     /// Returns how many plays were new.
     pub fn add_history(&self, source: &str, name: &str, plays: &[Played]) -> Result<u32> {
+        self.history_plays(source, name, plays, true)
+    }
+
+    /// Like [`Library::add_history`] but leaves play counts alone: for
+    /// histories imported with the play counts they're already part of
+    /// (rekordbox's `DJPlayCount`).
+    pub fn import_history(&self, source: &str, name: &str, plays: &[Played]) -> Result<u32> {
+        self.history_plays(source, name, plays, false)
+    }
+
+    fn history_plays(
+        &self,
+        source: &str,
+        name: &str,
+        plays: &[Played],
+        count: bool,
+    ) -> Result<u32> {
         let tx = self.conn.unchecked_transaction()?;
         let last: Option<i64> = tx
             .query_row(
@@ -93,7 +110,7 @@ impl Library {
                  VALUES (?1, ?2, ?3, ?4, ?5)",
                 params![id, position as i64, track, p.title, p.artist],
             )?;
-            if let Some(track) = track {
+            if let Some(track) = track.filter(|_| count) {
                 tx.execute(
                     "UPDATE track SET play_count = play_count + 1 WHERE id = ?1",
                     [track],

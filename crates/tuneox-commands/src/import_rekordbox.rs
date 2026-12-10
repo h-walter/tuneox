@@ -6,8 +6,8 @@ use std::time::Instant;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use tuneox_core::{BeatGrid, PlaylistKind, TrackId};
-use tuneox_library::{MyTagUpsert, PlaylistUpsert};
+use tuneox_core::{BeatGrid, PlaylistKind, TrackId, TrackInfo};
+use tuneox_library::{MyTagUpsert, Played, PlaylistUpsert};
 use tuneox_pioneer::anlz::AnlzFile;
 use tuneox_pioneer::masterdb::{self, MasterDb, RbPlaylist};
 
@@ -84,6 +84,10 @@ pub struct ImportReport {
     /// Related Tracks rule sets added (one already saved under the same
     /// name is kept as it is).
     pub related_rule_sets: u64,
+    /// History sessions with plays not imported before, and those plays.
+    /// Play counts aren't raised: rekordbox's already include them.
+    pub history_sessions: u64,
+    pub history_plays: u64,
     pub elapsed_ms: u64,
     /// The first few problems worth a human look.
     pub warnings: Vec<String>,
@@ -647,13 +651,44 @@ pub(crate) fn import_library(
         }
     }
 
+    // History sessions, as the plays rekordbox recorded: matched to the
+    // imported tracks by title and file size.
+    let by_id: HashMap<&str, &TrackInfo> =
+        rb.tracks.iter().map(|t| (t.id.as_str(), &t.info)).collect();
+    let histories: Vec<(&str, Vec<Played>)> = rb
+        .histories
+        .iter()
+        .map(|h| {
+            let plays = h
+                .track_ids
+                .iter()
+                .filter_map(|id| by_id.get(id.as_str()))
+                .map(|t| Played {
+                    title: t.title.clone(),
+                    artist: t.artist.clone().unwrap_or_default(),
+                    file_size: t.file_size.unwrap_or(0),
+                })
+                .collect();
+            (h.name.as_str(), plays)
+        })
+        .collect();
+
     if dry_run {
         drop(import);
         report.related_rule_sets = rule_sets.len() as u64;
+        report.history_sessions = histories.len() as u64;
+        report.history_plays = histories.iter().map(|(_, p)| p.len() as u64).sum();
     } else {
         progress("saving", 0, 1);
         import.commit()?;
         report.related_rule_sets = crate::related::add_imported(ctx, rule_sets)?;
+        for (name, plays) in &histories {
+            let new = ctx.library.import_history("rekordbox", name, plays)?;
+            if new > 0 {
+                report.history_sessions += 1;
+                report.history_plays += new as u64;
+            }
+        }
     }
     report.elapsed_ms = started.elapsed().as_millis() as u64;
     Ok(report)
