@@ -57,6 +57,10 @@ pub(crate) struct Selection {
     pub library: String,
     /// The library's playlists that were exported; `None` for all of them.
     pub playlist_ids: Option<Vec<PlaylistId>>,
+    /// Playlists deleted from the stick in TuneOx: kept off it, unless an
+    /// export chooses one again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub excluded: Vec<PlaylistId>,
     pub newer_players: bool,
 }
 
