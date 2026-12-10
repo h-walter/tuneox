@@ -126,6 +126,42 @@ impl Command for ImportRekordbox {
     }
 }
 
+pub struct ImportRekordboxXml;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ImportRekordboxXmlInput {
+    /// A rekordbox XML collection (File > Export Collection in xml format).
+    pub path: PathBuf,
+    /// Report what would be imported without changing the TuneOx library.
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+impl Command for ImportRekordboxXml {
+    const NAME: &'static str = "import_rekordbox_xml";
+    const DESCRIPTION: &'static str = "Imports a rekordbox XML collection (File > Export Collection in xml format, or one converted from Traktor or Serato): tracks with their tags, hot cues, memory cues and loops, beat grids from the tempo markers, and the playlist tree. Tracks already in TuneOx (by file path) are updated, not duplicated; cues edited in TuneOx are kept. Use dry_run to preview.";
+    const EFFECT: Effect = Effect::Edit;
+    type Input = ImportRekordboxXmlInput;
+    type Output = ImportReport;
+
+    fn run(ctx: &mut Context, input: ImportRekordboxXmlInput) -> Result<ImportReport> {
+        let started = Instant::now();
+        ctx.progress("reading rekordbox XML", 0, 1);
+        let text = std::fs::read_to_string(&input.path)
+            .map_err(|e| Error::InvalidInput(format!("{}: {e}", input.path.display())))?;
+        let xml = tuneox_pioneer::xml::read(&text)
+            .map_err(|e| Error::InvalidInput(format!("{}: {e}", input.path.display())))?;
+        import_library(
+            ctx,
+            xml.library,
+            Analysis::Grids(xml.grids),
+            input.dry_run,
+            started,
+        )
+    }
+}
+
 /// Copies `master.db` and its write-ahead log into a new temporary folder.
 /// rekordbox keeps the database in WAL mode while it runs, so recent changes
 /// may be only in `master.db-wal`; copying the main file alone misses them.
@@ -173,6 +209,24 @@ pub(crate) fn import(
     let started = Instant::now();
     ctx.progress("reading rekordbox library", 0, 1);
     let rb = master.read_library()?;
+    import_library(ctx, rb, Analysis::Share(share_dir), dry_run, started)
+}
+
+/// Where tracks' beat grids come from.
+pub(crate) enum Analysis<'a> {
+    /// rekordbox's analysis files, under its `share` folder.
+    Share(&'a Path),
+    /// Already read, by rekordbox track ID (an XML collection's tempo markers).
+    Grids(HashMap<String, BeatGrid>),
+}
+
+pub(crate) fn import_library(
+    ctx: &mut Context,
+    rb: masterdb::RekordboxLibrary,
+    mut source: Analysis,
+    dry_run: bool,
+    started: Instant,
+) -> Result<ImportReport> {
     let mut report = ImportReport {
         dry_run,
         rekordbox_library_id: rb.library_id.clone(),
@@ -189,6 +243,13 @@ pub(crate) fn import(
         if !Path::new(&track.info.path).exists() {
             report.missing_audio_files += 1;
         }
+        let share_dir = match &mut source {
+            Analysis::Share(dir) => *dir,
+            Analysis::Grids(grids) => {
+                analysis.push((None, grids.remove(&track.id)));
+                continue;
+            }
+        };
         let Some(relative) = &track.analysis_path else {
             analysis.push((None, None));
             continue;
@@ -270,7 +331,10 @@ pub(crate) fn import(
         if let Some(grid) = grid {
             import.set_beat_grid(upserted.id, grid)?;
             report.beat_grids += 1;
-        } else if !upserted.created && import.mark_grid_stale(upserted.id)? {
+        } else if !upserted.created
+            && matches!(source, Analysis::Share(_))
+            && import.mark_grid_stale(upserted.id)?
+        {
             report.stale_beat_grids += 1;
             report.warn(format!(
                 "\"{}\": rekordbox's analysis is gone, so its old beat grid is kept but marked stale; re-analyse it in rekordbox",

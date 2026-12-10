@@ -905,6 +905,14 @@ export default function App() {
   const [dropping, setDropping] = useState(false);
   const [addMenu, setAddMenu] = useState<{ x: number; y: number } | null>(null);
   const [backupMenu, setBackupMenu] = useState<{ x: number; y: number } | null>(null);
+  const [importMenu, setImportMenu] = useState<{ x: number; y: number } | null>(null);
+  const pickXml = async () => {
+    const picked = await openDialog({
+      title: "Import a rekordbox XML collection",
+      filters: [{ name: "rekordbox XML", extensions: ["xml"] }],
+    });
+    if (typeof picked === "string") runImport(picked);
+  };
   /** A backup picked to restore, waiting for the user to confirm. */
   const [restoring, setRestoring] = useState<string | null>(null);
   // One automatic backup a day, kept for a week.
@@ -986,11 +994,12 @@ export default function App() {
     };
   }, [addMusic]);
 
-  const runImport = async () => {
+  /** Imports rekordbox's own library, or with `xml` a rekordbox XML collection. */
+  const runImport = async (xml?: string) => {
     setImporting("starting");
     setError(null);
     try {
-      setLastImport(await api.importRekordbox());
+      setLastImport(await (xml ? api.importRekordboxXml(xml) : api.importRekordbox()));
       await load();
     } catch (e) {
       setError(String(e));
@@ -1440,9 +1449,12 @@ export default function App() {
               </button>
               <button
                 className="icon-button"
-                data-tip={importing ? progressLabel(importing) : "Import from rekordbox"}
+                data-tip={importing ? progressLabel(importing) : "Import from rekordbox…"}
                 aria-label="Import from rekordbox"
-                onClick={runImport}
+                onClick={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  setImportMenu({ x: rect.left, y: rect.top - 70 });
+                }}
                 disabled={importing !== null}
               >
                 <ImportIcon />
@@ -1487,7 +1499,7 @@ export default function App() {
         <Splitter name="sidebar-w" axis="x" resizes="before" min={160} max={480} />
         <main className="main">
           {empty ? (
-            <Welcome importing={importing} onImport={runImport} onAddMusic={pickMusic} />
+            <Welcome importing={importing} onImport={() => runImport()} onAddMusic={pickMusic} />
           ) : (
             <>
               <div className="view-title">
@@ -1595,6 +1607,17 @@ export default function App() {
           items={[
             { label: "Choose files…", onSelect: () => pickMusic(false) },
             { label: "Choose a folder (adds everything in it)…", onSelect: () => pickMusic(true) },
+          ]}
+        />
+      )}
+      {importMenu && (
+        <ContextMenu
+          x={importMenu.x}
+          y={importMenu.y}
+          onClose={() => setImportMenu(null)}
+          items={[
+            { label: "rekordbox library on this Mac", onSelect: () => runImport() },
+            { label: "rekordbox XML file…", onSelect: pickXml },
           ]}
         />
       )}
