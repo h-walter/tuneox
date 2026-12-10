@@ -1222,8 +1222,8 @@ feature = "ANLZ files per track (.DAT/.EXT/.2EX): grid, waveforms, cues, phrases
 rekordbox = "PPTH PVBR PQTZ PWAV PWV2 PCOB / PWV3–7 PCO2 PSSI / PWVC PVDI"
 priority = "P1"
 tests = ["writes_anlz_files_our_reader_reads_back", "rewrites_the_audio_path", "cues_written_back_match_rekordbox_byte_for_byte", "cue_changes_made_on_a_player_come_home"]
-manual = ["Cues and waveforms on a CDJ-3000 match rekordbox's export of the same track"]
-notes = "Export copies rekordbox's analysis files with the audio path (PPTH) rewritten; checked byte-identical otherwise on 45 files from WALTER. The library's cues are written into them, in place of rekordbox's. With their own cues written back, 4,135 rekordbox 7 files came out byte-identical (set TUNEOX_ANLZ_DIR to a USBANLZ folder to run that test). Files from an older rekordbox store cues newest first with padded entries, so they differ. Tracks rekordbox never analysed get no analysis files."
+manual = ["Cues and waveforms on a CDJ-3000 match rekordbox's export of the same track", "Cues set in TuneOx show on an XDJ-RX3 after export (done 2026-12-10: Air Race, hot cues A and B)"]
+notes = "Export copies rekordbox's analysis files with the audio path (PPTH) rewritten; checked byte-identical otherwise on 45 files from WALTER. The library's cues are written into them, in place of rekordbox's. With their own cues written back, 4,135 rekordbox 7 files came out byte-identical (set TUNEOX_ANLZ_DIR to a USBANLZ folder to run that test). Files from an older rekordbox store cues newest first with padded entries, so they differ. Checked on an XDJ-RX3 (firmware 1.19) 2026-12-10: library cues written by export show in the right places with the right pad colours. Tracks rekordbox never analysed get no analysis files."
 
 [[item]]
 id = "U04"
