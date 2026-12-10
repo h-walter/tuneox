@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 use tuneox_library::Library;
 
-use crate::{Context, Progress};
+use crate::{Command, Context, Progress};
 
 pub type ProgressFn = Box<dyn FnMut(&Progress) + Send>;
 
@@ -84,7 +84,13 @@ fn connection(stream: UnixStream, handler: &Handler) -> io::Result<()> {
                         &json!({ "progress": { "stage": p.stage, "done": p.done, "total": p.total } }),
                     );
                 });
-                match handler(&name, input, progress) {
+                // Answered here: a long poll mustn't hold the app's library lock.
+                let out = if name == crate::SubscribeEvents::NAME {
+                    crate::events::run_json(input)
+                } else {
+                    handler(&name, input, progress)
+                };
+                match out {
                     Ok(output) => json!({ "ok": output }),
                     Err(e) => json!({ "error": e }),
                 }
@@ -256,5 +262,82 @@ mod tests {
             Err(RemoteError::NotRunning)
         ));
         cli.run("library_summary", json!({}), noop()).unwrap();
+    }
+
+    #[test]
+    fn subscribers_hear_changes_made_through_the_app() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("library.db");
+        let app = Arc::new(Mutex::new(Context::new(
+            Library::open(&path).unwrap(),
+            None,
+        )));
+        // The app's handler holds the library lock while it runs a command,
+        // as the desktop does: a waiting subscriber mustn't block others.
+        let handler: Arc<Handler> =
+            Arc::new(move |name, input, progress| app.lock().unwrap().run(name, input, progress));
+        serve(&path, handler).unwrap();
+        let noop = || -> ProgressFn { Box::new(|_| {}) };
+
+        let start = call(&path, "subscribe_events", json!({}), noop()).unwrap();
+        assert_eq!(start["events"], json!([]));
+        let cursor = start["cursor"].as_u64().unwrap();
+
+        // A client polls with each returned cursor until it hears the change
+        // (other tests in this process publish too).
+        let watcher_path = path.clone();
+        let watcher = std::thread::spawn(move || {
+            let mut since = cursor;
+            let mut heard = Vec::new();
+            while !heard.iter().any(|c| c == "create_playlist") {
+                let got = call(
+                    &watcher_path,
+                    "subscribe_events",
+                    json!({ "since": since, "wait_ms": 10_000 }),
+                    Box::new(|_| {}),
+                )
+                .unwrap();
+                assert_eq!(got["missed"], false);
+                since = got["cursor"].as_u64().unwrap();
+                heard.extend(
+                    got["events"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|e| e["command"].as_str().unwrap().to_string()),
+                );
+            }
+            (heard, since)
+        });
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let started = std::time::Instant::now();
+        // Reads aren't reported, and run while the subscriber waits.
+        call(&path, "library_summary", json!({}), noop()).unwrap();
+        call(
+            &path,
+            "create_playlist",
+            json!({ "name": "Watched" }),
+            noop(),
+        )
+        .unwrap();
+        let (heard, next) = watcher.join().unwrap();
+        assert!(
+            started.elapsed().as_secs() < 5,
+            "the subscriber was answered when the change came"
+        );
+        assert!(!heard.iter().any(|c| c == "library_summary"), "{heard:?}");
+
+        // A cursor ahead of the log (the app restarted since) answers at once.
+        let quiet = call(
+            &path,
+            "subscribe_events",
+            json!({ "since": next + 10_000, "wait_ms": 50 }),
+            noop(),
+        )
+        .unwrap();
+        assert_eq!(
+            quiet["missed"], true,
+            "a cursor from before a restart says so at once"
+        );
     }
 }
