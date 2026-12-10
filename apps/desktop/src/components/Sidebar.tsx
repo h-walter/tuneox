@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Device, HistorySession, Playlist, UsbLibrary, UsbPlaylist } from "../api";
+import type { Device, HistorySession, MyTag, Playlist, UsbLibrary, UsbPlaylist } from "../api";
 import { clickSelection } from "../model";
 import { ContextMenu, Dialog, type MenuItem } from "./decks/Overlays";
 
@@ -10,6 +10,8 @@ export type View =
   | { kind: "trash" }
   /** A play history session brought home from a stick. */
   | { kind: "history"; id: number }
+  /** The collection tracks with a My Tag. */
+  | { kind: "my_tag"; id: number }
   /** A USB stick: all its tracks (playlist null), one of its playlists, or a play history. */
   | { kind: "device"; path: string; playlist: number | null; history?: boolean };
 
@@ -47,6 +49,7 @@ interface Props {
   trackCount: number;
   trashCount: number;
   histories: HistorySession[];
+  myTags: MyTag[];
   devices: Device[];
   /** The open stick's contents, once read. */
   usb: { path: string; library: UsbLibrary } | null;
@@ -66,6 +69,7 @@ export function Sidebar({
   trackCount,
   trashCount,
   histories,
+  myTags,
   devices,
   usb,
   view,
@@ -407,6 +411,7 @@ export function Sidebar({
                 Drop tracks here for a new playlist
               </div>
             )}
+            {myTags.length > 0 && <MyTagTree tags={myTags} view={view} onSelect={onSelect} />}
             {histories.length > 0 && <HistoryTree histories={histories} view={view} onSelect={onSelect} />}
           </>
         )}
@@ -605,6 +610,64 @@ function deviceMenuItems(d: Device, p: UsbPlaylist | null, ask: (a: DeviceAsk) =
     items.push({ label: "Newer players won't see edits (this build can't write OneLibrary)", disabled: true, onSelect: () => {} });
   }
   return items;
+}
+
+/** My Tags from rekordbox: each column a folder of its tags; closed until opened. */
+function MyTagTree({ tags, view, onSelect }: { tags: MyTag[]; view: View; onSelect: (view: View) => void }) {
+  const [open, setOpen] = useState<Set<number | "root">>(new Set());
+  const toggle = (id: number | "root") =>
+    setOpen((o) => {
+      const next = new Set(o);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  const folder = (id: number | "root", name: string, depth: number, title?: string) => (
+    <button className="tree-item" style={{ paddingLeft: 26 + 14 * depth }} title={title} onClick={() => toggle(id)}>
+      <span className="tree-icon" aria-hidden>
+        {open.has(id) ? "▾" : "▸"}
+      </span>
+      <span className="tree-name">{name}</span>
+    </button>
+  );
+  return (
+    <ul className="tree">
+      <li>
+        {folder("root", "My Tags", 0, "Tags from rekordbox's My Tag columns")}
+        {open.has("root") && (
+          <ul>
+            {tags
+              .filter((c) => c.parent_id === null)
+              .map((column) => (
+                <li key={column.id}>
+                  {folder(column.id, column.name, 1)}
+                  {open.has(column.id) && (
+                    <ul>
+                      {tags
+                        .filter((t) => t.parent_id === column.id)
+                        .map((t) => (
+                          <li key={t.id}>
+                            <button
+                              className={`tree-item${view.kind === "my_tag" && view.id === t.id ? " selected" : ""}`}
+                              style={{ paddingLeft: 54 }}
+                              onClick={() => onSelect({ kind: "my_tag", id: t.id })}
+                            >
+                              <span className="tree-icon" aria-hidden>
+                                #
+                              </span>
+                              <span className="tree-name">{t.name}</span>
+                              <span className="tree-count">{t.tracks}</span>
+                            </button>
+                          </li>
+                        ))}
+                    </ul>
+                  )}
+                </li>
+              ))}
+          </ul>
+        )}
+      </li>
+    </ul>
+  );
 }
 
 /** Play history brought home from sticks, newest first; closed until opened. */

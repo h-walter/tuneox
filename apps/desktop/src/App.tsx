@@ -8,6 +8,7 @@ import {
   run,
   type Device,
   type HistorySession,
+  type MyTag,
   type ImportReport,
   type Playlist,
   type Progress,
@@ -128,6 +129,8 @@ export default function App() {
   const refreshTrash = useCallback(async () => setTrash((await api.listTrash()).map(toRow)), []);
   const [histories, setHistories] = useState<HistorySession[]>([]);
   const refreshHistory = useCallback(async () => setHistories(await api.listHistory()), []);
+  const [myTags, setMyTags] = useState<MyTag[]>([]);
+  const refreshMyTags = useCallback(async () => setMyTags(await api.listMyTags()), []);
 
   const load = useCallback(async () => {
     setLoading({ loaded: 0, total: 0 });
@@ -135,6 +138,7 @@ export default function App() {
       setPlaylists(await api.playlists());
       refreshTrash();
       refreshHistory();
+      refreshMyTags();
       const next = new Map<number, TrackRow>();
       await loadAllTracks((page, loaded, total) => {
         for (const track of page) next.set(track.id, toRow(track));
@@ -146,7 +150,7 @@ export default function App() {
       setError(String(e));
       setLoading(null);
     }
-  }, [refreshTrash, refreshHistory]);
+  }, [refreshTrash, refreshHistory, refreshMyTags]);
 
   useEffect(() => {
     load();
@@ -237,15 +241,20 @@ export default function App() {
     };
   }, [load, refreshStaged]);
 
-  // Playlist and history contents come from the core; everything else is local.
+  // Playlist, history and My Tag contents come from the core; everything else is local.
   useEffect(() => {
-    if (view.kind !== "playlist" && view.kind !== "history") {
+    if (view.kind !== "playlist" && view.kind !== "history" && view.kind !== "my_tag") {
       setPlaylistIds(null);
       return;
     }
     let current = true;
     setPlaylistIds(null);
-    (view.kind === "playlist" ? api.playlistTrackIds(view.id) : api.historyTrackIds(view.id))
+    (view.kind === "playlist"
+      ? api.playlistTrackIds(view.id)
+      : view.kind === "history"
+        ? api.historyTrackIds(view.id)
+        : api.myTagTrackIds(view.id)
+    )
       .then((ids) => current && setPlaylistIds(ids))
       .catch((e) => current && setError(String(e)));
     return () => {
@@ -672,7 +681,7 @@ export default function App() {
       });
     }
     if (view.kind === "trash") return trash.map((row, i) => ({ row, position: i + 1 }));
-    if (view.kind === "playlist" || view.kind === "history") {
+    if (view.kind === "playlist" || view.kind === "history" || view.kind === "my_tag") {
       return (playlistIds ?? []).flatMap((id, i) => {
         const row = tracks.get(id);
         return row ? [{ row, position: i + 1 }] : [];
@@ -714,7 +723,7 @@ export default function App() {
   }, [base, deferredQuery, sort]);
 
   const viewKey =
-    view.kind === "playlist" || view.kind === "history"
+    view.kind === "playlist" || view.kind === "history" || view.kind === "my_tag"
       ? `${view.kind}:${view.id}`
       : view.kind === "device"
         ? `device:${view.path}:${view.history ? "h" : ""}${view.playlist}`
@@ -945,7 +954,13 @@ export default function App() {
                 const h = histories.find((x) => x.id === view.id);
                 return h ? `History › ${historyName(h)}` : "History";
               })()
-            : "All tracks";
+            : view.kind === "my_tag"
+              ? (() => {
+                  const tag = myTags.find((t) => t.id === view.id);
+                  const column = myTags.find((t) => t.id === tag?.parent_id);
+                  return tag ? `${column ? `${column.name} › ` : ""}${tag.name}` : "My Tag";
+                })()
+              : "All tracks";
   const empty = loading === null && tracks.size === 0 && view.kind === "collection";
   // What the AI panel's agent is told the user is looking at.
   const aiContext = () => {
@@ -1244,6 +1259,7 @@ export default function App() {
           trackCount={tracks.size}
           trashCount={trash.length}
           histories={histories}
+          myTags={myTags}
           devices={devices}
           usb={usb}
           view={view}

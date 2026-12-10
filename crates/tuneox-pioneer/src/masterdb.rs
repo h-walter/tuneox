@@ -38,6 +38,20 @@ pub struct RekordboxLibrary {
     pub tracks: Vec<RbTrack>,
     pub playlists: Vec<RbPlaylist>,
     pub cues: Vec<RbCue>,
+    /// My Tag columns and tags.
+    pub my_tags: Vec<RbMyTag>,
+}
+
+/// A My Tag column (`parent_id` `None`) or a tag in one.
+#[derive(Debug, Clone)]
+pub struct RbMyTag {
+    pub id: String,
+    pub parent_id: Option<String>,
+    pub name: String,
+    /// Order among siblings.
+    pub seq: i64,
+    /// Track IDs with this tag.
+    pub track_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -116,6 +130,7 @@ impl MasterDb {
             tracks: self.tracks()?,
             playlists: self.playlists()?,
             cues: self.cues()?,
+            my_tags: self.my_tags()?,
         })
     }
 
@@ -172,6 +187,36 @@ impl MasterDb {
                 id: text(r, 0).unwrap_or_default(),
                 info,
                 analysis_path: text(r, 23),
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// `djmdMyTag` (Attribute 1 is a column, under `root`) and
+    /// `djmdSongMyTag`.
+    fn my_tags(&self) -> Result<Vec<RbMyTag>> {
+        let mut members: HashMap<String, Vec<String>> = HashMap::new();
+        let mut stmt = self.conn.prepare(
+            "SELECT MyTagID, ContentID FROM djmdSongMyTag
+             WHERE rb_local_deleted = 0 ORDER BY MyTagID, TrackNo",
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            if let (Some(tag), Some(track)) = (text(r, 0), text(r, 1)) {
+                members.entry(tag).or_default().push(track);
+            }
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT ID, ParentID, Name, Seq, Attribute FROM djmdMyTag WHERE rb_local_deleted = 0",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            let id = text(r, 0).unwrap_or_default();
+            Ok(RbMyTag {
+                track_ids: members.remove(&id).unwrap_or_default(),
+                parent_id: text(r, 1).filter(|p| p != "root" && int(r, 4) != Some(1)),
+                name: text(r, 2).unwrap_or_default(),
+                seq: int(r, 3).unwrap_or(0),
+                id,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)

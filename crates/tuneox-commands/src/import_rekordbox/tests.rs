@@ -35,6 +35,10 @@ CREATE TABLE djmdCue (ContentID VARCHAR, Kind INTEGER, InMsec INTEGER, OutMsec I
     ColorTableIndex INTEGER, Comment VARCHAR, rb_local_deleted INTEGER, ActiveLoop INTEGER);
 CREATE TABLE djmdMixerParam (ContentID VARCHAR, GainHigh INTEGER, GainLow INTEGER,
     rb_local_deleted INTEGER);
+CREATE TABLE djmdMyTag (ID VARCHAR, Seq INTEGER, Name VARCHAR, Attribute INTEGER,
+    ParentID VARCHAR, rb_local_deleted INTEGER);
+CREATE TABLE djmdSongMyTag (MyTagID VARCHAR, ContentID VARCHAR, TrackNo INTEGER,
+    rb_local_deleted INTEGER);
 ";
 
 /// Builds the fake rekordbox folder and returns the path of its master.db.
@@ -90,7 +94,18 @@ fn rekordbox_dir(root: &Path) -> std::path::PathBuf {
            ('4', 1, 999, -1, 0, NULL, 0);
          UPDATE djmdCue SET ActiveLoop = 1 WHERE Kind = 4;
          -- Track 1's Auto Gain: 0.5 as float32 (0x3F000000) split in halves.
-         INSERT INTO djmdMixerParam VALUES ('1', 16128, 0, 0);"
+         INSERT INTO djmdMixerParam VALUES ('1', 16128, 0, 0);
+         INSERT INTO djmdMyTag VALUES
+           ('1', 2, 'Situation', 1, 'root', 0),
+           ('2', 1, 'Genre', 1, 'root', 0),
+           ('t1', 2, 'Peak Time', 0, '1', 0),
+           ('t2', 1, 'Warm Up', 0, '1', 0),
+           ('t3', 1, 'Acid', 0, '2', 0),
+           ('t4', 3, 'Gone', 0, '1', 1),
+           ('t5', 1, 'Lost', 0, '9', 0);
+         INSERT INTO djmdSongMyTag VALUES
+           ('t1', '1', 1, 0), ('t1', '2', 2, 0), ('t1', '3', 3, 0), ('t3', '4', 1, 0),
+           ('t3', '1', 2, 1);"
     ))
     .unwrap();
     path
@@ -420,4 +435,55 @@ fn imports_hot_cues_i_to_p() {
         .filter_map(|c| c.hot_cue)
         .collect();
     assert_eq!(pads, [0, 3, 8, 15], "kinds 10 and 17 are pads I and P");
+}
+
+#[test]
+fn imports_my_tags() {
+    let root = tempfile::tempdir().unwrap();
+    let master = rekordbox_dir(root.path());
+    let mut ctx = Context::new(Library::open_in_memory().unwrap(), None);
+    let report = run(&mut ctx, root.path(), &master, false);
+    assert_eq!(
+        report.my_tags, 5,
+        "deleted tags and ones in a missing column are skipped"
+    );
+    assert!(report.warnings.iter().any(|w| w.contains("Lost")));
+
+    let tags = ctx.library.my_tags().unwrap();
+    let names: Vec<_> = tags.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["Genre", "Situation", "Acid", "Warm Up", "Peak Time"]
+    );
+    let id = |name: &str| tags.iter().find(|t| t.name == name).unwrap().id;
+    assert_eq!(tags[3].parent_id, Some(id("Situation")));
+    let bulletproof = ctx
+        .library
+        .tracks(0, 10)
+        .unwrap()
+        .into_iter()
+        .find(|t| t.info.title == "Bulletproof")
+        .unwrap()
+        .id;
+    let peak = ctx.library.my_tag_tracks(id("Peak Time")).unwrap();
+    assert!(peak.contains(&bulletproof));
+    assert_eq!(peak.len(), 2, "a deleted track isn't tagged");
+    assert_eq!(
+        ctx.library.my_tag_tracks(id("Acid")).unwrap(),
+        [bulletproof],
+        "a merged duplicate's tag lands on the track it was merged into"
+    );
+
+    // Importing again changes nothing.
+    run(&mut ctx, root.path(), &master, false);
+    assert_eq!(ctx.library.my_tags().unwrap(), tags);
+
+    // And the commands show them.
+    let listed = crate::run_json(&mut ctx, "list_my_tags", serde_json::json!({})).unwrap();
+    assert_eq!(listed["tags"].as_array().unwrap().len(), 5);
+    let acid = serde_json::json!({ "id": id("Acid") });
+    let got = crate::run_json(&mut ctx, "get_my_tag_tracks", acid).unwrap();
+    assert_eq!(got["track_ids"], serde_json::json!([bulletproof]));
+    let missing = serde_json::json!({ "id": 999 });
+    assert!(crate::run_json(&mut ctx, "get_my_tag_tracks", missing).is_err());
 }

@@ -74,6 +74,10 @@ pub struct ImportReport {
     pub merged_duplicates: u64,
     /// Playlist entries pointing at tracks that no longer exist.
     pub skipped_playlist_entries: u64,
+    /// My Tag columns and tags.
+    pub my_tags: u64,
+    /// Tags put on tracks.
+    pub my_tag_assignments: u64,
     pub elapsed_ms: u64,
     /// The first few problems worth a human look.
     pub warnings: Vec<String>,
@@ -393,6 +397,40 @@ pub(crate) fn import(
             import.replace_playlist_tracks(id, &entries)?;
         }
         push_children(&mut stack, Some(playlist.id.as_str()), Some(id));
+    }
+
+    // My Tags: columns first, so tags can point at them.
+    let mut columns = HashMap::new();
+    let mut tags: Vec<_> = rb.my_tags.iter().collect();
+    tags.sort_by_key(|t| (t.parent_id.is_some(), t.seq));
+    for tag in tags {
+        let parent = match &tag.parent_id {
+            None => None,
+            Some(p) => match columns.get(p.as_str()) {
+                Some(&id) => Some(id),
+                None => {
+                    report.warn(format!(
+                        "My Tag \"{}\" is in a column that doesn't exist; skipped",
+                        tag.name
+                    ));
+                    continue;
+                }
+            },
+        };
+        let position = tag.seq.max(0) as u32;
+        let id = import.upsert_my_tag(&tag.id, parent, &tag.name, position)?;
+        report.my_tags += 1;
+        if parent.is_none() {
+            columns.insert(tag.id.as_str(), id);
+            continue;
+        }
+        let tracks: Vec<_> = tag
+            .track_ids
+            .iter()
+            .filter_map(|t| track_ids.get(t.as_str()).copied())
+            .collect();
+        report.my_tag_assignments += tracks.len() as u64;
+        import.set_my_tag_tracks(id, &tracks)?;
     }
 
     for (kind, count) in &report.cues_with_unmapped_kind.clone() {

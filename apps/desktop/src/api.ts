@@ -142,6 +142,15 @@ export interface ExportReport {
   warnings: string[];
 }
 
+/** A My Tag column (parent_id null) or a tag in one, from rekordbox. */
+export interface MyTag {
+  id: number;
+  parent_id: number | null;
+  name: string;
+  /** Collection tracks with this tag. */
+  tracks: number;
+}
+
 /** A play history session brought home from a stick. */
 export interface HistorySession {
   id: number;
@@ -238,6 +247,9 @@ export const api = {
   dismissTrackIssues: (ids: number[], issues: string[], restore: boolean) =>
     run("dismiss_track_issues", { track_ids: ids, issues, restore }),
   removeTracks: (ids: number[]) => run<{ count: number }>("remove_tracks", { ids }),
+  listMyTags: () => run<{ tags: MyTag[] }>("list_my_tags").then((r) => r.tags),
+  myTagTrackIds: (id: number) =>
+    run<{ track_ids: number[] }>("get_my_tag_tracks", { id }).then((r) => r.track_ids),
   listHistory: () => run<{ sessions: HistorySession[] }>("list_history").then((r) => r.sessions),
   /** Collection track IDs in play order; plays of tracks not in the collection are left out. */
   historyTrackIds: (id: number) =>

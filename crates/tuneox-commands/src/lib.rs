@@ -22,6 +22,7 @@ mod history;
 pub mod host;
 mod import_rekordbox;
 mod library;
+mod my_tags;
 mod playlists;
 mod quality;
 mod saves;
@@ -108,6 +109,10 @@ pub use library::{
     GetPlaylistOutput, GetTrack, GetTrackInput, GetTrackOutput, GridSummary, LibrarySummary,
     LibrarySummaryOutput, ListPlaylists, ListPlaylistsOutput, ListTracks, ListTracksInput,
     ListTracksOutput, NoInput, SearchTracks, SearchTracksInput, SearchTracksOutput,
+};
+pub use my_tags::{
+    GetMyTagTracks, GetMyTagTracksInput, GetMyTagTracksOutput, ListMyTags, ListMyTagsOutput,
+    MyTagInfo,
 };
 pub use playlists::{
     AddToPlaylist, AddToPlaylistInput, CreatePlaylist, CreatePlaylistInput, DeletePlaylist,
@@ -452,6 +457,8 @@ registry![
     ImportUsbHistory,
     ListHistory,
     GetHistory,
+    ListMyTags,
+    GetMyTagTracks,
     Undo,
     Redo,
     ListHistoryOfEdits,
