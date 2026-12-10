@@ -162,6 +162,104 @@ impl Command for ImportRekordboxXml {
     }
 }
 
+pub struct ExportRekordboxXml;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExportRekordboxXmlInput {
+    /// Where to write the XML file.
+    pub path: PathBuf,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ExportRekordboxXmlOutput {
+    pub tracks: usize,
+    pub playlists: usize,
+    pub cues: usize,
+    pub beat_grids: usize,
+}
+
+impl Command for ExportRekordboxXml {
+    const NAME: &'static str = "export_rekordbox_xml";
+    const DESCRIPTION: &'static str = "Writes the collection as a rekordbox XML file (what rekordbox's File > Export Collection in xml format writes, and its Imported Library reads): tracks with their tags, rating and colour, hot cues, memory cues and loops, beat grids as tempo markers, and the playlist tree (smart playlists left out). Other DJ apps and converters read it too.";
+    const EFFECT: Effect = Effect::Read;
+    type Input = ExportRekordboxXmlInput;
+    type Output = ExportRekordboxXmlOutput;
+
+    fn run(ctx: &mut Context, input: ExportRekordboxXmlInput) -> Result<ExportRekordboxXmlOutput> {
+        let mut library = masterdb::RekordboxLibrary {
+            library_id: "tuneox".into(),
+            ..Default::default()
+        };
+        let mut grids = HashMap::new();
+        let tracks = ctx.library.tracks(0, u32::MAX)?;
+        let total = tracks.len() as u64;
+        for (n, t) in tracks.into_iter().enumerate() {
+            if n % 500 == 0 {
+                ctx.progress("writing rekordbox XML", n as u64, total);
+            }
+            let id = t.id.to_string();
+            for cue in ctx.library.cues(t.id)? {
+                let kind = match cue.hot_cue {
+                    None => 0,
+                    Some(s @ 0..=2) => s as i64 + 1,
+                    Some(s) => s as i64 + 2,
+                };
+                library.cues.push(masterdb::RbCue {
+                    track_id: id.clone(),
+                    cue,
+                    kind,
+                });
+            }
+            if let Some(grid) = ctx.library.beat_grid(t.id)?.filter(|g| !g.beats.is_empty()) {
+                grids.insert(id.clone(), grid);
+            }
+            library.tracks.push(masterdb::RbTrack {
+                id,
+                info: t.info,
+                analysis_path: None,
+            });
+        }
+        for p in ctx.library.playlists()? {
+            let track_ids = match p.kind {
+                PlaylistKind::Playlist => ctx
+                    .library
+                    .playlist_tracks(p.id)?
+                    .iter()
+                    .map(|t| t.to_string())
+                    .collect(),
+                _ => Vec::new(),
+            };
+            library.playlists.push(RbPlaylist {
+                id: p.id.to_string(),
+                parent_id: p.parent_id.map(|p| p.to_string()),
+                name: p.name,
+                kind: p.kind,
+                attribute: 0,
+                seq: p.position as i64,
+                smart_rules: None,
+                track_ids,
+            });
+        }
+        let out = ExportRekordboxXmlOutput {
+            tracks: library.tracks.len(),
+            playlists: library
+                .playlists
+                .iter()
+                .filter(|p| p.kind == PlaylistKind::Playlist)
+                .count(),
+            cues: library.cues.len(),
+            beat_grids: grids.len(),
+        };
+        let xml = tuneox_pioneer::xml::write(
+            &tuneox_pioneer::xml::XmlLibrary { library, grids },
+            env!("CARGO_PKG_VERSION"),
+        );
+        crate::export_usb::write_atomic(&input.path, xml.as_bytes())?;
+        Ok(out)
+    }
+}
+
 /// Copies `master.db` and its write-ahead log into a new temporary folder.
 /// rekordbox keeps the database in WAL mode while it runs, so recent changes
 /// may be only in `master.db-wal`; copying the main file alone misses them.

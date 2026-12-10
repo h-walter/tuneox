@@ -597,4 +597,36 @@ fn imports_a_rekordbox_xml_collection() {
         )
         .is_err()
     );
+
+    // Exported and imported into a new library, it comes back the same.
+    let out = tmp.path().join("out.xml");
+    let exported =
+        crate::run_json(&mut ctx, "export_rekordbox_xml", json!({ "path": out })).unwrap();
+    assert_eq!(
+        exported,
+        json!({ "tracks": 2, "playlists": 1, "cues": 2, "beat_grids": 1 })
+    );
+    let mut fresh = Context::new(tuneox_library::Library::open_in_memory().unwrap(), None);
+    crate::run_json(&mut fresh, "import_rekordbox_xml", json!({ "path": out })).unwrap();
+    let one2 = fresh
+        .library
+        .track_by_path("/music/one.mp3")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        fresh.library.cues(one2).unwrap(),
+        ctx.library.cues(one).unwrap()
+    );
+    assert_eq!(
+        fresh.library.beat_grid(one2).unwrap(),
+        ctx.library.beat_grid(one).unwrap()
+    );
+    let set2 = fresh
+        .library
+        .playlists()
+        .unwrap()
+        .into_iter()
+        .find(|p| p.name == "Set")
+        .unwrap();
+    assert_eq!(fresh.library.playlist_tracks(set2.id).unwrap().len(), 2);
 }
