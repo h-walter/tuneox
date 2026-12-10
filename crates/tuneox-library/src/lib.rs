@@ -12,7 +12,7 @@ use tuneox_core::{
 };
 
 const SCHEMA: &str = include_str!("schema.sql");
-const SCHEMA_VERSION: i64 = 20;
+const SCHEMA_VERSION: i64 = 21;
 
 /// Upgrades from each older schema version: `MIGRATIONS[n]` takes a library
 /// from version n + 1 to n + 2. New libraries get `schema.sql` directly.
@@ -147,6 +147,22 @@ const MIGRATIONS: &[&str] = &[
          track_id INTEGER NOT NULL REFERENCES track (id) ON DELETE CASCADE,
          issue    TEXT NOT NULL,
          PRIMARY KEY (track_id, issue)
+     );",
+    // 20 → 21: My Tags.
+    "CREATE TABLE IF NOT EXISTS my_tag (
+         id             INTEGER PRIMARY KEY,
+         parent_id      INTEGER REFERENCES my_tag (id) ON DELETE CASCADE, -- NULL: a column
+         position       INTEGER NOT NULL,
+         name           TEXT NOT NULL,
+         source         TEXT,
+         source_library TEXT,
+         source_id      TEXT,
+         UNIQUE (source, source_library, source_id)
+     );
+     CREATE TABLE IF NOT EXISTS track_my_tag (
+         track_id  INTEGER NOT NULL REFERENCES track (id) ON DELETE CASCADE,
+         my_tag_id INTEGER NOT NULL REFERENCES my_tag (id) ON DELETE CASCADE,
+         PRIMARY KEY (my_tag_id, track_id)
      );",
 ];
 
@@ -1271,6 +1287,7 @@ mod analysis;
 mod change_sets;
 mod checks;
 mod history;
+mod my_tags;
 mod playlists;
 mod tracks;
 mod trash;
@@ -1279,6 +1296,7 @@ mod undo;
 pub use change_sets::{ChangeSet, RowChange, StagedStep};
 pub use checks::QualityCheck;
 pub use history::{History, HistoryEntry, Played};
+pub use my_tags::MyTag;
 pub use tracks::TrackEdit;
 pub use undo::{Edit, FileWrite, Recording};
 #[cfg(test)]

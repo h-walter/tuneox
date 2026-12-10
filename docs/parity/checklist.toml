@@ -169,7 +169,10 @@ feature = "Import My Tags and track assignments"
 rekordbox = "djmdMyTag, djmdSongMyTag"
 priority = "P1"
 tests = ["imports_my_tags"]
+commands = ["list_my_tags", "get_my_tag_tracks"]
 grep = [{ path = "crates/tuneox-library/src/schema.sql", pattern = "my_tag" }]
+manual = ["Import a rekordbox library with My Tags on tracks: the sidebar's My Tags folder shows each column and tag with its count, and a tag lists its tracks"]
+notes = "Added 2026-12-10. import_rekordbox brings in djmdMyTag columns (Attribute 1, under root) and tags, and djmdSongMyTag assignments; re-imports update names and order, and rekordbox's assignments win (TuneOx can't edit tags yet, G01/G02). Sidebar: a closed My Tags folder under the playlists, columns inside, tags with track counts. Checked on this Mac's rekordbox library: 28 columns and tags (rekordbox's starter set), no assignments."
 
 [[item]]
 id = "M05"

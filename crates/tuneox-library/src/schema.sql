@@ -153,6 +153,25 @@ CREATE TABLE history_entry (
     PRIMARY KEY (history_id, position)
 );
 
+-- My Tags (my_tags.rs): rekordbox's tag columns (Genre, Situation, ...)
+-- and the tags in them, with the tracks each is on.
+CREATE TABLE my_tag (
+    id             INTEGER PRIMARY KEY,
+    parent_id      INTEGER REFERENCES my_tag (id) ON DELETE CASCADE, -- NULL: a column
+    position       INTEGER NOT NULL,
+    name           TEXT NOT NULL,
+    source         TEXT,
+    source_library TEXT,
+    source_id      TEXT,
+    UNIQUE (source, source_library, source_id)
+);
+
+CREATE TABLE track_my_tag (
+    track_id  INTEGER NOT NULL REFERENCES track (id) ON DELETE CASCADE,
+    my_tag_id INTEGER NOT NULL REFERENCES my_tag (id) ON DELETE CASCADE,
+    PRIMARY KEY (my_tag_id, track_id)
+);
+
 -- Library edits, newest last, each as an SQLite changeset so it can be
 -- undone and redone (undo.rs).
 CREATE TABLE edit_log (
