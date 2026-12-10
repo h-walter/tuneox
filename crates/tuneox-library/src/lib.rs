@@ -12,7 +12,7 @@ use tuneox_core::{
 };
 
 const SCHEMA: &str = include_str!("schema.sql");
-const SCHEMA_VERSION: i64 = 22;
+const SCHEMA_VERSION: i64 = 23;
 
 /// Upgrades from each older schema version: `MIGRATIONS[n]` takes a library
 /// from version n + 1 to n + 2. New libraries get `schema.sql` directly.
@@ -172,6 +172,8 @@ const MIGRATIONS: &[&str] = &[
          source_id      TEXT NOT NULL,
          PRIMARY KEY (source, source_library, source_id)
      );",
+    // 22 → 23: analysis lock.
+    "ALTER TABLE track ADD COLUMN analysis_locked INTEGER NOT NULL DEFAULT 0;",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -478,6 +480,11 @@ impl Library {
     /// A beat grid edited in TuneOx (`None` removes it). Re-imports keep it,
     /// and the track's BPM follows it.
     pub fn edit_beat_grid(&self, track: TrackId, grid: Option<&BeatGrid>) -> Result<()> {
+        if self.analysis_locked(track)? {
+            return Err(Error::InvalidEdit(
+                "this track's analysis is locked; unlock it to edit the beat grid".into(),
+            ));
+        }
         let tx = self.conn.unchecked_transaction()?;
         touch(&tx, track)?;
         match grid {
@@ -924,7 +931,8 @@ impl Import<'_> {
                             label = CASE WHEN meta_edited THEN label ELSE ?7 END,
                             remixer = CASE WHEN meta_edited THEN remixer ELSE ?8 END,
                             comment = CASE WHEN meta_edited THEN comment ELSE ?9 END,
-                            musical_key = ?10, bpm = CASE WHEN grid_edited THEN bpm ELSE ?11 END,
+                            musical_key = CASE WHEN analysis_locked THEN musical_key ELSE ?10 END,
+                            bpm = CASE WHEN grid_edited OR analysis_locked THEN bpm ELSE ?11 END,
                             duration_secs = CASE WHEN path_edited THEN duration_secs ELSE ?12 END, rating = ?13,
                             color = ?14,
                             -- A track pointed at another file keeps that file's details.
@@ -1089,7 +1097,7 @@ impl Import<'_> {
             .prepare_cached(
                 "UPDATE beat_grid SET stale = 1 WHERE track_id = ?1 AND NOT stale
                  AND (SELECT analysis_dir FROM track WHERE id = ?1) IS NOT NULL
-                 AND NOT (SELECT grid_edited FROM track WHERE id = ?1)",
+                 AND NOT (SELECT grid_edited OR analysis_locked FROM track WHERE id = ?1)",
             )?
             .execute([track])?
             > 0)
@@ -1100,7 +1108,7 @@ impl Import<'_> {
         self.tx
             .prepare_cached(
                 "INSERT OR REPLACE INTO beat_grid (track_id, beats)
-                 SELECT ?1, ?2 WHERE NOT (SELECT grid_edited FROM track WHERE id = ?1)",
+                 SELECT ?1, ?2 WHERE NOT (SELECT grid_edited OR analysis_locked FROM track WHERE id = ?1)",
             )?
             .execute(params![track, grid.to_bytes()])?;
         Ok(())
@@ -1214,7 +1222,7 @@ impl Import<'_> {
 
 const TRACK_COLUMNS: &str = "id, path, title, artist, album, genre, label, remixer, comment, \
     musical_key, bpm, duration_secs, rating, color, file_type, sample_rate, bit_depth, bitrate, \
-    file_size, play_count, year, track_number, date_added, auto_gain_db";
+    file_size, play_count, year, track_number, date_added, auto_gain_db, analysis_locked";
 
 fn track_from_row(r: &Row) -> rusqlite::Result<Track> {
     Ok(Track {
@@ -1249,6 +1257,7 @@ fn track_from_row(r: &Row) -> rusqlite::Result<Track> {
             track_number: r.get(21)?,
             date_added: r.get(22)?,
             auto_gain_db: r.get(23)?,
+            analysis_locked: r.get(24)?,
         },
     })
 }

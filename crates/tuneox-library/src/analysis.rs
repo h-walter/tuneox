@@ -23,11 +23,37 @@ impl Library {
     /// analysed (or tried to) yet.
     pub fn tracks_to_analyze(&self) -> Result<Vec<TrackId>> {
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT id FROM track WHERE {IN_COLLECTION} AND analysis_dir IS NULL
+            "SELECT id FROM track WHERE {IN_COLLECTION} AND analysis_dir IS NULL AND NOT analysis_locked
              AND id NOT IN (SELECT track_id FROM analysis) ORDER BY id"
         ))?;
         let ids = stmt.query_map([], |r| r.get(0))?;
         Ok(ids.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn analysis_locked(&self, track: TrackId) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT analysis_locked FROM track WHERE id = ?1",
+                [track],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or(false))
+    }
+
+    /// Locks or unlocks tracks' analysis. Returns how many changed.
+    pub fn set_analysis_lock(&self, tracks: &[TrackId], locked: bool) -> Result<usize> {
+        let tx = self.conn.unchecked_transaction()?;
+        let mut n = 0;
+        for &t in tracks {
+            n += tx.execute(
+                "UPDATE track SET analysis_locked = ?2 WHERE id = ?1 AND analysis_locked != ?2",
+                params![t, locked],
+            )?;
+        }
+        tx.commit()?;
+        Ok(n)
     }
 
     /// Saves an analysis (or why it failed), replacing any earlier one. The
@@ -76,7 +102,7 @@ impl Library {
         if let Some((key, _)) = key {
             tx.execute(
                 "UPDATE track SET musical_key = ?2, updated_at = ?3
-                 WHERE id = ?1 AND coalesce(musical_key, '') = '' AND NOT meta_edited",
+                 WHERE id = ?1 AND coalesce(musical_key, '') = '' AND NOT meta_edited AND NOT analysis_locked",
                 params![track, key.to_string(), now],
             )?;
         }
@@ -87,7 +113,12 @@ impl Library {
                 params![track, gain_db, now],
             )?;
         }
-        if let Some((bpm, grid)) = tempo {
+        let locked: bool = tx.query_row(
+            "SELECT analysis_locked FROM track WHERE id = ?1",
+            [track],
+            |r| r.get(0),
+        )?;
+        if let Some((bpm, grid)) = tempo.filter(|_| !locked) {
             let added = tx.execute(
                 // A stale rekordbox grid gives way to TuneOx's own, and so
                 // does any grid when asked to redo it, unless edited by hand.

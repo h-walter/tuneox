@@ -54,7 +54,7 @@ pub use add_files::{
 };
 pub use analysis::{
     AnalysisStatus, AnalysisStatusInput, AnalysisStatusOutput, AnalyzeTracks, AnalyzeTracksInput,
-    Analyzer, CancelAnalysis,
+    Analyzer, CancelAnalysis, SetAnalysisLock,
 };
 pub use artwork::{
     ArtworkGroup, FindTracksWithoutArtwork, FindTracksWithoutArtworkInput,
@@ -455,6 +455,7 @@ registry![
     UpdateTracks,
     RemoveTracks,
     AnalyzeTracks,
+    SetAnalysisLock,
     AnalysisStatus,
     CancelAnalysis,
     ListTrash,

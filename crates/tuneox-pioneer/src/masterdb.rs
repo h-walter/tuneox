@@ -182,6 +182,7 @@ impl MasterDb {
                 date_added: text(r, 22),
                 auto_gain_db: mixer_gain_db(int(r, 24), int(r, 25)),
                 path,
+                analysis_locked: false,
             };
             Ok(RbTrack {
                 id: text(r, 0).unwrap_or_default(),

@@ -14,13 +14,15 @@ const FIELDS = [
   ["comment", "Comment"],
   ["year", "Year"],
   ["track_number", "Track no."],
+  ["bpm", "BPM"],
+  ["key", "Key"],
 ] as const;
 
 type Field = (typeof FIELDS)[number][0];
 const NUMERIC: ReadonlySet<Field> = new Set(["year", "track_number"]);
 
-/** What to change: a value, or null to clear the field. */
-export type TrackChanges = Partial<Record<Field, string | number | null>>;
+/** What to change: a value, or null to clear the field; and the analysis lock. */
+export type TrackChanges = Partial<Record<Field, string | number | null>> & { analysis_locked?: boolean };
 
 export function EditTracks({
   tracks,
@@ -38,6 +40,8 @@ export function EditTracks({
   const [values, setValues] = useState(() => Object.fromEntries(FIELDS.map(([f]) => [f, common(f) ?? ""])));
   const [touched, setTouched] = useState<Set<Field>>(new Set());
   const [problem, setProblem] = useState<string | null>(null);
+  const allLocked = tracks.every((t) => t.analysis_locked);
+  const [locked, setLocked] = useState(allLocked);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onCancel();
@@ -51,7 +55,11 @@ export function EditTracks({
     for (const field of touched) {
       const text = values[field].trim();
       if (field === "title" && !text) return setProblem("A track needs a title.");
-      if (NUMERIC.has(field)) {
+      if (field === "bpm") {
+        const n = Number(text);
+        if (text && !(n > 0 && n < 1000)) return setProblem("BPM must be a number, like 126.5.");
+        changes.bpm = text ? n : null;
+      } else if (NUMERIC.has(field)) {
         const n = Number(text);
         if (text && (!Number.isInteger(n) || n < 0 || (field === "year" && n > 9999))) {
           return setProblem(`${field === "year" ? "Year" : "Track no."} must be a whole number.`);
@@ -61,6 +69,7 @@ export function EditTracks({
         changes[field] = text || null;
       }
     }
+    if (locked !== allLocked) changes.analysis_locked = locked;
     onSave(changes);
   };
 
@@ -76,8 +85,10 @@ export function EditTracks({
               <span>{label}</span>
               <input
                 value={values[field]}
-                placeholder={common(field) === null && !touched.has(field) ? "Mixed" : ""}
-                inputMode={NUMERIC.has(field) ? "numeric" : undefined}
+                placeholder={
+                  common(field) === null && !touched.has(field) ? "Mixed" : field === "key" ? "8A or Am" : ""
+                }
+                inputMode={NUMERIC.has(field) ? "numeric" : field === "bpm" ? "decimal" : undefined}
                 autoFocus={i === (many ? 1 : 0)}
                 onChange={(e) => {
                   setValues({ ...values, [field]: e.target.value });
@@ -88,12 +99,16 @@ export function EditTracks({
             </label>
           ))}
         </div>
+        <label className="edit-lock">
+          <input type="checkbox" checked={locked} onChange={(e) => setLocked(e.target.checked)} /> Lock analysis: keep
+          this BPM, key and beat grid when analysing, and don't let the grid be edited
+        </label>
         {problem && <p className="edit-problem">{problem}</p>}
         <div className="dialog-buttons">
           <button type="button" onClick={onCancel}>
             Cancel
           </button>
-          <button type="submit" className="primary" disabled={touched.size === 0}>
+          <button type="submit" className="primary" disabled={touched.size === 0 && locked === allLocked}>
             Save
           </button>
         </div>

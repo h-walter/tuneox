@@ -41,6 +41,7 @@ fn edit_on_deck(
     let track = state
         .track_id
         .ok_or_else(|| Error::InvalidInput(format!("deck {deck} has no track loaded")))?;
+    refuse_locked(ctx, track)?;
     let previous = engine.beat_grid(deck)?;
     let current = match &previous {
         Some(grid) if !grid.beats.is_empty() => Some(grid.clone()),
@@ -65,6 +66,15 @@ fn edit_on_deck(
         grid: Some(grid),
     })?;
     Ok(out)
+}
+
+fn refuse_locked(ctx: &Context, track: tuneox_core::TrackId) -> Result<()> {
+    if ctx.library.analysis_locked(track)? {
+        return Err(Error::InvalidInput(
+            "this track's analysis is locked; unlock it (Edit info) to edit the beat grid".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn need_grid(grid: Option<BeatGrid>) -> Result<BeatGrid> {
@@ -225,6 +235,7 @@ impl Command for SetBeatGrid {
         if ctx.library.track(input.track_id)?.is_none() {
             return Err(Error::NotFound(format!("track {}", input.track_id)));
         }
+        refuse_locked(ctx, input.track_id)?;
         if input.beats.windows(2).any(|w| w[1].time_us <= w[0].time_us) {
             return Err(Error::InvalidInput("beats must be in time order".into()));
         }

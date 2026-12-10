@@ -825,8 +825,22 @@ export default function App() {
   const [detailVersion, setDetailVersion] = useState(0);
   const saveEdits = async (rows: TrackRow[], changes: TrackChanges) => {
     setEditing(null);
-    const r = await attempt(api.updateTracks(rows.map((row) => row.id), changes));
+    const { analysis_locked, ...tags } = changes;
+    const ids = rows.map((row) => row.id);
+    if (analysis_locked !== undefined && (await attempt(api.setAnalysisLock(ids, analysis_locked))) === null) return;
+    const r = await attempt(api.updateTracks(ids, tags));
     if (!r) return;
+    if (tags.key !== undefined || tags.bpm !== undefined || analysis_locked !== undefined) {
+      // Read back: the key is stored as entered in either notation.
+      const fresh = await Promise.all(ids.map((id) => api.track(id)));
+      setTracks((current) => {
+        const next = new Map(current);
+        for (const d of fresh) next.set(d.track.id, toRow(d.track));
+        return next;
+      });
+      setDetailVersion((v) => v + 1);
+      return;
+    }
     setTracks((current) => {
       const next = new Map(current);
       for (const row of rows) {

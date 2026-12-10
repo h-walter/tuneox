@@ -23,6 +23,7 @@ pub struct TrackEdit {
     pub rating: Option<u8>,
     pub color: Option<Option<TrackColor>>,
     pub key: Option<Option<MusicalKey>>,
+    pub bpm: Option<Option<f64>>,
 }
 
 impl Library {
@@ -70,6 +71,13 @@ impl Library {
                 "musical_key",
                 edit.key
                     .map(|k| k.map_or(Value::Null, |k| Value::Text(k.to_string()))),
+            ),
+            (
+                "bpm",
+                edit.bpm.map(|b| {
+                    b.filter(|b| *b > 0.0)
+                        .map_or(Value::Null, |b| Value::Real((b * 100.0).round() / 100.0))
+                }),
             ),
         ]
         .into_iter()

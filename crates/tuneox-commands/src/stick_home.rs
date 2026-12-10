@@ -190,6 +190,7 @@ pub(crate) fn bring_home(ctx: &mut Context, root: &Path, lib: &DeviceLibrary) ->
                             .then(|| TrackColor::ALL[t.color as usize - 1]),
                     ),
                     key: Some(t.key.as_deref().and_then(MusicalKey::parse)),
+                    bpm: None,
                 },
             )?;
             home.tags_updated += 1;

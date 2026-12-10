@@ -339,6 +339,7 @@ fn track_info(root: &Path, t: &PdbTrack) -> TrackInfo {
         track_number: (t.track_number > 0).then_some(t.track_number),
         date_added: t.date_added.clone(),
         auto_gain_db: None,
+        analysis_locked: false,
     }
 }
 
