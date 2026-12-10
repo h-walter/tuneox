@@ -362,8 +362,8 @@ pub(crate) fn note_playlists(root: &Path, before: &[u8], after: &[u8]) {
     }
 }
 
-/// A hash of the tags a stick track carries that TuneOx can edit. Blank and
-/// missing are the same.
+/// A hash of the tags a stick track carries that TuneOx brings home (not
+/// BPM: it follows the beat grid). Blank and missing are the same.
 pub(crate) fn tag_hash(t: &pdb::PdbTrack) -> u64 {
     let text = |s: &Option<String>| s.as_deref().map(str::trim).unwrap_or("").to_string();
     let fields = [
@@ -376,6 +376,9 @@ pub(crate) fn tag_hash(t: &pdb::PdbTrack) -> u64 {
         text(&t.comment),
         t.year.to_string(),
         t.track_number.to_string(),
+        t.rating.min(5).to_string(),
+        t.color.to_string(),
+        text(&t.key),
     ];
     fnv(fields.join("\u{1f}").as_bytes())
 }

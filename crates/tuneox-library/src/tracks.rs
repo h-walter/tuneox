@@ -2,7 +2,7 @@
 
 use rusqlite::params_from_iter;
 use rusqlite::types::Value;
-use tuneox_core::TrackId;
+use tuneox_core::{MusicalKey, TrackColor, TrackId};
 
 use crate::{Error, Library, Result};
 
@@ -19,6 +19,10 @@ pub struct TrackEdit {
     pub comment: Option<Option<String>>,
     pub year: Option<Option<u16>>,
     pub track_number: Option<Option<u32>>,
+    /// 0–5 stars.
+    pub rating: Option<u8>,
+    pub color: Option<Option<TrackColor>>,
+    pub key: Option<Option<MusicalKey>>,
 }
 
 impl Library {
@@ -52,6 +56,20 @@ impl Library {
                 "track_number",
                 edit.track_number
                     .map(|n| n.map_or(Value::Null, |n| Value::Integer(n.into()))),
+            ),
+            (
+                "rating",
+                edit.rating.map(|r| Value::Integer(r.min(5).into())),
+            ),
+            (
+                "color",
+                edit.color
+                    .map(|c| c.map_or(Value::Null, |c| Value::Text(c.as_str().into()))),
+            ),
+            (
+                "musical_key",
+                edit.key
+                    .map(|k| k.map_or(Value::Null, |k| Value::Text(k.to_string()))),
             ),
         ]
         .into_iter()
