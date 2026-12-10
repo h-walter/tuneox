@@ -16,10 +16,13 @@ import {
   type Item,
   type Sort,
   type TrackRow,
+  keyLabel,
 } from "../model";
 import { Artwork } from "./Artwork";
 import { PreviewCell } from "./PreviewCell";
 import { ContextMenu } from "./decks/Overlays";
+import { settings } from "../decks/settings";
+import { useSettings } from "../decks/hooks";
 
 const LAYOUT_KEY = "tuneox.columns";
 
@@ -78,6 +81,7 @@ export function TrackTable({
   issues,
   onToggleIssues,
 }: Props) {
+  const { keyFormat } = useSettings();
   const [tip, setTip] = useState<{
     x: number;
     y: number;
@@ -183,6 +187,10 @@ export function TrackTable({
           }),
       };
     }),
+    {
+      label: keyFormat === "camelot" ? "Show keys as Am, C#…" : "Show keys as 8A, 3B…",
+      onSelect: () => settings.update({ keyFormat: keyFormat === "camelot" ? "classic" : "camelot" }),
+    },
     { label: "Reset columns", onSelect: () => setLayout(DEFAULT_LAYOUT) },
   ];
   const template = `10px 14px ${columns.map((c) => c.width).join(" ")}`;
@@ -488,7 +496,7 @@ function cell(column: Column, { row, position }: Item) {
     case "bpm":
       return span("mono", row.bpm?.toFixed(2));
     case "key":
-      return span("mono", row.camelot, row.key ?? undefined);
+      return span("mono", keyLabel(row.key, settings.get().keyFormat), row.key ?? undefined);
     case "duration":
       return span("mono muted", formatDuration(row.duration_secs));
     case "rating":

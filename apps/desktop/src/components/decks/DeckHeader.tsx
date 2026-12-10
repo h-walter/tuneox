@@ -8,7 +8,7 @@ import { formatBeats } from "../../decks/grid";
 import { useDeck, useSettings, useTrackData } from "../../decks/hooks";
 import { animator } from "../../decks/render/animator";
 import { deckLetter, type DeckId, type DeckState } from "../../decks/types";
-import { camelot } from "../../model";
+import { keyLabel } from "../../model";
 import { busyStickFor, useBusy } from "../../busy";
 import { DeckButton, HoldButton } from "./controls";
 
@@ -33,6 +33,7 @@ function InfoRow({ deck, state }: { deck: DeckId; state: DeckState }) {
   const data = useTrackData(state.track_id);
   const track = data?.details?.track.id === state.track_id ? data.details.track : null;
   const loaded = state.track_id != null;
+  const { keyFormat } = useSettings();
   // Loading from a stick that's being written to is slow: say so.
   const slowStick = busyStickFor(useBusy(), track?.path);
   const bpm = state.bpm ?? track?.bpm ?? null;
@@ -72,7 +73,7 @@ function InfoRow({ deck, state }: { deck: DeckId; state: DeckState }) {
         <span className="bpm">{loaded && bpm != null ? bpm.toFixed(2) : "--.--"}</span>
         <span className="unit">BPM</span>
         <span className="key" title={track?.key ?? undefined}>
-          {camelot(track?.key ?? null) ?? ""}
+          {keyLabel(track?.key ?? null, keyFormat) ?? ""}
         </span>
       </div>
       <TimeDisplay deck={deck} loaded={loaded} />

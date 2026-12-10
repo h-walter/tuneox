@@ -1432,7 +1432,8 @@ feature = "Preferences persisted and applied at launch (quantize, sync, waveform
 rekordbox = "Preferences"
 priority = "P1"
 commands = ["get_settings", "set_settings"]
-tests = ["quantize_value_and_sync_phase_are_player_settings"]
+tests = ["quantize_value_and_sync_phase_are_player_settings", "settings_persist_next_to_the_library"]
+notes = "Preferences (waveform style, zoom, jump and loop sizes, time mode, quantize, sync phase, master tempo, Smart Cue, key format and panel toggles) are saved in settings.json next to the library and applied at launch before the engine gets them; localStorage keeps a copy for the first frame, and a library with none saved takes this viewer's. Key format (Camelot or classic) is switched from the track list's column menu. Audio device and buffer settings are X02."
 
 [[item]]
 id = "V02"
