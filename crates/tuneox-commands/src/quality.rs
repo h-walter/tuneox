@@ -33,9 +33,11 @@ pub struct CheckAudioQualityInput {
 #[derive(Debug, Serialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum Quality {
-    /// Sound stops at 16 kHz or lower: a 128 kbps MP3 or stream, or worse.
+    /// Sound stops at 15 kHz or lower: worse than a 128 kbps stream.
     Low,
-    /// Stops at 17–19 kHz: a 192–320 kbps MP3 or stream.
+    /// Stops at 16–19 kHz: a 128–320 kbps MP3 or stream. 16 kHz is
+    /// SoundCloud's quality, what most DJs' downloads have, so it isn't
+    /// flagged.
     Medium,
     /// Goes up to 20 kHz or more: lossless, or as good as.
     Full,
@@ -70,7 +72,7 @@ pub struct CheckAudioQualityOutput {
 fn quality(cutoff_hz: Option<u32>) -> Quality {
     match cutoff_hz {
         None => Quality::Unclear,
-        Some(hz) if hz <= 16_000 => Quality::Low,
+        Some(hz) if hz < 16_000 => Quality::Low,
         Some(hz) if hz < 20_000 => Quality::Medium,
         Some(_) => Quality::Full,
     }
@@ -78,7 +80,7 @@ fn quality(cutoff_hz: Option<u32>) -> Quality {
 
 impl Command for CheckAudioQuality {
     const NAME: &'static str = "check_audio_quality";
-    const DESCRIPTION: &'static str = "Measures how high each file's sound goes, from 60 seconds in the middle of the track. Lossy encoders cut the top off, so this finds files made from 128 kbps MP3s or streams (SoundCloud rips saved as WAV, for example) whatever their format says: low = stops at 16 kHz or lower, medium = 17–19 kHz (192–320 kbps), full = 20 kHz or more. Checks library tracks, a playlist, or files and folders (such as a download folder or a USB stick). Only reads the files; results for library tracks are kept, and the app's track list warns about low quality ones.";
+    const DESCRIPTION: &'static str = "Measures how high each file's sound goes, from 60 seconds in the middle of the track. Lossy encoders cut the top off, so this finds files made from 128 kbps MP3s or streams (SoundCloud rips saved as WAV, for example) whatever their format says: low = stops at 15 kHz or lower (worse than a 128 kbps stream), medium = 16–19 kHz (128–320 kbps; 16 kHz is SoundCloud's quality), full = 20 kHz or more. Checks library tracks, a playlist, or files and folders (such as a download folder or a USB stick). Only reads the files; results for library tracks are kept, and the app's track list warns about low quality ones.";
     const EFFECT: Effect = Effect::Edit;
     type Input = CheckAudioQualityInput;
     type Output = CheckAudioQualityOutput;
@@ -279,7 +281,21 @@ mod tests {
     use serde_json::json;
     use tuneox_library::Library;
 
+    use super::{Quality, quality};
     use crate::{Context, run_json};
+
+    #[test]
+    fn only_worse_than_a_128_kbps_stream_is_low() {
+        assert_eq!(quality(Some(15_000)), Quality::Low);
+        assert_eq!(
+            quality(Some(16_000)),
+            Quality::Medium,
+            "SoundCloud's 128 kbps"
+        );
+        assert_eq!(quality(Some(19_000)), Quality::Medium);
+        assert_eq!(quality(Some(20_000)), Quality::Full);
+        assert_eq!(quality(None), Quality::Unclear);
+    }
 
     #[test]
     fn checks_folders_and_reports_unreadable_files() {
