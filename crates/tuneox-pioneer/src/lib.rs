@@ -8,3 +8,4 @@ pub mod pdb;
 mod pdb_fixed;
 pub mod pdb_patch;
 pub mod pdb_write;
+pub mod settings;

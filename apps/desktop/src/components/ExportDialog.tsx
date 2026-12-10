@@ -4,6 +4,7 @@
 // written from one plan; newer players need this build to have the key.
 
 import { useEffect, useMemo, useState } from "react";
+import { PlayerSettingsDialog } from "./PlayerSettingsDialog";
 import { api, onProgress, type Device, type ExportReport, type Playlist, type Progress } from "../api";
 
 const OLDER = "XDJ-RX3, XDJ-XZ, XDJ-RR, CDJ-3000, CDJ-2000NXS2 and earlier";
@@ -30,6 +31,7 @@ export function ExportDialog({
   const [running, setRunning] = useState<Progress | "starting" | null>(null);
   const [report, setReport] = useState<ExportReport | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const device = devices.find((d) => d.path === path);
   const foreign = device && (device.device_library || device.onelibrary) && !device.tuneox;
@@ -191,6 +193,9 @@ export function ExportDialog({
               </div>
             )}
             <div className="dialog-buttons">
+              <button className="link-inline" onClick={() => setSettingsOpen(true)} disabled={running !== null}>
+                Player settings…
+              </button>
               <button
                 className="link-inline"
                 onClick={onClose}
@@ -209,6 +214,7 @@ export function ExportDialog({
           </>
         )}
       </div>
+      {settingsOpen && <PlayerSettingsDialog onClose={() => setSettingsOpen(false)} />}
     </div>
   );
 }

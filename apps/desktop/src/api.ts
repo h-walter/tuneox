@@ -348,6 +348,8 @@ export const api = {
   copyUsbTracks: (path: string, trackIds: number[]) =>
     run<{ track_ids: number[] }>("copy_usb_tracks", { path, track_ids: trackIds }).then((r) => r.track_ids),
   /** Writes playlists to a stick for older players; `playlistIds` null = all. */
+  playerSettings: () => run<{ settings: PlayerSetting[] }>("get_player_settings", {}).then((r) => r.settings),
+  setPlayerSettings: (settings: Record<string, string>) => run("set_player_settings", { settings }),
   exportUsb: (path: string, playlistIds: number[] | null, replaceExisting: boolean, newerPlayers: boolean) =>
     run<ExportReport>("export_usb", {
       path,
@@ -366,6 +368,14 @@ export function onProgress(
 }
 
 /** A background job writing to a stick (an export, a sync). */
+/** A player or mixer setting (`get_player_settings`). */
+export interface PlayerSetting {
+  name: string;
+  group: "player" | "mixer";
+  value: string;
+  options: string[];
+}
+
 export interface UsbChanges {
   history_plays: number;
   tracks_added: number;
