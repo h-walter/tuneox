@@ -4,13 +4,13 @@
 //! the stick and in TuneOx, the newer change wins) and cue changes made on
 //! players (`stick_cues`).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
 use schemars::JsonSchema;
 use serde::Serialize;
-use tuneox_core::{MusicalKey, PlaylistId, PlaylistKind, TrackColor, TrackId};
+use tuneox_core::{MusicalKey, TrackColor, TrackId};
 use tuneox_library::TrackEdit;
 use tuneox_pioneer::pdb::{DeviceLibrary, PdbTrack};
 
@@ -18,7 +18,7 @@ use crate::devices::{
     CopyUsbTracks, CopyUsbTracksInput, DeviceInput, ImportUsbTracks, ImportUsbTracksInput,
     read_stick,
 };
-use crate::export_usb::{library_id, pdb_track};
+use crate::export_usb::pdb_track;
 use crate::{Command, Context, Effect, Result, stick_manifest};
 
 /// What came home from a stick.
@@ -28,8 +28,6 @@ pub struct Home {
     pub history_plays: u32,
     /// Songs that weren't in the collection, now copied to this Mac.
     pub tracks_added: usize,
-    /// Playlists and folders from the stick made or updated in the library.
-    pub playlists: usize,
     /// Tracks whose tags changed on the stick, more recently than here.
     pub tags_updated: usize,
     /// Cue changes made on players: tracks whose cues the player's
@@ -83,10 +81,6 @@ const SLACK_MS: i64 = 10_000;
 pub(crate) fn bring_home(ctx: &mut Context, root: &Path, lib: &DeviceLibrary) -> Result<Home> {
     let manifest = stick_manifest::read(root);
     let path = root.display().to_string();
-    let name = root
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
     let mut home = Home {
         history_plays: crate::history::import(ctx, root).unwrap_or_else(|e| {
             eprintln!("couldn't bring the history home from {path}: {e}");
@@ -149,127 +143,6 @@ pub(crate) fn bring_home(ctx: &mut Context, root: &Path, lib: &DeviceLibrary) ->
         home.tracks_added = new.len();
     }
 
-    // Playlists from elsewhere go into the folder a synced stick follows, so
-    // the next sync keeps them on the stick; otherwise into a folder named
-    // after the stick.
-    let all = ctx.library.playlists()?;
-    let selection = manifest
-        .as_ref()
-        .and_then(|m| m.sync.clone())
-        .filter(|s| s.library == library_id(ctx));
-    let synced_folder = selection
-        .as_ref()
-        .and_then(|s| s.playlist_ids.as_ref())
-        .and_then(|ids| {
-            ids.iter().copied().find(|id| {
-                all.iter()
-                    .any(|p| p.id == *id && p.kind == PlaylistKind::Folder)
-            })
-        });
-    let mut made: Vec<Made> = all
-        .iter()
-        .map(|p| (p.parent_id, p.name.clone(), p.kind, p.id))
-        .collect();
-    let mut target = None;
-    let mut target_folder = |ctx: &mut Context, made: &mut Vec<Made>| -> Result<PlaylistId> {
-        if let Some(t) = target {
-            return Ok(t);
-        }
-        let t = match synced_folder {
-            Some(f) => f,
-            None => find_or_make(ctx, made, None, &name, PlaylistKind::Folder)?,
-        };
-        target = Some(t);
-        Ok(t)
-    };
-
-    let written: HashSet<u32> = manifest
-        .as_ref()
-        .map(|m| m.playlists.keys().copied().collect())
-        .unwrap_or_default();
-    let new: HashSet<u32> = new.into_iter().collect();
-    let mut placed = HashSet::new();
-    // Parents before children: (stick folder, where its playlists from
-    // elsewhere go; `None` for the target folder).
-    let mut stack = vec![(0u32, None::<PlaylistId>)];
-    while let Some((parent, into)) = stack.pop() {
-        let mut kids: Vec<_> = lib
-            .playlists
-            .iter()
-            .filter(|p| p.parent_id == parent)
-            .collect();
-        kids.sort_by_key(|p| p.sort_order);
-        for p in kids {
-            if written.contains(&p.id) {
-                // TuneOx's own playlist: songs added to it elsewhere go into
-                // the library playlist of the same name.
-                let added: Vec<TrackId> = p
-                    .track_ids
-                    .iter()
-                    .filter(|t| new.contains(t))
-                    .filter_map(|t| library_of.get(t).copied())
-                    .collect();
-                if !p.is_folder
-                    && !added.is_empty()
-                    && let Some(own) = all.iter().find(|l| {
-                        l.kind != PlaylistKind::Folder
-                            && l.name == p.name
-                            && synced_folder.is_none_or(|f| inside(&all, l.id, f))
-                    })
-                {
-                    let mut tracks = ctx.library.playlist_tracks(own.id)?;
-                    let have: HashSet<TrackId> = tracks.iter().copied().collect();
-                    tracks.extend(added.iter().filter(|t| !have.contains(t)));
-                    ctx.library.set_playlist_tracks(own.id, &tracks)?;
-                    placed.extend(added);
-                }
-                stack.push((p.id, None));
-                continue;
-            }
-            let folder = match into {
-                Some(f) => f,
-                None => target_folder(ctx, &mut made)?,
-            };
-            let kind = if p.is_folder {
-                PlaylistKind::Folder
-            } else {
-                PlaylistKind::Playlist
-            };
-            let id = find_or_make(ctx, &mut made, Some(folder), &p.name, kind)?;
-            if !p.is_folder {
-                let tracks: Vec<TrackId> = p
-                    .track_ids
-                    .iter()
-                    .filter_map(|t| library_of.get(t).copied())
-                    .collect();
-                ctx.library.set_playlist_tracks(id, &tracks)?;
-                placed.extend(tracks);
-            }
-            home.playlists += 1;
-            stack.push((p.id, Some(id)));
-        }
-    }
-    // New songs in no playlist: a synced stick would drop them, so they get
-    // a playlist in its folder.
-    let loose: Vec<TrackId> = new
-        .iter()
-        .filter_map(|t| library_of.get(t).copied())
-        .filter(|t| !placed.contains(t))
-        .collect();
-    if selection.is_some() && !loose.is_empty() {
-        let folder = target_folder(ctx, &mut made)?;
-        let id = find_or_make(
-            ctx,
-            &mut made,
-            Some(folder),
-            &format!("Added on {name}"),
-            PlaylistKind::Playlist,
-        )?;
-        let mut tracks = ctx.library.playlist_tracks(id)?;
-        tracks.extend(loose);
-        ctx.library.set_playlist_tracks(id, &tracks)?;
-    }
-
     // Tag changes, only on tracks TuneOx wrote: it knows what it wrote, so
     // it can tell which side changed.
     let Some(manifest) = &manifest else {
@@ -330,41 +203,6 @@ pub(crate) fn bring_home(ctx: &mut Context, root: &Path, lib: &DeviceLibrary) ->
     Ok(home)
 }
 
-/// A library playlist: parent, name, kind, ID.
-type Made = (Option<PlaylistId>, String, PlaylistKind, PlaylistId);
-
-/// The playlist or folder `name` in `parent`, made if there isn't one.
-fn find_or_make(
-    ctx: &mut Context,
-    made: &mut Vec<Made>,
-    parent: Option<PlaylistId>,
-    name: &str,
-    kind: PlaylistKind,
-) -> Result<PlaylistId> {
-    if let Some(m) = made
-        .iter()
-        .find(|m| m.0 == parent && m.1 == name && m.2 == kind)
-    {
-        return Ok(m.3);
-    }
-    let id = ctx.library.create_playlist(parent, name, kind)?;
-    made.push((parent, name.to_string(), kind, id));
-    Ok(id)
-}
-
-fn inside(all: &[tuneox_core::Playlist], mut id: PlaylistId, folder: PlaylistId) -> bool {
-    while let Some(p) = all.iter().find(|p| p.id == id) {
-        if p.id == folder {
-            return true;
-        }
-        match p.parent_id {
-            Some(parent) => id = parent,
-            None => return false,
-        }
-    }
-    false
-}
-
 fn modified(path: &Path) -> Option<i64> {
     let time = std::fs::metadata(path).ok()?.modified().ok()?;
     Some(time.duration_since(UNIX_EPOCH).ok()?.as_millis() as i64)
@@ -374,7 +212,7 @@ pub struct ImportUsbChanges;
 
 impl Command for ImportUsbChanges {
     const NAME: &'static str = "import_usb_changes";
-    const DESCRIPTION: &'static str = "Brings a USB stick's changes into the library: play history; songs that aren't in the collection (copied to this Mac) with the stick's playlists (into the folder a synced stick follows, else a folder named after the stick); tag changes made in rekordbox, where the newer of the stick's and the library's change wins; and cue changes made on players, as import_usb_cues does. The stick isn't changed. The app runs this when a stick is plugged in, and every export runs it first.";
+    const DESCRIPTION: &'static str = "Brings a USB stick's changes into the library: play history; songs that aren't in the collection (copied to this Mac; the stick's playlists aren't copied); tag changes made in rekordbox, where the newer of the stick's and the library's change wins; and cue changes made on players, as import_usb_cues does. The stick isn't changed. The app runs this when a stick is plugged in, and every export runs it first.";
     const EFFECT: Effect = Effect::Edit;
     type Input = DeviceInput;
     type Output = Home;
@@ -566,13 +404,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            (
-                home.tracks_added,
-                home.playlists,
-                home.tags_updated,
-                home.cues_updated
-            ),
-            (1, 1, 1, 1)
+            (home.tracks_added, home.tags_updated, home.cues_updated),
+            (1, 1, 1)
         );
         let a_id = ctx
             .library
@@ -611,12 +444,17 @@ mod tests {
                     .to_string()
             )
         );
-        // Into the synced folder, so the next sync keeps it on the stick.
-        let made = ctx.library.playlists().unwrap();
-        let from_rb = made.iter().find(|p| p.name == "From rekordbox").unwrap();
-        assert_eq!(from_rb.parent_id, Some(gigs));
+        // Only the tracks come home: the stick's playlists stay the stick's.
+        let names: Vec<_> = ctx
+            .library
+            .playlists()
+            .unwrap()
+            .into_iter()
+            .map(|p| p.name)
+            .collect();
+        assert!(!names.contains(&"From rekordbox".to_string()), "{names:?}");
         assert!(
-            ctx.library
+            !ctx.library
                 .playlist_tracks(id(&ctx, "Friday").unwrap())
                 .unwrap()
                 .contains(&new)
@@ -635,15 +473,15 @@ mod tests {
             (0, 0, 0)
         );
 
-        // The next export keeps all of it on the stick.
+        // The next export keeps the edits; the stick's playlists are the
+        // library's again.
         let out = export(&mut ctx);
         assert_eq!(out.home.tracks_added, 0);
         let lib = pdb::read(&pdb_file).unwrap();
         let titles: Vec<&str> = lib.tracks.iter().map(|t| t.title.as_str()).collect();
-        for t in ["A (Extended Mix)", "B (here)", "New"] {
+        for t in ["A (Extended Mix)", "B (here)"] {
             assert!(titles.contains(&t), "{t} in {titles:?}");
         }
-        assert!(lib.playlists.iter().any(|p| p.name == "From rekordbox"));
         let a = lib
             .tracks
             .iter()

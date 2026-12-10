@@ -369,7 +369,6 @@ export function onProgress(
 export interface UsbChanges {
   history_plays: number;
   tracks_added: number;
-  playlists: number;
   tags_updated: number;
   cues_updated: number;
   /** Collection tracks whose analysis was only on this stick, now copied to this Mac. */
@@ -388,11 +387,6 @@ export interface Busy {
 /** A background job started or moved on (`null`: it finished). */
 export function onBusy(handler: (busy: Busy | null) => void): Promise<UnlistenFn> {
   return listen<Busy | null>("tuneox://busy", (event) => handler(event.payload));
-}
-
-/** The app brought a stick up to date with the library after an edit. */
-export function onStickSynced(handler: (path: string) => void): Promise<UnlistenFn> {
-  return listen<{ path: string }>("tuneox://stick-synced", (event) => handler(event.payload.path));
 }
 
 /** A command from the CLI or an MCP client changed the library. */

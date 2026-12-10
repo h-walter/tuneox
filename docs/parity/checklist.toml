@@ -1291,7 +1291,7 @@ rekordbox = "PlaylistSyncManager, DeviceSyncSetting"
 priority = "P2"
 commands = ["sync_usb_sticks"]
 tests = ["audio_already_on_a_stick_is_used_not_copied_again"]
-notes = "Built without a separate setting: stick.json records what each export chose (library, playlists, players) and the app runs sync_usb_sticks a few seconds after each edit for every plugged-in stick this library exported to."
+notes = "Left out on purpose (2026-12-10): the stick is the source of truth and changes flow stick → Mac only, so the app doesn't push library edits to sticks. sync_usb_sticks still re-runs a stick's last export on request (stick.json records what it chose)."
 
 [[item]]
 id = "U10"
