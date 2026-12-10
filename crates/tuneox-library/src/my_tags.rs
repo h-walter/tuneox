@@ -51,6 +51,17 @@ impl Library {
     }
 
     /// Collection tracks with this tag, oldest tagged first.
+    /// Tracks sharing a My Tag with `track`.
+    pub fn sharing_my_tag(&self, track: TrackId) -> Result<Vec<TrackId>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT DISTINCT b.track_id FROM track_my_tag a
+             JOIN track_my_tag b ON b.my_tag_id = a.my_tag_id
+             WHERE a.track_id = ?1 AND b.track_id != ?1",
+        )?;
+        let rows = stmt.query_map([track], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn my_tag_tracks(&self, tag: i64) -> Result<Vec<TrackId>> {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT track.id FROM track_my_tag x JOIN track ON track.id = x.track_id

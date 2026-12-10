@@ -1554,3 +1554,45 @@ body.dragging-track .tree-drop-new.drop-hover {
   max-height: 80vh;
   overflow-y: auto;
 }
+
+/* Related Tracks, in the track detail panel */
+.related h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.related h3 select {
+  margin-left: auto;
+  max-width: 50%;
+}
+.related-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 260px;
+  overflow-y: auto;
+}
+.related-list li {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 8px;
+  padding: 3px 4px;
+  border-radius: 4px;
+  cursor: grab;
+  user-select: none;
+}
+.related-list li:hover {
+  background: var(--accent-soft);
+}
+.related-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.related-rules {
+  display: grid;
+  gap: 4px;
+}
+.related-rules input[type="number"] {
+  width: 48px;
+}

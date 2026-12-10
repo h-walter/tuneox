@@ -26,6 +26,7 @@ mod my_tags;
 mod player_settings;
 mod playlists;
 mod quality;
+mod related;
 mod saves;
 mod stick_cues;
 mod stick_home;
@@ -130,6 +131,7 @@ pub use quality::{
     DismissTrackIssuesInput, DismissedIssue, FileQuality, ListTrackIssues, ListTrackIssuesOutput,
     Quality, TrackQuality,
 };
+pub use related::{RelatedTracks, SaveRelatedTracksRule};
 pub use saves::{Save, SaveFailure, Saver};
 pub use stick_cues::{ImportUsbCues, ImportUsbCuesOutput};
 pub use stick_home::{Home, ImportUsbChanges};
@@ -453,6 +455,8 @@ registry![
     ImportUsbChanges,
     GetPlayerSettings,
     SetPlayerSettings,
+    RelatedTracks,
+    SaveRelatedTracksRule,
     CreateDevicePlaylist,
     RenameDevicePlaylist,
     MoveDevicePlaylist,

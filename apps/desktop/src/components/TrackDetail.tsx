@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Artwork } from "./Artwork";
+import { RelatedTracks } from "./RelatedTracks";
+import type { TrackRow } from "../model";
 import { api, type Cue, type TrackDetails } from "../api";
 import { useDeck, useMixer } from "../decks/hooks";
 import { camelot, formatDuration, formatPosition } from "../model";
@@ -11,8 +13,11 @@ export function TrackDetail({
   trackId,
   version,
   onEdit,
+  rowOf,
 }: {
   trackId: number | null;
+  /** Library rows by ID, for Related Tracks; omit to leave it out (a stick's tracks). */
+  rowOf?: (id: number) => TrackRow | undefined;
   /** Bumped when the track's tags change, to read them again. */
   version?: number;
   onEdit?: () => void;
@@ -96,6 +101,8 @@ export function TrackDetail({
             </div>
           ))}
       </dl>
+
+      {rowOf && <RelatedTracks trackId={track.id} rowOf={rowOf} />}
 
       <section>
         <h3>Beat grid</h3>

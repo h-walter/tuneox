@@ -348,6 +348,13 @@ export const api = {
   copyUsbTracks: (path: string, trackIds: number[]) =>
     run<{ track_ids: number[] }>("copy_usb_tracks", { path, track_ids: trackIds }).then((r) => r.track_ids),
   /** Writes playlists to a stick for older players; `playlistIds` null = all. */
+  relatedTracks: (trackId: number, ruleSet: string | null) =>
+    run<{ rule_set: RelatedRuleSet; rule_sets: RelatedRuleSet[]; tracks: { track_id: number; matched: number }[] }>(
+      "related_tracks",
+      { track_id: trackId, ...(ruleSet ? { rule_set: ruleSet } : {}) },
+    ),
+  saveRelatedTracksRule: (ruleSet: RelatedRuleSet) =>
+    run<{ rule_sets: RelatedRuleSet[] }>("save_related_tracks_rule", { rule_set: ruleSet }),
   playerSettings: () => run<{ settings: PlayerSetting[] }>("get_player_settings", {}).then((r) => r.settings),
   setPlayerSettings: (settings: Record<string, string>) => run("set_player_settings", { settings }),
   exportUsb: (path: string, playlistIds: number[] | null, replaceExisting: boolean, newerPlayers: boolean) =>
@@ -368,6 +375,21 @@ export function onProgress(
 }
 
 /** A background job writing to a stick (an export, a sync). */
+/** A Related Tracks condition (`related_tracks`). */
+export type RelatedRule =
+  | { field: "key"; compatible: boolean }
+  | { field: "bpm"; percent: number }
+  | {
+      field: "artist" | "genre" | "label" | "color" | "comment" | "year" | "format" | "rating" | "history" | "my_tag";
+    };
+
+export interface RelatedRuleSet {
+  name: string;
+  rules: RelatedRule[];
+  /** Any rule rather than all. */
+  any: boolean;
+}
+
 /** A player or mixer setting (`get_player_settings`). */
 export interface PlayerSetting {
   name: string;

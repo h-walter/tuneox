@@ -1495,6 +1495,7 @@ export default function App() {
               trackId={selectedId}
               version={detailVersion}
               onEdit={onDevice ? undefined : () => editSelected.current()}
+              rowOf={onDevice ? undefined : (id) => tracks.get(id)}
             />
           </>
         )}
