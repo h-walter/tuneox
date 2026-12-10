@@ -43,8 +43,9 @@ pub(crate) struct Contexts {
 }
 
 /// Commands that run on [`Contexts::background`].
-const BACKGROUND: [&str; 4] = [
+const BACKGROUND: [&str; 5] = [
     "export_usb",
+    "add_to_device_playlist",
     "sync_usb_sticks",
     "import_usb_changes",
     "consolidate_tracks",
@@ -88,6 +89,12 @@ impl Contexts {
             .get("path")
             .and_then(Value::as_str)
             .map(str::to_string);
+        // An open handle on the stick makes macOS refuse to eject it while
+        // it's written, naming TuneOx as the app using it.
+        let _hold = stick
+            .as_ref()
+            .filter(|_| background)
+            .and_then(|p| std::fs::File::open(p).ok());
         if background {
             let command = name.to_string();
             let path = stick.clone();

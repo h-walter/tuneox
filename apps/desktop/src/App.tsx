@@ -468,7 +468,20 @@ export default function App() {
   };
   const addToStick = useCallback(
     async (path: string, id: number, trackIds: number[]) => {
-      toast("Copying to the stick…");
+      // Shown in the playlist at once; the copy carries on behind it.
+      setUsb((u) =>
+        u?.path === path
+          ? {
+              ...u,
+              library: {
+                ...u.library,
+                playlists: u.library.playlists.map((p) =>
+                  p.id === id ? { ...p, track_ids: [...p.track_ids, ...trackIds] } : p,
+                ),
+              },
+            }
+          : u,
+      );
       const r = await stickEdit(api.addToDevicePlaylist(path, id, trackIds));
       if (!r) return;
       const parts = [`Added ${r.added} ${r.added === 1 ? "track" : "tracks"}`];
@@ -676,7 +689,9 @@ export default function App() {
           : ((view.history ? usb.library.histories : usb.library.playlists).find((p) => p.id === view.playlist)
               ?.track_ids ?? []);
       return ids.flatMap((id, i) => {
-        const row = usbRows.get(id);
+        // A track just dropped on a stick playlist shows from the library
+        // while its audio is still copying.
+        const row = usbRows.get(id) ?? tracks.get(id);
         return row ? [{ row, position: i + 1 }] : [];
       });
     }
