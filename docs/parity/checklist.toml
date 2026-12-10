@@ -1264,7 +1264,7 @@ priority = "P2"
 commands = ["get_player_settings", "set_player_settings"]
 tests = ["defaults_come_out_as_rekordbox_writes_them", "settings_land_in_their_byte", "settings_are_kept_and_reach_the_stick"]
 manual = ["Change quantize and tempo range in TuneOx, export, plug into an XDJ-RX3: the player starts with them"]
-notes = "MYSETTING, MYSETTING2, DJMMYSETTING and DEVSETTING: 42 settings (layout from pyrekordbox, values cross-checked with Deep Symmetry's settings packet), CRC-16/XMODEM. Defaults come out byte-identical to rekordbox 7's (set TUNEOX_SETTINGS_DIR to run that test). Kept in player-settings.json next to the library; exports write them only once some are set, so a stick's own settings stay otherwise. Not yet: colours and My Tag settings."
+notes = "MYSETTING, MYSETTING2, DJMMYSETTING and DEVSETTING: 42 settings (layout from pyrekordbox, values cross-checked with Deep Symmetry's settings packet), CRC-16/XMODEM. Defaults come out byte-identical to rekordbox 7's (set TUNEOX_SETTINGS_DIR to run that test). Kept in player-settings.json next to the library; exports write them only once some are set, so a stick's own settings stay otherwise. Colour names are rekordbox's fixed eight, as TuneOx's track colours are. My Tags aren't written to sticks yet; this library has none."
 
 [[item]]
 id = "U07"
@@ -1273,6 +1273,7 @@ feature = "Artwork thumbnails and hot cue bank lists on the stick"
 rekordbox = "PIONEER/Artwork; hotCueBankList tables"
 priority = "P2"
 tests = ["export_writes_artwork_thumbnails"]
+notes = "Each distinct embedded cover becomes an 80 px and a 240 px (_m) JPEG under PIONEER/Artwork, shared by tracks with the same cover (140 of 148 tracks on HUGOTECH). Hot cue bank lists aren't written: TuneOx has none to write (its library has no bank lists, and rekordbox's aren't imported). Build both together if bank lists are ever wanted."
 
 [[item]]
 id = "U08"
