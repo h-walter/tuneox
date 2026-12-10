@@ -2,7 +2,7 @@
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use tuneox_core::{Playlist, PlaylistId, PlaylistKind, TrackId};
+use tuneox_core::{Playlist, PlaylistId, PlaylistKind, SmartRules, TrackId};
 
 use crate::{Command, Context, Effect, Error, Result};
 
@@ -84,6 +84,82 @@ impl Command for CreatePlaylist {
             .library
             .create_playlist(input.parent_id, &input.name, kind)?;
         playlist(ctx, id)
+    }
+}
+
+pub struct CreateSmartPlaylist;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateSmartPlaylistInput {
+    pub name: String,
+    /// The folder to create it in; omit for the top level.
+    pub parent_id: Option<PlaylistId>,
+    pub rules: SmartRules,
+}
+
+impl Command for CreateSmartPlaylist {
+    const NAME: &'static str = "create_smart_playlist";
+    const DESCRIPTION: &'static str = "Creates a smart playlist: its tracks are the collection tracks matching its rules, worked out whenever it's read (so it stays up to date). Each rule is a field (title, artist, album, genre, label, remixer, comment, key, bpm, rating, color, year, plays, added, format, my_tag), an op (is, is_not, contains, not_contains, at_least, at_most, between with value2, in_last_days) and a value. All rules must match, or any with any: true; limit keeps the most recently added.";
+    const EFFECT: Effect = Effect::Edit;
+    type Input = CreateSmartPlaylistInput;
+    type Output = Playlist;
+
+    fn run(ctx: &mut Context, input: CreateSmartPlaylistInput) -> Result<Playlist> {
+        let id = ctx
+            .library
+            .create_smart_playlist(input.parent_id, &input.name, &input.rules)?;
+        playlist(ctx, id)
+    }
+}
+
+pub struct UpdateSmartPlaylist;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateSmartPlaylistInput {
+    pub id: PlaylistId,
+    pub rules: SmartRules,
+}
+
+impl Command for UpdateSmartPlaylist {
+    const NAME: &'static str = "update_smart_playlist";
+    const DESCRIPTION: &'static str = "Replaces a smart playlist's rules (see create_smart_playlist). A smart playlist imported from rekordbox starts with rules TuneOx can't read, and holds nothing until they're set here.";
+    const EFFECT: Effect = Effect::Edit;
+    type Input = UpdateSmartPlaylistInput;
+    type Output = Playlist;
+
+    fn run(ctx: &mut Context, input: UpdateSmartPlaylistInput) -> Result<Playlist> {
+        ctx.library.set_smart_rules(input.id, &input.rules)?;
+        playlist(ctx, input.id)
+    }
+}
+
+pub struct GetSmartPlaylist;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GetSmartPlaylistInput {
+    pub id: PlaylistId,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct GetSmartPlaylistOutput {
+    /// None for rules TuneOx can't read (imported from rekordbox).
+    pub rules: Option<SmartRules>,
+}
+
+impl Command for GetSmartPlaylist {
+    const NAME: &'static str = "get_smart_playlist";
+    const DESCRIPTION: &'static str = "A smart playlist's rules (see create_smart_playlist).";
+    const EFFECT: Effect = Effect::Read;
+    type Input = GetSmartPlaylistInput;
+    type Output = GetSmartPlaylistOutput;
+
+    fn run(ctx: &mut Context, input: GetSmartPlaylistInput) -> Result<GetSmartPlaylistOutput> {
+        Ok(GetSmartPlaylistOutput {
+            rules: ctx.library.smart_rules(input.id)?,
+        })
     }
 }
 
@@ -596,5 +672,112 @@ mod tests {
             json!({ "ids": [a, folder], "name": "x" }),
         );
         assert!(err.contains("plain playlist"), "{err}");
+    }
+}
+
+#[cfg(test)]
+mod smart_tests {
+    use crate::Context;
+    use serde_json::json;
+    use tuneox_core::TrackInfo;
+
+    #[test]
+    fn smart_playlists_evaluate_their_rules() {
+        let mut ctx = Context::new(tuneox_library::Library::open_in_memory().unwrap(), None);
+        let import = ctx.library.import("files", "local").unwrap();
+        let add = |n: &str, genre: &str, bpm: f64| {
+            let info = TrackInfo {
+                path: format!("/music/{n}.mp3"),
+                title: n.into(),
+                genre: Some(genre.into()),
+                bpm: Some(bpm),
+                ..Default::default()
+            };
+            import.upsert_track(n, &info, None).unwrap().id
+        };
+        let (a, _b, c) = (
+            add("A", "Techno", 128.0),
+            add("B", "House", 124.0),
+            add("C", "techno", 140.0),
+        );
+        import.commit().unwrap();
+        let run = |ctx: &mut crate::Context, name: &str, input: serde_json::Value| {
+            crate::run_json(ctx, name, input).unwrap_or_else(|e| panic!("{name}: {e}"))
+        };
+        let rules = json!({ "rules": [{ "field": "genre", "op": "is", "value": "Techno" }] });
+        let list = run(
+            &mut ctx,
+            "create_smart_playlist",
+            json!({ "name": "Techno", "rules": rules }),
+        );
+        assert_eq!(
+            (list["kind"].as_str(), list["track_count"].as_u64()),
+            (Some("smart"), Some(2))
+        );
+        let id = list["id"].as_i64().unwrap();
+        assert_eq!(ctx.library.playlist_tracks(id).unwrap(), [a, c]);
+
+        // Live: a new track that matches is in it at once.
+        let import = ctx.library.import("files", "local").unwrap();
+        let d = import
+            .upsert_track(
+                "D",
+                &TrackInfo {
+                    path: "/music/D.mp3".into(),
+                    title: "D".into(),
+                    genre: Some("Techno".into()),
+                    bpm: Some(130.0),
+                    ..Default::default()
+                },
+                None,
+            )
+            .unwrap()
+            .id;
+        import.commit().unwrap();
+        assert_eq!(ctx.library.playlist_tracks(id).unwrap(), [a, c, d]);
+
+        // Edited rules: techno between 125 and 135 BPM.
+        let rules = json!({ "rules": [
+            { "field": "genre", "op": "is", "value": "techno" },
+            { "field": "bpm", "op": "between", "value": "125", "value2": "135" } ] });
+        run(
+            &mut ctx,
+            "update_smart_playlist",
+            json!({ "id": id, "rules": rules }),
+        );
+        assert_eq!(ctx.library.playlist_tracks(id).unwrap(), [a, d]);
+        assert_eq!(
+            run(&mut ctx, "get_smart_playlist", json!({ "id": id }))["rules"],
+            rules
+                .as_object()
+                .map(|o| {
+                    let mut o = o.clone();
+                    o.insert("any".into(), json!(false));
+                    serde_json::Value::Object(o)
+                })
+                .unwrap()
+        );
+        // Tracks can't be put in by hand; a plain playlist has no rules.
+        assert!(
+            crate::run_json(
+                &mut ctx,
+                "add_to_playlist",
+                json!({ "id": id, "track_ids": [c] })
+            )
+            .is_err()
+        );
+        let plain = run(&mut ctx, "create_playlist", json!({ "name": "Plain" }))["id"].clone();
+        assert!(
+            crate::run_json(
+                &mut ctx,
+                "update_smart_playlist",
+                json!({ "id": plain, "rules": rules })
+            )
+            .is_err()
+        );
+        // Undo takes the edit back.
+        run(&mut ctx, "undo", json!({}));
+        run(&mut ctx, "undo", json!({}));
+        assert_eq!(ctx.library.playlist_tracks(id).unwrap(), [a, c, d]);
     }
 }

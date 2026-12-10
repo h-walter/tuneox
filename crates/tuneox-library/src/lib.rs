@@ -379,7 +379,11 @@ impl Library {
                 track_count: r.get(5)?,
             })
         })?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let mut lists: Vec<Playlist> = rows.collect::<rusqlite::Result<_>>()?;
+        for p in lists.iter_mut().filter(|p| p.kind == PlaylistKind::Smart) {
+            p.track_count = self.playlist_tracks(p.id)?.len() as u32;
+        }
+        Ok(lists)
     }
 
     pub fn track(&self, id: TrackId) -> Result<Option<Track>> {
@@ -574,7 +578,11 @@ impl Library {
     }
 
     /// Track IDs of a playlist, in order.
+    /// A smart playlist's come from its rules.
     pub fn playlist_tracks(&self, playlist: PlaylistId) -> Result<Vec<TrackId>> {
+        if let Some(rules) = self.smart_rules(playlist)? {
+            return self.smart_tracks(&rules);
+        }
         let mut stmt = self.conn.prepare_cached(
             "SELECT track_id FROM playlist_track WHERE playlist_id = ?1 ORDER BY position",
         )?;
@@ -1299,6 +1307,7 @@ mod history;
 mod merge;
 mod my_tags;
 mod playlists;
+mod smart;
 mod tracks;
 mod trash;
 mod undo;

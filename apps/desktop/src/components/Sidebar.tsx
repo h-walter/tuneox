@@ -59,6 +59,8 @@ interface Props {
   edits: PlaylistEdits;
   deviceEdits: DeviceEdits;
   footer: React.ReactNode;
+  /** Create a smart playlist in `parent`, or edit one. */
+  onSmart: (target: { parent: number | null } | { playlist: Playlist }) => void;
 }
 
 const DRAG_THRESHOLD_PX = 5;
@@ -79,6 +81,7 @@ export function Sidebar({
   edits,
   deviceEdits,
   footer,
+  onSmart,
 }: Props) {
   const children = useMemo(() => {
     const map = new Map<number | null, Playlist[]>();
@@ -270,6 +273,7 @@ export function Sidebar({
     const items: MenuItem[] = [
       { label: "New playlist", onSelect: () => create(parent, false) },
       { label: "New folder", onSelect: () => create(parent, true) },
+      { label: "New smart playlist…", onSelect: () => onSmart({ parent }) },
     ];
     if (!p) return items;
     const ids = pickedIds();
@@ -277,6 +281,7 @@ export function Sidebar({
     if (chosen.length === 1) {
       items.push({ label: "Rename", onSelect: () => setEditing(p.id) });
       if (p.kind === "playlist") items.push({ label: "Duplicate", onSelect: () => duplicate(p) });
+      if (p.kind === "smart") items.push({ label: "Edit rules…", onSelect: () => onSmart({ playlist: p }) });
     } else if (chosen.every((c) => c.kind === "playlist")) {
       items.push({ label: `Merge ${chosen.length} playlists…`, onSelect: () => setAsk({ kind: "merge", ids }) });
     }
@@ -502,6 +507,7 @@ export function Sidebar({
           items={[
             { label: "New playlist", onSelect: () => create(newMenu.parent, false) },
             { label: "New folder", onSelect: () => create(newMenu.parent, true) },
+            { label: "New smart playlist…", onSelect: () => onSmart({ parent: newMenu.parent }) },
           ]}
         />
       )}

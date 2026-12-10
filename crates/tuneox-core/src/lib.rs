@@ -7,6 +7,7 @@ mod beatgrid;
 mod cue;
 mod key;
 mod playlist;
+mod smart;
 mod track;
 mod waveform;
 
@@ -14,5 +15,6 @@ pub use beatgrid::{Beat, BeatGrid};
 pub use cue::Cue;
 pub use key::{Mode, MusicalKey};
 pub use playlist::{Playlist, PlaylistId, PlaylistKind};
+pub use smart::{SmartContext, SmartField, SmartOp, SmartRule, SmartRules};
 pub use track::{FileType, Track, TrackColor, TrackId, TrackInfo};
 pub use waveform::{BandGains, Waveform, WaveformResolution, WaveformStyle};

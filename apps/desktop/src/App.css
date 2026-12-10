@@ -1645,3 +1645,14 @@ body.dragging-track .tree-drop-new.drop-hover {
   white-space: nowrap;
   font-size: 11px;
 }
+
+/* Smart playlist rules */
+.smart-rule {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0;
+}
+.smart-rule input {
+  width: 110px;
+}
