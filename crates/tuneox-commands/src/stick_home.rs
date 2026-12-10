@@ -405,6 +405,7 @@ mod tests {
                     playlist_ids: Some(vec![gigs]),
                     replace_existing: false,
                     newer_players: Some(false),
+                    dry_run: false,
                 },
             )
             .unwrap()

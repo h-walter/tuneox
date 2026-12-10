@@ -502,6 +502,7 @@ mod tests {
                 playlist_ids: Some(vec![saturday]),
                 replace_existing: false,
                 newer_players: None,
+                dry_run: false,
             },
         )
         .unwrap();

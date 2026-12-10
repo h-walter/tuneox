@@ -56,6 +56,7 @@ fn main() {
             playlist_ids: Some(wanted),
             replace_existing: false,
             newer_players: None,
+            dry_run: false,
         },
     )
     .unwrap();

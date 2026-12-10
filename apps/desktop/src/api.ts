@@ -138,6 +138,8 @@ export interface ExportReport {
   removed: number;
   /** Cue changes made on players brought home first. */
   cue_changes: number;
+  /** What a player couldn't take and was left off (stick limits). */
+  warnings: string[];
 }
 
 /** A play history session brought home from a stick. */

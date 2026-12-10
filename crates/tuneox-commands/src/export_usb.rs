@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use tuneox_core::{PlaylistId, PlaylistKind, Track, TrackColor, TrackId};
+use tuneox_core::{Playlist, PlaylistId, PlaylistKind, Track, TrackColor, TrackId};
 use tuneox_pioneer::anlz::AnlzFile;
 use tuneox_pioneer::pdb::{DeviceLibrary, PdbPlaylist, PdbTrack};
 use tuneox_pioneer::{onelibrary, pdb_write};
@@ -51,6 +51,10 @@ pub struct ExportUsbInput {
     /// (`list_devices` says so in `onelibrary_writable`).
     #[serde(default)]
     pub newer_players: Option<bool>,
+    /// Only work out what the export would do: nothing is written, here or
+    /// on the stick.
+    #[serde(default)]
+    pub dry_run: bool,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -81,7 +85,22 @@ pub struct ExportUsbOutput {
     /// Cue changes made on players brought home first: tracks whose cues
     /// the player's replaced, plus player cues added as memory cues.
     pub cue_changes: u32,
+    /// What a player couldn't take and was left off, e.g. tracks past a
+    /// playlist's 10,000th.
+    pub warnings: Vec<String>,
+    /// Audio files this export copies (or, in a dry run, would copy) and
+    /// their size, worked out before anything is written.
+    pub audio_to_copy: usize,
+    pub bytes_to_copy: u64,
+    /// Free space on the stick before the export, where the system says.
+    pub free_bytes: Option<u64>,
 }
+
+/// What players and rekordbox allow on a stick.
+const MAX_PLAYLIST_TRACKS: usize = 10_000;
+const MAX_LISTS: usize = 1_000;
+/// Room kept free for the databases, analysis files and artwork.
+const SPACE_MARGIN: u64 = 32 << 20;
 
 pub struct ExportUsb;
 
@@ -127,7 +146,7 @@ impl Command for ExportUsb {
         // replaced: history, songs and playlists from elsewhere, tag and cue
         // changes. If that fails the stick isn't written, so nothing on it
         // is lost.
-        let home = match existing.is_empty() {
+        let home = match existing.is_empty() || input.dry_run {
             true => Home::default(),
             false => match crate::devices::read_stick(&root) {
                 Ok(lib) => crate::stick_home::bring_home(ctx, &root, &lib)?,
@@ -187,7 +206,61 @@ impl Command for ExportUsb {
             removed: 0,
             cue_changes: home.cues_updated as u32,
             home,
+            warnings: Vec::new(),
+            audio_to_copy: 0,
+            bytes_to_copy: 0,
+            free_bytes: free_space(&root),
         };
+        // rekordbox's caps: past them a player may not load the stick. `all`
+        // lists parents before children, so the first 1,000 keep every
+        // folder above what's kept.
+        let mut selected: Vec<&Playlist> = all.iter().filter(|p| chosen.contains(&p.id)).collect();
+        if selected.len() > MAX_LISTS {
+            out.warnings.push(format!(
+                "A stick holds at most {MAX_LISTS} playlists and folders: {} were left off.",
+                selected.len() - MAX_LISTS
+            ));
+            selected.truncate(MAX_LISTS);
+        }
+        let mut playlist_tracks = HashMap::new();
+        for p in selected.iter().filter(|p| p.kind != PlaylistKind::Folder) {
+            let mut ids = ctx.library.playlist_tracks(p.id)?;
+            if ids.len() > MAX_PLAYLIST_TRACKS {
+                out.warnings.push(format!(
+                    "\"{}\" has {} tracks; a stick's playlist holds {MAX_PLAYLIST_TRACKS}, so the rest were left off.",
+                    p.name,
+                    ids.len()
+                ));
+                ids.truncate(MAX_PLAYLIST_TRACKS);
+            }
+            playlist_tracks.insert(p.id, ids);
+        }
+        // How much audio has to be copied, before anything is: a stick that
+        // fills up halfway is worse than one that wasn't touched.
+        (out.audio_to_copy, out.bytes_to_copy) =
+            to_copy(ctx, &root, &playlist_tracks, before.as_ref())?;
+        if input.dry_run {
+            let unique: HashSet<_> = playlist_tracks.values().flatten().collect();
+            for id in unique {
+                match ctx.library.track(*id)? {
+                    Some(t) if Path::new(&t.info.path).is_file() => out.tracks += 1,
+                    Some(t) => out.missing.push(t.info.path),
+                    None => {}
+                }
+            }
+            out.playlists = selected.len();
+            return Ok(out);
+        }
+        if let Some(free) = out.free_bytes
+            && out.bytes_to_copy + SPACE_MARGIN > free
+        {
+            return Err(Error::InvalidInput(format!(
+                "{} doesn't have room: this export copies {} MB of audio and {} MB is free. Nothing was written.",
+                input.path,
+                (out.bytes_to_copy + SPACE_MARGIN).div_ceil(1 << 20),
+                free >> 20
+            )));
+        }
         let mut stick_ids: HashMap<TrackId, u32> = HashMap::new();
         let mut tracks = Vec::new();
         let mut used_paths = HashSet::new();
@@ -206,25 +279,15 @@ impl Command for ExportUsb {
             .filter_map(|(stored, w)| Some((w.from.as_ref()?.path.as_str(), stored.as_str())))
             .collect();
         let mut on_stick_audio = None;
-        let playlist_ids: HashMap<PlaylistId, u32> = all
-            .iter()
-            .filter(|p| chosen.contains(&p.id))
-            .zip(1..)
-            .map(|(p, n)| (p.id, n))
-            .collect();
+        let playlist_ids: HashMap<PlaylistId, u32> =
+            selected.iter().zip(1..).map(|(p, n)| (p.id, n)).collect();
 
-        let mut total = 0;
-        for p in all
-            .iter()
-            .filter(|p| chosen.contains(&p.id) && p.kind != PlaylistKind::Folder)
-        {
-            total += ctx.library.playlist_tracks(p.id)?.len() as u64;
-        }
+        let total = playlist_tracks.values().map(|t| t.len() as u64).sum();
         let mut done = 0;
-        for p in all.iter().filter(|p| chosen.contains(&p.id)) {
+        for p in &selected {
             let mut track_ids = Vec::new();
-            if p.kind != PlaylistKind::Folder {
-                for id in ctx.library.playlist_tracks(p.id)? {
+            if let Some(ids) = playlist_tracks.get(&p.id) {
+                for &id in ids {
                     ctx.progress("copying tracks", done, total);
                     done += 1;
                     if let Some(&stick) = stick_ids.get(&id) {
@@ -434,6 +497,80 @@ impl Command for ExportUsb {
     }
 }
 
+/// The audio files an export will copy, and their bytes: those not already
+/// on the stick from an earlier export of the same file, or (on a stick
+/// someone else wrote) with no file of the same audio length there.
+fn to_copy(
+    ctx: &Context,
+    root: &Path,
+    playlist_tracks: &HashMap<PlaylistId, Vec<TrackId>>,
+    before: Option<&stick_manifest::Manifest>,
+) -> Result<(usize, u64)> {
+    let placed: HashMap<&str, (&str, &stick_manifest::Written)> = before
+        .iter()
+        .flat_map(|m| &m.files)
+        .filter_map(|(stored, w)| Some((w.from.as_ref()?.path.as_str(), (stored.as_str(), w))))
+        .collect();
+    let mut on_stick_audio = None;
+    let mut seen = HashSet::new();
+    let (mut files, mut bytes) = (0, 0);
+    for &id in playlist_tracks.values().flatten() {
+        if !seen.insert(id) {
+            continue;
+        }
+        let Some(track) = ctx.library.track(id)? else {
+            continue;
+        };
+        let source = Path::new(&track.info.path);
+        let Ok(meta) = std::fs::metadata(source) else {
+            continue;
+        };
+        let current = placed
+            .get(track.info.path.as_str())
+            .is_some_and(|(stored, w)| {
+                w.from.as_ref().is_some_and(|f| f.size == meta.len())
+                    && std::fs::metadata(on_stick(root, stored)).is_ok_and(|m| m.len() == w.size)
+            });
+        // ponytail: matches by audio length only (no read), so it can
+        // undercount; copy_audio still checks each file for real.
+        let reused = !current
+            && stick_manifest::audio_len(source).is_some_and(|len| {
+                on_stick_audio
+                    .get_or_insert_with(|| stick_manifest::audio_on_stick(root))
+                    .contains_key(&len)
+            });
+        if !current && !reused {
+            files += 1;
+            bytes += meta.len();
+        }
+    }
+    Ok((files, bytes))
+}
+
+/// Free bytes on the volume holding `path`, where the system says.
+fn free_space(path: &Path) -> Option<u64> {
+    #[cfg(test)]
+    if let Some(free) = tests::FREE.get() {
+        return Some(free);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+        let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+        // SAFETY: a valid C string and a zeroed struct statvfs fills in.
+        if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
+            return None;
+        }
+        Some(st.f_bavail as u64 * st.f_frsize as u64)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
+}
+
 /// Whether this build can write OneLibrary (it needs the key at build time).
 pub(crate) fn onelibrary_writable() -> bool {
     tuneox_pioneer::keys::onelibrary().is_ok()
@@ -508,9 +645,14 @@ pub(crate) fn stick_path(track: &Track, used: &mut HashSet<String>) -> String {
         let s = s.map(clean).filter(|s| !s.is_empty());
         s.unwrap_or_else(|| fallback.to_string())
     };
-    let artist = part(track.info.artist.as_deref(), "UnknownArtist");
-    let album = part(track.info.album.as_deref(), "UnknownAlbum");
-    let stem = part(source.file_stem().and_then(|s| s.to_str()), "Track");
+    // Short enough that the whole path stays under FAT32's 255 characters.
+    let short = |s: String, n: usize| clean(&s.chars().take(n).collect::<String>());
+    let artist = short(part(track.info.artist.as_deref(), "UnknownArtist"), 60);
+    let album = short(part(track.info.album.as_deref(), "UnknownAlbum"), 60);
+    let stem = short(
+        part(source.file_stem().and_then(|s| s.to_str()), "Track"),
+        100,
+    );
     let ext = source.extension().and_then(|e| e.to_str()).unwrap_or("");
     for n in 1.. {
         let name = if n == 1 {
@@ -763,6 +905,7 @@ impl Command for SyncUsbSticks {
                     playlist_ids: selection.playlist_ids,
                     replace_existing: false,
                     newer_players: Some(selection.newer_players && onelibrary_writable()),
+                    dry_run: false,
                 },
             );
             sticks.push(match export {
@@ -796,6 +939,11 @@ pub(crate) mod tests {
     use tuneox_core::TrackInfo;
     use tuneox_library::Library;
     use tuneox_pioneer::pdb;
+
+    thread_local! {
+        /// Free space the export sees, in tests.
+        pub(crate) static FREE: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+    }
 
     fn info(path: &Path, title: &str, artist: &str) -> TrackInfo {
         TrackInfo {
@@ -909,6 +1057,7 @@ pub(crate) mod tests {
                     playlist_ids: None,
                     replace_existing: false,
                     newer_players: None,
+                    dry_run: false,
                 },
             )
             .unwrap()
@@ -1066,6 +1215,7 @@ pub(crate) mod tests {
                     playlist_ids: only,
                     replace_existing: false,
                     newer_players: Some(false),
+                    dry_run: false,
                 },
             )
             .unwrap()
@@ -1125,6 +1275,7 @@ pub(crate) mod tests {
             playlist_ids: None,
             replace_existing: replace,
             newer_players: None,
+            dry_run: false,
         };
         let err = ExportUsb::run(&mut ctx, input(false))
             .unwrap_err()
@@ -1162,6 +1313,7 @@ pub(crate) mod tests {
             &mut ctx,
             ExportUsbInput {
                 newer_players: Some(false),
+                dry_run: false,
                 ..input(false)
             },
         )
@@ -1195,6 +1347,7 @@ pub(crate) mod tests {
                 playlist_ids: Some(vec![saturday.id]),
                 replace_existing: false,
                 newer_players: None,
+                dry_run: false,
             },
         )
         .unwrap();
@@ -1323,6 +1476,151 @@ pub(crate) mod tests {
                 .as_str()
                 .unwrap()
                 .contains("export to it once")
+        );
+    }
+
+    fn export(ctx: &mut Context, stick: &Path, dry_run: bool) -> Result<ExportUsbOutput> {
+        ExportUsb::run(
+            ctx,
+            ExportUsbInput {
+                path: stick.display().to_string(),
+                playlist_ids: None,
+                replace_existing: false,
+                newer_players: None,
+                dry_run,
+            },
+        )
+    }
+
+    fn sticks(tmp: &Path) -> (PathBuf, PathBuf) {
+        let (music, stick) = (tmp.join("music"), tmp.join("STICK"));
+        std::fs::create_dir_all(&music).unwrap();
+        std::fs::create_dir_all(&stick).unwrap();
+        (music, stick)
+    }
+
+    fn is_empty(dir: &Path) -> bool {
+        std::fs::read_dir(dir).unwrap().next().is_none()
+    }
+
+    #[test]
+    fn export_dry_run_writes_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (music, stick) = sticks(tmp.path());
+        let mut ctx = setup(&music);
+        let out = export(&mut ctx, &stick, true).unwrap();
+        assert_eq!((out.tracks, out.playlists, out.missing.len()), (2, 3, 1));
+        assert_eq!((out.audio_to_copy, out.bytes_to_copy), (2, 10));
+        assert!(is_empty(&stick));
+
+        // After a real export, a dry run has nothing left to copy.
+        export(&mut ctx, &stick, false).unwrap();
+        let again = export(&mut ctx, &stick, true).unwrap();
+        assert_eq!((again.audio_to_copy, again.bytes_to_copy), (0, 0));
+    }
+
+    #[test]
+    fn export_checks_free_space_first() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (music, stick) = sticks(tmp.path());
+        let mut ctx = setup(&music);
+        FREE.set(Some(SPACE_MARGIN + 5));
+        let refused = export(&mut ctx, &stick, false);
+        FREE.set(None);
+        assert!(
+            matches!(&refused, Err(Error::InvalidInput(m)) if m.contains("room")),
+            "{refused:?}"
+        );
+        assert!(is_empty(&stick), "nothing written to a stick without room");
+    }
+
+    #[test]
+    fn export_trims_playlists_over_ten_thousand_tracks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (music, stick) = sticks(tmp.path());
+        let mut ctx = setup(&music);
+        let friday = ctx
+            .library
+            .playlists()
+            .unwrap()
+            .into_iter()
+            .find(|p| p.name == "Friday")
+            .unwrap()
+            .id;
+        let a = ctx.library.playlist_tracks(friday).unwrap()[0];
+        ctx.library
+            .set_playlist_tracks(friday, &vec![a; MAX_PLAYLIST_TRACKS + 1])
+            .unwrap();
+        let out = export(&mut ctx, &stick, false).unwrap();
+        assert_eq!(out.warnings.len(), 1, "{:?}", out.warnings);
+        assert!(out.warnings[0].contains("Friday"));
+        let lib = pdb::read(stick.join("PIONEER/rekordbox/export.pdb")).unwrap();
+        let friday = lib.playlists.iter().find(|p| p.name == "Friday").unwrap();
+        assert_eq!(friday.track_ids.len(), MAX_PLAYLIST_TRACKS);
+    }
+
+    #[test]
+    fn export_caps_lists_and_histories() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (music, stick) = sticks(tmp.path());
+        let mut ctx = setup(&music);
+        for n in 0..MAX_LISTS {
+            ctx.library
+                .create_playlist(None, &format!("Extra {n}"), PlaylistKind::Playlist)
+                .unwrap();
+        }
+        let out = export(&mut ctx, &stick, false).unwrap();
+        assert_eq!(out.playlists, MAX_LISTS);
+        assert_eq!(out.warnings.len(), 1, "{:?}", out.warnings);
+        let lib = pdb::read(stick.join("PIONEER/rekordbox/export.pdb")).unwrap();
+        assert_eq!(lib.playlists.len(), MAX_LISTS);
+        assert!(
+            lib.playlists.iter().any(|p| p.name == "Friday"),
+            "the first ones are kept, folders with what's in them"
+        );
+        // A new library on the stick starts with no history (they come home
+        // first), so it's always under rekordbox's 999.
+        assert!(lib.histories.is_empty());
+    }
+
+    #[test]
+    fn stick_paths_are_fat32_safe() {
+        let long = "x".repeat(300);
+        let track = Track {
+            info: TrackInfo {
+                path: format!("/music/{long}?.mp3"),
+                artist: Some(format!("{long}:")),
+                album: Some(format!("{long}*")),
+                ..Default::default()
+            },
+            id: TrackId::from(1),
+        };
+        let path = stick_path(&track, &mut HashSet::new());
+        assert!(path.chars().count() < 255, "{} characters", path.len());
+        assert!(!path["/Contents/".len()..].contains(['<', '>', ':', '"', '\\', '|', '?', '*']));
+    }
+
+    #[test]
+    fn export_leaves_no_wal_or_shm_files() {
+        if !onelibrary_writable() {
+            eprintln!("skipped: this build has no OneLibrary key");
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let (music, stick) = sticks(tmp.path());
+        let mut ctx = setup(&music);
+        export(&mut ctx, &stick, false).unwrap();
+        let dir = stick.join("PIONEER/rekordbox");
+        let names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(names.contains(&"exportLibrary.db".to_string()), "{names:?}");
+        assert!(
+            !names
+                .iter()
+                .any(|n| n.ends_with("-wal") || n.ends_with("-shm") || n.ends_with("-journal")),
+            "a pulled stick must not depend on side files: {names:?}"
         );
     }
 }
