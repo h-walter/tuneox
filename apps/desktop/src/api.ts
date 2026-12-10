@@ -361,6 +361,13 @@ export const api = {
   track: (id: number) => run<TrackDetails>("get_track", { id }),
   importRekordbox: () => run<ImportReport>("import_rekordbox", {}),
   importRekordboxXml: (path: string) => run<ImportReport>("import_rekordbox_xml", { path }),
+  importM3u: (path: string, parentId: number | null) =>
+    run<{ playlist_id: number; name: string; tracks: number; added: number; missing: string[] }>("import_m3u", {
+      path,
+      parent_id: parentId,
+    }),
+  exportPlaylistFile: (playlistId: number, path: string) =>
+    run<{ path: string; tracks: number }>("export_playlist_file", { playlist_id: playlistId, path }),
   exportRekordboxXml: (path: string) =>
     run<{ tracks: number; playlists: number; cues: number; beat_grids: number }>("export_rekordbox_xml", { path }),
   devices: () => run<{ devices: Device[] }>("list_devices").then((r) => r.devices),

@@ -217,6 +217,9 @@ feature = "Import m3u/m3u8 playlists; export playlist as m3u8 and text"
 rekordbox = "Playlist context menu: Export a playlist to a file (m3u8, txt)"
 priority = "P2"
 commands = ["import_m3u", "export_playlist_file"]
+ui = ["Import playlist file…", "Export to file…"]
+tests = ["reads_m3u_paths_urls_and_relative_entries", "playlists_go_out_to_m3u8_and_text_and_back_in"]
+notes = "import_m3u reads .m3u/.m3u8 (UTF-8, else Latin-1; BOM, comments, file:// URLs and relative paths handled) into a new playlist named after the file: listed files already in the collection are used, others added as add_files does, missing ones reported. export_playlist_file writes m3u8 (#EXTINF with length and artist - title, absolute paths) or txt (tab-separated #, title, artist, album, genre, BPM, key in Camelot, time, path), picked by extension. In the sidebar: Import playlist file… (playlist and New menus) and Export to file… (a playlist's menu); ⌘Z removes an imported playlist. 2026-12-11 on a copy of the real library: 20 tracks out to m3u8 and txt and back in, same tracks in the same order."
 
 [[item]]
 id = "M09"
