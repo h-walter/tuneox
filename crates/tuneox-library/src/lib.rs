@@ -12,7 +12,7 @@ use tuneox_core::{
 };
 
 const SCHEMA: &str = include_str!("schema.sql");
-const SCHEMA_VERSION: i64 = 21;
+const SCHEMA_VERSION: i64 = 22;
 
 /// Upgrades from each older schema version: `MIGRATIONS[n]` takes a library
 /// from version n + 1 to n + 2. New libraries get `schema.sql` directly.
@@ -163,6 +163,14 @@ const MIGRATIONS: &[&str] = &[
          track_id  INTEGER NOT NULL REFERENCES track (id) ON DELETE CASCADE,
          my_tag_id INTEGER NOT NULL REFERENCES my_tag (id) ON DELETE CASCADE,
          PRIMARY KEY (my_tag_id, track_id)
+     );",
+    // 21 → 22: My Tags edited in TuneOx; re-imports keep them.
+    "ALTER TABLE my_tag ADD COLUMN edited INTEGER NOT NULL DEFAULT 0;
+     CREATE TABLE IF NOT EXISTS my_tag_tombstone (
+         source         TEXT NOT NULL,
+         source_library TEXT NOT NULL,
+         source_id      TEXT NOT NULL,
+         PRIMARY KEY (source, source_library, source_id)
      );",
 ];
 
@@ -1296,7 +1304,7 @@ mod undo;
 pub use change_sets::{ChangeSet, RowChange, StagedStep};
 pub use checks::QualityCheck;
 pub use history::{History, HistoryEntry, Played};
-pub use my_tags::MyTag;
+pub use my_tags::{MyTag, MyTagUpsert};
 pub use tracks::TrackEdit;
 pub use undo::{Edit, FileWrite, Recording};
 #[cfg(test)]

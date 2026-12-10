@@ -499,6 +499,9 @@ feature = "My Tag categories and tags: create, rename, reorder, delete"
 rekordbox = "browse::BrowseMyTagView, moveMyTag, modifyMyTagName"
 priority = "P1"
 commands = ["create_my_tag", "rename_my_tag", "move_my_tag", "delete_my_tag"]
+tests = ["my_tags_are_made_edited_and_put_on_tracks", "reimport_keeps_my_tags_edited_or_deleted_in_tuneox"]
+manual = ["Right-click My Tags in the sidebar: make a column and a tag, rename it, move it up and down, delete it; ⌘Z undoes each"]
+notes = "Added 2026-12-10. Columns and tags are edited from the sidebar's right-click menu (Move up / Move down, not drag). An imported column or tag edited here is kept as TuneOx has it by re-imports, and one deleted here stays deleted (my_tag_tombstone). Every edit is in the library-wide undo."
 
 [[item]]
 id = "G02"
@@ -506,7 +509,10 @@ area = "My Tag"
 feature = "Assign/unassign My Tags on tracks (batch); filter by My Tag; write tags to comment"
 rekordbox = "WriteOrEraseMyTagWindow; BrowseMytagFilter"
 priority = "P1"
-commands = ["tag_tracks", "untag_tracks"]
+commands = ["tag_tracks", "untag_tracks", "get_tracks_my_tags"]
+tests = ["my_tags_are_made_edited_and_put_on_tracks"]
+manual = ["Select tracks, right-click › My Tags: a tag the tracks all have shows ✓ and clicking it takes it off; others put it on. The tag's sidebar count and track list follow"]
+notes = "Added 2026-12-10. Tagging works on the whole selection from the track menu; a tag in the sidebar lists its tracks, which is the filter for one tag. Not yet: rekordbox's My Tag filter combining several tags (AND/OR), and writing tags into the comment field."
 
 # ───────────────────────── Analysis ─────────────────────────
 

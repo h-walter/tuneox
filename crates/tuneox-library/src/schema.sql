@@ -163,7 +163,16 @@ CREATE TABLE my_tag (
     source         TEXT,
     source_library TEXT,
     source_id      TEXT,
+    edited         INTEGER NOT NULL DEFAULT 0, -- changed in TuneOx: re-imports keep it
     UNIQUE (source, source_library, source_id)
+);
+
+-- Imported My Tags deleted in TuneOx, so re-imports don't bring them back.
+CREATE TABLE my_tag_tombstone (
+    source         TEXT NOT NULL,
+    source_library TEXT NOT NULL,
+    source_id      TEXT NOT NULL,
+    PRIMARY KEY (source, source_library, source_id)
 );
 
 CREATE TABLE track_my_tag (
