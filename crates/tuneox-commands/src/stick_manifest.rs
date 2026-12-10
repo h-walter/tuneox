@@ -340,21 +340,19 @@ pub(crate) fn remove_stale(root: &Path, before: &Manifest, now: &Manifest) -> us
     removed
 }
 
-/// After TuneOx edits a stick's playlists (`before` → `after`): playlists
-/// it created are TuneOx's too, ones it deleted are gone, renames follow.
-/// Playlists made on a player stay unlisted. No-op on a stick TuneOx never
-/// exported to.
-pub(crate) fn note_playlists(root: &Path, before: &[u8], after: &[u8]) {
+/// After TuneOx edits a stick's playlists (now `after`): ones it
+/// deleted are gone, renames follow. Playlists made on the stick, on a
+/// player or in TuneOx's stick view, stay unlisted: they're the stick's,
+/// and exports keep them. No-op on a stick TuneOx never exported to.
+pub(crate) fn note_playlists(root: &Path, after: &[u8]) {
     let Some(mut m) = read(root) else { return };
-    let (Ok(before), Ok(after)) = (pdb::parse(before), pdb::parse(after)) else {
+    let Ok(after) = pdb::parse(after) else {
         return;
     };
     m.playlists = after
         .playlists
         .iter()
-        .filter(|p| {
-            m.playlists.contains_key(&p.id) || !before.playlists.iter().any(|b| b.id == p.id)
-        })
+        .filter(|p| m.playlists.contains_key(&p.id))
         .map(|p| (p.id, p.name.clone()))
         .collect();
     if let Err(e) = write(root, &m) {
@@ -410,18 +408,18 @@ mod tests {
     #[test]
     fn tuneox_edits_are_tuneox_playlists_and_player_ones_are_not() {
         let tmp = tempfile::tempdir().unwrap();
-        note_playlists(tmp.path(), &pdb(&[]), &pdb(&[(1, "A")]));
+        note_playlists(tmp.path(), &pdb(&[(1, "A")]));
         assert!(read(tmp.path()).is_none(), "no manifest, nothing written");
 
         let mut m = Manifest::default();
         m.playlists.insert(1, "Friday".into());
         m.playlists.insert(4, "Deleted".into());
         write(tmp.path(), &m).unwrap();
-        // 2 was made on a player; TuneOx renames 1, deletes 4, creates 3.
-        let before = pdb(&[(1, "Friday"), (2, "On the player"), (4, "Deleted")]);
+        // 2 was made on a player; TuneOx renames 1, deletes 4, creates 3 on
+        // the stick, which makes 3 the stick's like 2.
         let after = pdb(&[(1, "Fri"), (2, "On the player"), (3, "New")]);
-        note_playlists(tmp.path(), &before, &after);
+        note_playlists(tmp.path(), &after);
         let names: Vec<_> = read(tmp.path()).unwrap().playlists.into_iter().collect();
-        assert_eq!(names, [(1, "Fri".to_string()), (3, "New".to_string())]);
+        assert_eq!(names, [(1, "Fri".to_string())]);
     }
 }

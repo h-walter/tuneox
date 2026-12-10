@@ -43,7 +43,7 @@ fn edit<T>(path: &str, f: impl FnOnce(&Path, &mut DeviceLibrary) -> Result<T>) -
     save_undo(&root, &data, one_data.as_deref())?;
     write_atomic(&file, &patched)?;
     remove_apple_double(&root, "/PIONEER/rekordbox/export.pdb");
-    crate::stick_manifest::note_playlists(&root, &data, &patched);
+    crate::stick_manifest::note_playlists(&root, &patched);
     if one_data.is_some() {
         let parse = |d: &[u8]| pdb::parse(d).map_err(|e| Error::InvalidInput(e.to_string()));
         // export.pdb is already written: a OneLibrary that can't follow
@@ -445,9 +445,9 @@ impl Command for UndoDeviceEdit {
             return Ok(UndoDeviceEditOutput { undone: false });
         };
         let file = root.join(REKORDBOX_DIR).join("export.pdb");
-        let (now, restored) = (std::fs::read(&file)?, std::fs::read(&last)?);
+        let restored = std::fs::read(&last)?;
         write_atomic(&file, &restored)?;
-        crate::stick_manifest::note_playlists(&root, &now, &restored);
+        crate::stick_manifest::note_playlists(&root, &restored);
         let one = last.with_extension("db");
         if one.is_file() {
             let target = root.join(REKORDBOX_DIR).join("exportLibrary.db");

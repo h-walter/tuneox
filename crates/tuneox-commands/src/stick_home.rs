@@ -473,15 +473,30 @@ mod tests {
             (0, 0, 0)
         );
 
-        // The next export keeps the edits; the stick's playlists are the
-        // library's again.
+        // The next export keeps the edits. It rewrites TuneOx's playlists
+        // from the library and keeps the stick's own, with their songs.
         let out = export(&mut ctx);
-        assert_eq!(out.home.tracks_added, 0);
+        assert_eq!((out.home.tracks_added, out.kept_playlists), (0, 1));
         let lib = pdb::read(&pdb_file).unwrap();
         let titles: Vec<&str> = lib.tracks.iter().map(|t| t.title.as_str()).collect();
-        for t in ["A (Extended Mix)", "B (here)"] {
+        for t in ["A (Extended Mix)", "B (here)", "New"] {
             assert!(titles.contains(&t), "{t} in {titles:?}");
         }
+        let list = |name: &str| lib.playlists.iter().find(|p| p.name == name).unwrap();
+        let new_id = lib.tracks.iter().find(|t| t.title == "New").unwrap().id;
+        assert_eq!(list("From rekordbox").track_ids, [new_id]);
+        assert!(!list("Friday").track_ids.contains(&new_id));
+        assert!(stick.join("Contents/new/n.mp3").is_file());
+        // And again: still kept, once.
+        assert_eq!(export(&mut ctx).kept_playlists, 1);
+        let lib = pdb::read(&pdb_file).unwrap();
+        assert_eq!(
+            lib.playlists
+                .iter()
+                .filter(|p| p.name == "From rekordbox")
+                .count(),
+            1
+        );
         let a = lib
             .tracks
             .iter()
