@@ -19,6 +19,7 @@ mod device_playlists;
 mod devices;
 mod duplicates;
 mod edit_tracks;
+pub mod events;
 mod export_usb;
 mod file_tags;
 mod grid_edit;
@@ -98,6 +99,7 @@ pub use devices::{
 };
 pub use duplicates::{FindDuplicatePlaylists, FindDuplicateTracks, MergeDuplicateTracks};
 pub use edit_tracks::{UpdateTracks, UpdateTracksInput, UpdateTracksOutput};
+pub use events::{SubscribeEvents, SubscribeEventsInput, SubscribeEventsOutput};
 pub use export_usb::{
     ExportUsb, ExportUsbInput, ExportUsbOutput, SyncUsbSticks, SyncUsbSticksInput,
     SyncUsbSticksOutput, SyncedStick,
@@ -395,7 +397,11 @@ fn run_typed<C: Command>(ctx: &mut Context, input: Value) -> Result<Value> {
         // A command that failed part way still keeps what it changed undoable.
         ctx.library.finish(recording, C::NAME)?;
     }
-    Ok(serde_json::to_value(output?).expect("outputs serialize"))
+    let output = output?;
+    if C::EFFECT != Effect::Read {
+        events::publish(C::NAME);
+    }
+    Ok(serde_json::to_value(output).expect("outputs serialize"))
 }
 
 macro_rules! registry {
@@ -429,6 +435,7 @@ macro_rules! registry {
 
 registry![
     LibrarySummary,
+    SubscribeEvents,
     ListPlaylists,
     GetPlaylist,
     CreatePlaylist,

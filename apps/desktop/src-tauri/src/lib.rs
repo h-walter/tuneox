@@ -51,6 +51,10 @@ const BACKGROUND: [&str; 5] = [
 impl Contexts {
     /// Runs a command on the context it belongs to, blocking until done.
     fn run(&self, name: &str, input: Value, mut progress: ProgressFn) -> Result<Value, String> {
+        // A long poll: answered without taking a context's lock.
+        if name == "subscribe_events" {
+            return tuneox_commands::events::run_json(input);
+        }
         let background = BACKGROUND.contains(&name);
         let ctx = if background {
             &self.background

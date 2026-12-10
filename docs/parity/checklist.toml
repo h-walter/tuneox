@@ -126,9 +126,9 @@ feature = "One process owns the library; desktop, CLI and MCP share it and see e
 rekordbox = "n/a (TuneOx automation requirement)"
 priority = "P1"
 commands = ["subscribe_events"]
-tests = ["commands_go_to_the_app_while_it_serves_the_library"]
+tests = ["commands_go_to_the_app_while_it_serves_the_library", "subscribers_hear_changes_made_through_the_app"]
 manual = ["Load and play a track via `tuneox run deck_load` while the desktop is open: the desktop deck shows it"]
-notes = "The app serves commands on library.sock beside the database (mode 0600); the CLI and `tuneox mcp` use it when it answers, else open the library. The window reloads after an outside change. Still to do: subscribe_events, so MCP clients can watch changes too."
+notes = "The app serves commands on library.sock beside the database (mode 0600); the CLI and `tuneox mcp` use it when it answers, else open the library. The window reloads after an outside change. subscribe_events is a long poll (works over MCP, the CLI and the socket alike): call without `since` for a cursor, then with it; it returns the commands that changed something since (edits, deck and mixer moves, exports), waiting up to 60 s, from whichever client made them, the window included. It's answered without taking the app's library lock. `missed` says when changes fell out of the 1000 kept or the app restarted. Background analysis finishing isn't reported. 2026-12-11: this build on a scratch library copy, `tuneox run deck_load` from the CLI loaded and `deck_play` played track 130 on the app's deck 1 (player_status), and a waiting subscribe_events returned `deck_load` at once; the window itself wasn't looked at."
 
 # ───────────────────────── Import and interop ─────────────────────────
 
