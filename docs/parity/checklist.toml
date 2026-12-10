@@ -447,6 +447,8 @@ commands = ["preview_play", "preview_stop", "get_waveform"]
 ui = ["preview_play"]
 tests = ["preview_plays_a_library_track_and_pauses_the_decks", "the_preview_stops_at_the_end_and_reuses_decoded_files"]
 grep = [{ path = "apps/desktop/src", pattern = "(?i)preview.*cue|cueMarker" }]
+bun_tests = ["hot cues and memory cues get their colours and rows", "a click near a cue marker previews from the cue"]
+notes = "Preview thumbnails show hot cues as triangles along the top and memory cues along the bottom, in their colours; clicking within 4 px of one previews from the cue (rekordbox's [Display Cue Markers on Preview], research §1.5). Markers come with the thumbnail (`get_track`, cached) and follow a deck's cue edits live. Toggled from the track list's column menu; on by default. The Artwork-column hover preview and ⌘P / ⌘[ keys aren't done."
 
 [[item]]
 id = "B09"

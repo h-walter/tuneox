@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { HOT_CUE_PALETTE, MEMORY_CUE_DEFAULT, UI } from "./colors";
-import { cuePointColor, hotCues, memoryCueAt, memoryCues, withoutHotCue, withoutMemoryCue } from "./cues";
+import { cuePointColor, hotCues, memoryCueAt, memoryCues, previewMarks, snapToMark, withoutHotCue, withoutMemoryCue } from "./cues";
 import { emptyDeck, type DeckState } from "./types";
 
 function deck(): DeckState {
@@ -64,5 +64,24 @@ describe("cues from the deck state", () => {
       [0, 6_000_000],
       [1, 9_000_000],
     ]);
+  });
+});
+
+describe("preview cue markers", () => {
+  const marks = previewMarks([
+    { hot_cue: 0, start_us: 10_000_000, end_us: null, color: null },
+    { hot_cue: null, start_us: 60_000_000, end_us: null, color: null },
+  ]);
+
+  test("hot cues and memory cues get their colours and rows", () => {
+    expect(marks.map((m) => m.hot)).toEqual([true, false]);
+    expect(marks[1].color).toBe("#FF0000");
+  });
+
+  test("a click near a cue marker previews from the cue", () => {
+    // 100 s across 200 px: 4 px is 2 s.
+    expect(snapToMark(11_000_000, 100_000_000, 200, marks)).toBe(10_000_000);
+    expect(snapToMark(30_000_000, 100_000_000, 200, marks)).toBe(30_000_000);
+    expect(snapToMark(59_000_000, 100_000_000, 200, [])).toBe(59_000_000);
   });
 });

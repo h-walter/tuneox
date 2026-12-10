@@ -77,3 +77,45 @@ export function withoutMemoryCue(state: DeckState, index: number): Pick<DeckStat
     memory_cues: state.memory_cues.filter((c) => c.index !== index).map((c, i) => ({ ...c, index: i })),
   };
 }
+
+/** A cue marker on a browser preview thumbnail. */
+export interface PreviewMark {
+  start_us: number;
+  color: string;
+  hot: boolean;
+}
+
+/** A track's markers from its library cues (`get_track`) or a deck holding it. */
+export function previewMarks(
+  cues: { hot_cue: number | null; start_us: number; end_us: number | null; color: number | null }[],
+): PreviewMark[] {
+  return cues.map((c) => ({
+    start_us: c.start_us,
+    color: c.hot_cue == null ? memoryCueColor(c.color) : hotCueColor(c.hot_cue, c.color, c.end_us != null),
+    hot: c.hot_cue != null,
+  }));
+}
+
+export function deckPreviewMarks(state: DeckState): PreviewMark[] {
+  return [
+    ...hotCues(state).flatMap((c) => (c ? [{ start_us: c.start_us, color: c.color, hot: true }] : [])),
+    ...memoryCues(state).map((c) => ({ start_us: c.start_us, color: c.color, hot: false })),
+  ];
+}
+
+/**
+ * Where a click on a thumbnail `widthPx` wide previews from: the nearest cue
+ * within a few pixels (rekordbox: clicking near a marker starts there), else
+ * the clicked spot.
+ */
+export function snapToMark(positionUs: number, durationUs: number, widthPx: number, marks: PreviewMark[]): number {
+  if (durationUs <= 0 || widthPx <= 0) return positionUs;
+  const reach = (4 / widthPx) * durationUs;
+  let best = positionUs;
+  let distance = reach;
+  for (const m of marks) {
+    const d = Math.abs(m.start_us - positionUs);
+    if (d <= distance) [best, distance] = [m.start_us, d];
+  }
+  return best;
+}
