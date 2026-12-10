@@ -539,6 +539,10 @@ impl Command for ExportUsb {
             onelibrary::write(db_dir.join("exportLibrary.db"), &lib)
                 .map_err(|e| Error::InvalidInput(e.to_string()))?;
         }
+        // Player settings set in TuneOx; otherwise the stick's are left alone.
+        if let Some(values) = crate::player_settings::saved(ctx)? {
+            crate::player_settings::write_to_stick(&root, &values)?;
+        }
         let manifest = stick_manifest::Manifest {
             written_by: format!("TuneOx {}", env!("CARGO_PKG_VERSION")),
             formats: ["device_library", "onelibrary"][..1 + newer as usize]

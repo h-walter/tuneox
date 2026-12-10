@@ -1549,3 +1549,8 @@ body.dragging-track .tree-drop-new.drop-hover {
 .ai-cost {
   font-size: 11px;
 }
+
+.dialog.player-settings {
+  max-height: 80vh;
+  overflow-y: auto;
+}

@@ -23,6 +23,7 @@ pub mod host;
 mod import_rekordbox;
 mod library;
 mod my_tags;
+mod player_settings;
 mod playlists;
 mod quality;
 mod saves;
@@ -116,6 +117,7 @@ pub use my_tags::{
     MoveMyTag, MoveMyTagInput, MyTagIdInput, MyTagInfo, RenameMyTag, RenameMyTagInput, TagTracks,
     TagTracksInput, TrackMyTag, TracksMyTagsInput, TracksMyTagsOutput, UntagTracks,
 };
+pub use player_settings::{GetPlayerSettings, SetPlayerSettings};
 pub use playlists::{
     AddToPlaylist, AddToPlaylistInput, CreatePlaylist, CreatePlaylistInput, DeletePlaylist,
     DeletePlaylistInput, DeletePlaylistOutput, MergePlaylists, MergePlaylistsInput, MovePlaylist,
@@ -449,6 +451,8 @@ registry![
     ExportUsb,
     SyncUsbSticks,
     ImportUsbChanges,
+    GetPlayerSettings,
+    SetPlayerSettings,
     CreateDevicePlaylist,
     RenameDevicePlaylist,
     MoveDevicePlaylist,

@@ -1261,7 +1261,10 @@ area = "USB"
 feature = "Player settings files on the stick (MYSETTING, DEVSETTING, DJMMYSETTING, colours, My Tag)"
 rekordbox = "Preferences > My Settings exported to USB"
 priority = "P2"
-commands = ["set_player_settings"]
+commands = ["get_player_settings", "set_player_settings"]
+tests = ["defaults_come_out_as_rekordbox_writes_them", "settings_land_in_their_byte", "settings_are_kept_and_reach_the_stick"]
+manual = ["Change quantize and tempo range in TuneOx, export, plug into an XDJ-RX3: the player starts with them"]
+notes = "MYSETTING, MYSETTING2, DJMMYSETTING and DEVSETTING: 42 settings (layout from pyrekordbox, values cross-checked with Deep Symmetry's settings packet), CRC-16/XMODEM. Defaults come out byte-identical to rekordbox 7's (set TUNEOX_SETTINGS_DIR to run that test). Kept in player-settings.json next to the library; exports write them only once some are set, so a stick's own settings stay otherwise. Not yet: colours and My Tag settings."
 
 [[item]]
 id = "U07"
