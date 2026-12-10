@@ -10,7 +10,7 @@ use std::time::UNIX_EPOCH;
 
 use schemars::JsonSchema;
 use serde::Serialize;
-use tuneox_core::{MusicalKey, TrackColor, TrackId};
+use tuneox_core::{MusicalKey, PlaylistId, PlaylistKind, TrackColor, TrackId};
 use tuneox_library::TrackEdit;
 use tuneox_pioneer::pdb::{DeviceLibrary, PdbTrack};
 
@@ -79,6 +79,18 @@ const SLACK_MS: i64 = 10_000;
 
 /// `lib` is the stick's library, from `read_stick`.
 pub(crate) fn bring_home(ctx: &mut Context, root: &Path, lib: &DeviceLibrary) -> Result<Home> {
+    bring_home_mapped(ctx, root, lib, false).map(|(home, _)| home)
+}
+
+/// [`bring_home`], also returning each stick track's collection track.
+/// `everything` also brings in songs TuneOx put on the stick from tracks
+/// no longer in the collection (removed here, or from another library).
+fn bring_home_mapped(
+    ctx: &mut Context,
+    root: &Path,
+    lib: &DeviceLibrary,
+    everything: bool,
+) -> Result<(Home, HashMap<u32, TrackId>)> {
     let manifest = stick_manifest::read(root);
     let path = root.display().to_string();
     let mut home = Home {
@@ -104,20 +116,26 @@ pub(crate) fn bring_home(ctx: &mut Context, root: &Path, lib: &DeviceLibrary) ->
     let mut library_of: HashMap<u32, TrackId> = HashMap::new();
     let mut new = Vec::new();
     for t in &lib.tracks {
-        let id = match from(t) {
-            Some(source) => ctx.library.track_by_path(&source.path)?,
-            None => ctx.library.same_song(
+        let same_song = |ctx: &Context| {
+            ctx.library.same_song(
                 &t.title,
                 t.artist.as_deref(),
                 (t.duration_secs > 0).then_some(t.duration_secs as f64),
-            )?,
+            )
+        };
+        let id = match from(t) {
+            Some(source) => match ctx.library.track_by_path(&source.path)? {
+                None if everything => same_song(ctx)?,
+                id => id,
+            },
+            None => same_song(ctx)?,
         };
         match id {
             Some(id) => {
                 library_of.insert(t.id, id);
             }
             // Copied by TuneOx from a track since removed: not brought back.
-            None if from(t).is_some() => {}
+            None if from(t).is_some() && !everything => {}
             None => new.push(t.id),
         }
     }
@@ -146,7 +164,7 @@ pub(crate) fn bring_home(ctx: &mut Context, root: &Path, lib: &DeviceLibrary) ->
     // Tag changes, only on tracks TuneOx wrote: it knows what it wrote, so
     // it can tell which side changed.
     let Some(manifest) = &manifest else {
-        return Ok(home);
+        return Ok((home, library_of));
     };
     let exported = manifest.exported_at.parse::<i64>().unwrap_or(i64::MAX / 2) * 1000;
     let pdb_modified = modified(&root.join("PIONEER/rekordbox/export.pdb"));
@@ -201,7 +219,7 @@ pub(crate) fn bring_home(ctx: &mut Context, root: &Path, lib: &DeviceLibrary) ->
     // side changed.
     let cues = crate::stick_cues::import(ctx, root)?;
     home.cues_updated = (cues.replaced + cues.added) as usize;
-    Ok(home)
+    Ok((home, library_of))
 }
 
 fn modified(path: &Path) -> Option<i64> {
@@ -221,6 +239,86 @@ impl Command for ImportUsbChanges {
     fn run(ctx: &mut Context, input: DeviceInput) -> Result<Home> {
         let root = Path::new(&input.path);
         bring_home(ctx, root, &read_stick(root)?)
+    }
+}
+
+pub struct ImportUsbLibrary;
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ImportUsbLibraryOutput {
+    /// What import_usb_changes brings home (songs, plays, tags, cues).
+    pub home: Home,
+    /// The top-level folder holding the stick's playlists, named after the stick.
+    pub folder_id: PlaylistId,
+    pub playlists: usize,
+    pub folders: usize,
+    /// Playlist entries whose song couldn't be brought into the collection.
+    pub skipped_entries: usize,
+}
+
+impl Command for ImportUsbLibrary {
+    const NAME: &'static str = "import_usb_library";
+    const DESCRIPTION: &'static str = "Imports a USB stick's whole library (Device Library and OneLibrary) into the collection: everything import_usb_changes brings home (songs not in the collection copied to this Mac, including ones TuneOx exported from tracks since removed or from another library with their grids and cues, plays, tag and cue edits), plus the stick's playlists and folders (their songs come back from the trash if they're there), rebuilt inside a top-level folder named after the stick. Importing the same stick again replaces that folder. The stick isn't changed.";
+    const EFFECT: Effect = Effect::Edit;
+    type Input = DeviceInput;
+    type Output = ImportUsbLibraryOutput;
+
+    fn run(ctx: &mut Context, input: DeviceInput) -> Result<ImportUsbLibraryOutput> {
+        let root = Path::new(&input.path);
+        let lib = read_stick(root)?;
+        let (home, library_of) = bring_home_mapped(ctx, root, &lib, true)?;
+        // Songs in the stick's playlists come back from the trash.
+        let mut ids: Vec<_> = library_of.values().copied().collect();
+        ids.sort();
+        ids.dedup();
+        ctx.library.restore_tracks(&ids)?;
+        let name = root
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "USB".into());
+        // ponytail: replaces a top-level folder with the stick's name, even one made by hand.
+        for p in ctx.library.playlists()? {
+            if p.parent_id.is_none() && p.kind == PlaylistKind::Folder && p.name == name {
+                ctx.library.delete_playlist(p.id)?;
+            }
+        }
+        let folder_id = ctx
+            .library
+            .create_playlist(None, &name, PlaylistKind::Folder)?;
+        let mut out = ImportUsbLibraryOutput {
+            home,
+            folder_id,
+            playlists: 0,
+            folders: 0,
+            skipped_entries: 0,
+        };
+        let mut lists: Vec<_> = lib.playlists.iter().collect();
+        lists.sort_by_key(|p| p.sort_order);
+        let mut todo = vec![(0u32, folder_id)];
+        while let Some((stick_parent, parent)) = todo.pop() {
+            for p in lists.iter().filter(|p| p.parent_id == stick_parent) {
+                let kind = if p.is_folder {
+                    PlaylistKind::Folder
+                } else {
+                    PlaylistKind::Playlist
+                };
+                let id = ctx.library.create_playlist(Some(parent), &p.name, kind)?;
+                if p.is_folder {
+                    out.folders += 1;
+                    todo.push((p.id, id));
+                } else {
+                    let tracks: Vec<_> = p
+                        .track_ids
+                        .iter()
+                        .filter_map(|t| library_of.get(t).copied())
+                        .collect();
+                    out.skipped_entries += p.track_ids.len() - tracks.len();
+                    ctx.library.set_playlist_tracks(id, &tracks)?;
+                    out.playlists += 1;
+                }
+            }
+        }
+        Ok(out)
     }
 }
 
@@ -510,5 +608,128 @@ mod tests {
             "the player's cue stays"
         );
         assert!(dat.starts_with(stick.join(&analysis_dir(&a.path)[1..])));
+    }
+}
+
+#[cfg(test)]
+mod import_library_tests {
+    use super::*;
+    use crate::export_usb::tests::setup;
+    use crate::export_usb::{ExportUsb, ExportUsbInput};
+    use tuneox_pioneer::{pdb, pdb_write};
+
+    #[test]
+    fn a_sticks_playlists_come_into_the_collection() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (music, stick) = (tmp.path().join("music"), tmp.path().join("STICK"));
+        std::fs::create_dir_all(&music).unwrap();
+        std::fs::create_dir_all(&stick).unwrap();
+        let mut ctx = setup(&music);
+        ctx.music_folder = Some(tmp.path().join("TuneOx"));
+        let gigs = ctx
+            .library
+            .playlists()
+            .unwrap()
+            .into_iter()
+            .find(|p| p.name == "Gigs")
+            .unwrap()
+            .id;
+        ExportUsb::run(
+            &mut ctx,
+            ExportUsbInput {
+                path: stick.display().to_string(),
+                playlist_ids: Some(vec![gigs]),
+                replace_existing: false,
+                newer_players: Some(false),
+                dry_run: false,
+            },
+        )
+        .unwrap();
+        // A song and a playlist added to the stick elsewhere.
+        let pdb_file = stick.join("PIONEER/rekordbox/export.pdb");
+        let mut lib = pdb::read(&pdb_file).unwrap();
+        let mut n = lib.tracks[0].clone();
+        (n.id, n.title, n.path, n.analysis_path) =
+            (99, "New".into(), "/Contents/new/n.mp3".into(), None);
+        n.artist = Some("Someone".into());
+        std::fs::create_dir_all(stick.join("Contents/new")).unwrap();
+        std::fs::write(stick.join("Contents/new/n.mp3"), "nnnnn").unwrap();
+        let first = lib.tracks[0].id;
+        lib.tracks.push(n);
+        lib.playlists.push(pdb::PdbPlaylist {
+            id: 50,
+            parent_id: 0,
+            sort_order: 9,
+            name: "From rekordbox".into(),
+            is_folder: false,
+            track_ids: vec![99, first],
+        });
+        std::fs::write(&pdb_file, pdb_write::write_export(&lib)).unwrap();
+
+        let input = || DeviceInput {
+            path: stick.display().to_string(),
+        };
+        let out = ImportUsbLibrary::run(&mut ctx, input()).unwrap();
+        assert_eq!(out.home.tracks_added, 1, "the new song is copied in");
+        assert_eq!(out.skipped_entries, 0);
+        let all = ctx.library.playlists().unwrap();
+        let under = |parent: PlaylistId| -> Vec<(String, PlaylistKind)> {
+            all.iter()
+                .filter(|p| p.parent_id == Some(parent))
+                .map(|p| (p.name.clone(), p.kind))
+                .collect()
+        };
+        assert_eq!(
+            all.iter().find(|p| p.id == out.folder_id).unwrap().name,
+            "STICK"
+        );
+        let top = under(out.folder_id);
+        assert_eq!(
+            top.last().unwrap(),
+            &("From rekordbox".to_string(), PlaylistKind::Playlist)
+        );
+        assert!(
+            top.contains(&("Gigs".to_string(), PlaylistKind::Folder)),
+            "{top:?}"
+        );
+        // Each stick playlist has as many songs inside the imported folder.
+        let mut inside = vec![out.folder_id];
+        for p in &all {
+            if p.parent_id.is_some_and(|q| inside.contains(&q)) {
+                inside.push(p.id);
+            }
+        }
+        for p in lib.playlists.iter().filter(|p| !p.is_folder) {
+            let made = all
+                .iter()
+                .find(|m| m.name == p.name && inside.contains(&m.id))
+                .unwrap();
+            assert_eq!(made.track_count as usize, p.track_ids.len(), "{}", p.name);
+        }
+        let rb = all.iter().find(|p| p.name == "From rekordbox").unwrap().id;
+        let titles: Vec<_> = ctx
+            .library
+            .playlist_tracks(rb)
+            .unwrap()
+            .iter()
+            .map(|&t| ctx.library.track(t).unwrap().unwrap().info.title)
+            .collect();
+        assert_eq!(titles[0], "New");
+
+        // Again: the folder is replaced, not doubled, and nothing new is copied.
+        let again = ImportUsbLibrary::run(&mut ctx, input()).unwrap();
+        assert_eq!(again.home.tracks_added, 0);
+        let folders = ctx
+            .library
+            .playlists()
+            .unwrap()
+            .into_iter()
+            .filter(|p| p.name == "STICK")
+            .count();
+        assert_eq!(folders, 1);
+        assert_eq!(
+            (again.playlists, again.folders),
+            (out.playlists, out.folders)
+        );
     }
 }

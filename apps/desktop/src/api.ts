@@ -308,6 +308,11 @@ export const api = {
     ),
   /** Brings a stick's changes home: history, new songs and playlists, tag and cue edits. */
   importUsbChanges: (path: string) => run<UsbChanges>("import_usb_changes", { path }),
+  importUsbLibrary: (path: string) =>
+    run<{ home: UsbChanges; folder_id: number; playlists: number; folders: number; skipped_entries: number }>(
+      "import_usb_library",
+      { path },
+    ),
   listTrash: () => run<{ tracks: (Track & { trashed_at: number })[] }>("list_trash").then((r) => r.tracks),
   restoreFromTrash: (ids: number[]) => run<{ count: number }>("restore_from_trash", { ids }),
   emptyTrash: (ids?: number[]) => run<{ count: number }>("empty_trash", ids ? { ids } : {}),

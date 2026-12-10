@@ -37,6 +37,8 @@ export interface DeviceEdits {
   /** Into `parent` (null: top level) at `position` among its children (null: the end). */
   move: (path: string, id: number, parent: number | null, position: number | null) => void;
   remove: (path: string, id: number) => void;
+  /** Bring the stick's songs and playlists into the collection. */
+  importAll: (path: string) => void;
 }
 
 type DeviceAsk =
@@ -522,7 +524,7 @@ export function Sidebar({
           x={deviceMenu.x}
           y={deviceMenu.y}
           onClose={() => setDeviceMenu(null)}
-          items={deviceMenuItems(deviceMenu.device, deviceMenu.playlist, setDeviceAsk)}
+          items={deviceMenuItems(deviceMenu.device, deviceMenu.playlist, setDeviceAsk, deviceEdits)}
         />
       )}
       {deviceAsk && deviceAsk.kind !== "delete" && (
@@ -605,12 +607,18 @@ export function Sidebar({
 }
 
 /** A stick's right-click menu: create, rename, delete on its playlists. */
-function deviceMenuItems(d: Device, p: UsbPlaylist | null, ask: (a: DeviceAsk) => void): MenuItem[] {
-  if (!d.device_library) return [{ label: "Export to this stick first to edit it", disabled: true, onSelect: () => {} }];
+function deviceMenuItems(d: Device, p: UsbPlaylist | null, ask: (a: DeviceAsk) => void, edits: DeviceEdits): MenuItem[] {
+  const importAll: MenuItem[] =
+    p || !(d.device_library || d.onelibrary)
+      ? []
+      : [{ label: "Import into the collection", onSelect: () => edits.importAll(d.path) }];
+  if (!d.device_library)
+    return [...importAll, { label: "Export to this stick first to edit it", disabled: true, onSelect: () => {} }];
   if (p?.format === "onelibrary")
     return [{ label: "Only on newer players (OneLibrary): can't edit yet", disabled: true, onSelect: () => {} }];
   const parent = p ? (p.is_folder ? p.id : p.parent_id) : null;
   const items: MenuItem[] = [
+    ...importAll,
     { label: "New playlist…", onSelect: () => ask({ kind: "create", path: d.path, parent, folder: false }) },
     { label: "New folder…", onSelect: () => ask({ kind: "create", path: d.path, parent, folder: true }) },
   ];

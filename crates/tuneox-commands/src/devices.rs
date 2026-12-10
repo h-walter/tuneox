@@ -387,8 +387,10 @@ impl Command for ImportUsbTracks {
                 .as_ref()
                 .and_then(|p| p.parent())
                 .map(|d| d.display().to_string());
+            // Keyed by the file's path on the stick: track IDs are renumbered
+            // by every export, so an ID can name another song next time.
             let track = import
-                .upsert_track(&id.to_string(), &track_info(root, t), dir.as_deref())?
+                .upsert_track(&t.path, &track_info(root, t), dir.as_deref())?
                 .id;
             if let Some(dat) = dat {
                 if let Some(grid) = read_anlz(&dat)
@@ -449,13 +451,24 @@ impl Command for CopyUsbTracks {
                 .library
                 .track(id)?
                 .ok_or_else(|| Error::NotFound(format!("track {id}")))?;
-            let rel = Path::new(&t.info.path)
-                .strip_prefix(root)
-                .map_err(|_| Error::InvalidInput(format!("{} isn't on {name}", t.info.path)))?;
-            let dest = folder.join(rel);
-            if !dest.is_file() {
-                crate::add_files::copy_atomic(Path::new(&t.info.path), &dest)?;
-            }
+            let dest = match Path::new(&t.info.path).strip_prefix(root) {
+                Ok(rel) => {
+                    let dest = folder.join(rel);
+                    if !dest.is_file() {
+                        crate::add_files::copy_atomic(Path::new(&t.info.path), &dest)?;
+                    }
+                    dest
+                }
+                // Copied off the stick before (the stick track's library
+                // track points at the copy): used where it is.
+                Err(_) if Path::new(&t.info.path).is_file() => PathBuf::from(&t.info.path),
+                Err(_) => {
+                    return Err(Error::InvalidInput(format!(
+                        "{} isn't on {name}",
+                        t.info.path
+                    )));
+                }
+            };
             let analysis = ctx.library.analysis_dir(id)?;
             copies.push((
                 t,
