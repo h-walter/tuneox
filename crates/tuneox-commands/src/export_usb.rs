@@ -92,8 +92,82 @@ pub struct ExportUsbOutput {
     /// their size, worked out before anything is written.
     pub audio_to_copy: usize,
     pub bytes_to_copy: u64,
+    /// Playlists on the stick that TuneOx didn't write (made on a player, in
+    /// rekordbox, or in TuneOx's stick view), kept with their tracks.
+    pub kept_playlists: usize,
     /// Free space on the stick before the export, where the system says.
     pub free_bytes: Option<u64>,
+}
+
+/// Puts the stick's own playlists (ones the last export didn't write) back
+/// after this export's, with their tracks: the stick is the source of
+/// truth, so an export only replaces what TuneOx wrote. Files an earlier
+/// export copied for those tracks stay on the stick. Returns how many.
+fn keep_stick_playlists(
+    root: &Path,
+    old: &DeviceLibrary,
+    before: &stick_manifest::Manifest,
+    tracks: &mut Vec<PdbTrack>,
+    playlists: &mut Vec<PdbPlaylist>,
+    files: &mut BTreeMap<String, stick_manifest::Written>,
+) -> usize {
+    let own: Vec<&PdbPlaylist> = old
+        .playlists
+        .iter()
+        .filter(|p| !before.playlists.contains_key(&p.id))
+        .collect();
+    let mut next = playlists.iter().map(|p| p.id).max().unwrap_or(0);
+    let new_id: HashMap<u32, u32> = own
+        .iter()
+        .map(|p| {
+            next += 1;
+            (p.id, next)
+        })
+        .collect();
+    let mut by_path: HashMap<String, u32> = tracks
+        .iter()
+        .map(|t| (t.path.to_lowercase(), t.id))
+        .collect();
+    for p in &own {
+        let mut ids = Vec::new();
+        for t in &p.track_ids {
+            let Some(row) = old.tracks.iter().find(|r| r.id == *t) else {
+                continue;
+            };
+            if !on_stick(root, &row.path).is_file() {
+                continue;
+            }
+            let id = *by_path.entry(row.path.to_lowercase()).or_insert_with(|| {
+                let mut row = row.clone();
+                row.id = tracks.len() as u32 + 1;
+                let analysis = row.analysis_path.iter().flat_map(|a| {
+                    ["DAT", "EXT", "2EX"].map(|ext| a.replace(".DAT", &format!(".{ext}")))
+                });
+                let art = row
+                    .artwork_path
+                    .iter()
+                    .flat_map(|a| [a.clone(), a.replace(".jpg", "_m.jpg")]);
+                for f in std::iter::once(row.path.clone()).chain(analysis).chain(art) {
+                    if let Some(w) = before.files.get(&f) {
+                        files.insert(f, w.clone());
+                    }
+                }
+                let id = row.id;
+                tracks.push(row);
+                id
+            });
+            ids.push(id);
+        }
+        playlists.push(PdbPlaylist {
+            id: new_id[&p.id],
+            parent_id: new_id.get(&p.parent_id).copied().unwrap_or(0),
+            sort_order: p.sort_order,
+            name: p.name.clone(),
+            is_folder: p.is_folder,
+            track_ids: ids,
+        });
+    }
+    own.len()
 }
 
 /// What players and rekordbox allow on a stick.
@@ -146,10 +220,15 @@ impl Command for ExportUsb {
         // replaced: history, songs and playlists from elsewhere, tag and cue
         // changes. If that fails the stick isn't written, so nothing on it
         // is lost.
+        let mut old = None;
         let home = match existing.is_empty() || input.dry_run {
             true => Home::default(),
             false => match crate::devices::read_stick(&root) {
-                Ok(lib) => crate::stick_home::bring_home(ctx, &root, &lib)?,
+                Ok(lib) => {
+                    let home = crate::stick_home::bring_home(ctx, &root, &lib)?;
+                    old = Some(lib);
+                    home
+                }
                 // Nothing can come home from a library that won't read.
                 Err(e) => {
                     eprintln!("export_usb: {} won't read, replacing it: {e}", input.path);
@@ -209,6 +288,7 @@ impl Command for ExportUsb {
             warnings: Vec::new(),
             audio_to_copy: 0,
             bytes_to_copy: 0,
+            kept_playlists: 0,
             free_bytes: free_space(&root),
         };
         // rekordbox's caps: past them a player may not load the stick. `all`
@@ -402,8 +482,13 @@ impl Command for ExportUsb {
                 track_ids,
             });
         }
-        out.tracks = tracks.len();
         out.playlists = playlists.len();
+        let written_playlists = playlists.iter().map(|p| (p.id, p.name.clone())).collect();
+        if let (Some(old), Some(before)) = (&old, &before) {
+            out.kept_playlists =
+                keep_stick_playlists(&root, old, before, &mut tracks, &mut playlists, &mut files);
+        }
+        out.tracks = tracks.len();
 
         ctx.progress("writing the stick's library", total, total);
         // Databases last. Move what's being replaced aside first.
@@ -440,7 +525,6 @@ impl Command for ExportUsb {
             .flat_map(|t| [Some(t.path.clone()), t.analysis_path.clone()])
             .flatten()
             .collect();
-        let written_playlists = playlists.iter().map(|p| (p.id, p.name.clone())).collect();
         let lib = DeviceLibrary {
             tracks,
             playlists,
@@ -945,11 +1029,29 @@ impl Command for SyncUsbSticks {
                     continue;
                 }
             };
+            // Playlists since deleted from the library are dropped; with none
+            // left the stick is left as it is, not emptied.
+            let all = ctx.library.playlists()?;
+            let playlist_ids = selection.playlist_ids.map(|ids| {
+                ids.into_iter()
+                    .filter(|id| all.iter().any(|p| p.id == *id))
+                    .collect::<Vec<_>>()
+            });
+            if playlist_ids.as_ref().is_some_and(|ids| ids.is_empty()) {
+                sticks.push(SyncedStick {
+                    path,
+                    export: None,
+                    skipped: Some(
+                        "the playlists last exported to it are gone from the library: export to it to choose others".into(),
+                    ),
+                });
+                continue;
+            }
             let export = ExportUsb::run(
                 ctx,
                 ExportUsbInput {
                     path: path.clone(),
-                    playlist_ids: selection.playlist_ids,
+                    playlist_ids,
                     replace_existing: false,
                     newer_players: Some(selection.newer_players && onelibrary_writable()),
                     dry_run: false,
