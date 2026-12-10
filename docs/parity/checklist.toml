@@ -807,6 +807,9 @@ feature = "Convert hot↔memory cues; copy cues between tracks; sort hot cues"
 rekordbox = "Cue list context menu"
 priority = "P2"
 commands = ["convert_cues", "copy_cues"]
+ui = ["Copy cues", "Sort hot cues"]
+tests = ["hot_and_memory_cues_convert_and_sort", "cues_copy_onto_other_tracks_and_undo"]
+notes = "convert_cues turns hot cues into memory cues (not doubled if one is already there) and memory cues/loops into hot cues in the first free pad, keeping colour, name and loop, and can renumber the hot cues A, B, C… in track order. copy_cues puts one track's cues onto others at the same times, replacing theirs or merged (memory cues not there yet, hot cues into free pads). set_cues replaces a track's cues; the app's Undo uses it with each command's `previous`. In the app: ⇄ on a cue-panel row converts, A↓ on the HOT CUE tab sorts, and the track menu has Copy cues / Paste cues. Cues aren't shifted to line up with a differently trimmed file. 2026-12-11 on a copy of the real library: a track's hot cue A at 5:20 went to memory and back unchanged, sorting moved it to F, copying onto a cue-less track matched exactly, and every undo restored the cues exactly."
 
 [[item]]
 id = "C10"

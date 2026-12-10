@@ -33,7 +33,7 @@ function DeleteButton({ title, onDelete }: { title: string; onDelete: () => void
   );
 }
 
-function EditButton({ title, onEdit }: { title: string; onEdit: () => void }) {
+function EditButton({ title, onEdit, label = "✎" }: { title: string; onEdit: () => void; label?: string }) {
   return (
     <button
       type="button"
@@ -45,7 +45,7 @@ function EditButton({ title, onEdit }: { title: string; onEdit: () => void }) {
       onPointerDown={(e) => e.stopPropagation()}
       onClick={onEdit}
     >
-      ✎
+      {label}
     </button>
   );
 }
@@ -112,6 +112,18 @@ export function CuePanel({ deck }: { deck: DeckId }) {
       <div className="cue-tabs">
         {tabButton("memory", "MEMORY", memory.length)}
         {tabButton("hot", "HOT CUE", hot.filter(Boolean).length)}
+        {tab === "hot" && loaded && hot.filter(Boolean).length > 1 && (
+          <button
+            type="button"
+            tabIndex={-1}
+            title="Sort hot cues: A, B, C… in track order"
+            aria-label="Sort hot cues"
+            onMouseDown={noFocus}
+            onClick={() => act.convertCues(deck, { sort_hot_cues: true }, "Hot cues sorted")}
+          >
+            A↓
+          </button>
+        )}
       </div>
       {tab === "hot" ? (
         <ul className="cue-list hot">
@@ -155,6 +167,11 @@ export function CuePanel({ deck }: { deck: DeckId }) {
                 {cue && (
                   <>
                     <EditButton title={`Name or colour hot cue ${letter}`} onEdit={() => setEditing(`h${slot}`)} />
+                    <EditButton
+                      label="⇄"
+                      title={`Make hot cue ${letter} a memory cue`}
+                      onEdit={() => act.convertCues(deck, { hot_cues: [slot] }, `Hot cue ${letter} made a memory cue`)}
+                    />
                     <DeleteButton
                       title={`Delete hot cue ${letter}${slot < 3 ? ` (${shift}⌘${slot + 1})` : ""}`}
                       onDelete={() => act.hotCueDelete(deck, slot)}
@@ -203,6 +220,11 @@ export function CuePanel({ deck }: { deck: DeckId }) {
                 </button>
               )}
               <EditButton title={`Name or colour this memory ${cue.end_us != null ? "loop" : "cue"}`} onEdit={() => setEditing(`m${cue.start_us}`)} />
+              <EditButton
+                label="⇄"
+                title="Make this a hot cue (the first free pad)"
+                onEdit={() => act.convertCues(deck, { memory_cues: [cue.start_us] }, "Memory cue made a hot cue")}
+              />
               <DeleteButton title={`Delete this memory ${cue.end_us != null ? "loop" : "cue"}`} onDelete={() => act.memoryCueDelete(deck, cue.id)} />
             </li>
             ),
