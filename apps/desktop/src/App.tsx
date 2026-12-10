@@ -59,7 +59,7 @@ import { forgetThumbnail } from "./decks/thumbnails";
 import { trackData } from "./decks/trackData";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { loadToFreeDeck, loadTrack, setQuantizeValue, setSmartCue, setSyncPhase } from "./decks/actions";
+import { copyCues, loadToFreeDeck, loadTrack, setQuantizeValue, setSmartCue, setSyncPhase } from "./decks/actions";
 import { beginTrackDrag, setTrackDropHandler } from "./decks/drag";
 import { useDeckEngine, useSettings } from "./decks/hooks";
 import { useDeckKeys } from "./decks/keyboard";
@@ -1246,6 +1246,8 @@ export default function App() {
             };
           }),
       ]);
+  /** The track "Copy cues" picked, for "Paste cues". */
+  const cueSource = useRef<number | null>(null);
   const trackMenuItems = (): MenuItem[] => {
     const chosen = menuChosen;
     if (chosen.length === 0) return [];
@@ -1284,6 +1286,18 @@ export default function App() {
       { label: "Load to Deck B", onSelect: () => loadTrack(2, chosen[0]) },
     ];
     if (chosen.length === 1) items.push({ label: "Replace file…", onSelect: () => replaceFile(chosen[0]) });
+    if (!onDevice) {
+      if (chosen.length === 1) items.push({ label: "Copy cues", onSelect: () => (cueSource.current = chosen[0]) });
+      const from = cueSource.current;
+      const onto = chosen.filter((id) => id !== from);
+      if (from != null && onto.length) {
+        const name = tracks.get(from)?.title ?? "the copied track";
+        items.push({
+          label: `Paste cues from "${name}"${onto.length > 1 ? ` (${onto.length})` : ""}`,
+          onSelect: () => copyCues(from, onto),
+        });
+      }
+    }
     const rows = base.filter((item) => selectedKeys.has(itemKey(item))).map((item) => item.row);
     const warned = rows.filter((r) => issuesFor(r).active.length > 0);
     const quiet = rows.filter((r) => issuesFor(r).dismissed.length > 0);

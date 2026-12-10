@@ -109,6 +109,11 @@ export const commands = {
     run<CueEdit>("set_cue_color", { track_id: trackId, ...target, color }),
   setActiveLoop: (trackId: number, startUs: number, active: boolean) =>
     run<CueEdit>("set_active_loop", { track_id: trackId, start_us: startUs, active }),
+  setCues: (trackId: number, cues: unknown[]) => run<CueEdit>("set_cues", { track_id: trackId, cues }),
+  convertCues: (trackId: number, change: { hot_cues?: number[]; memory_cues?: number[]; sort_hot_cues?: boolean }) =>
+    run<{ previous: unknown[]; decks: number[] }>("convert_cues", { track_id: trackId, ...change }),
+  copyCues: (from: number, to: number[]) =>
+    run<{ tracks: { track_id: number; previous: unknown[] }[]; decks: number[] }>("copy_cues", { from, to }),
   setCueComment: (trackId: number, target: CueTarget, comment: string | null) =>
     run<CueEdit>("set_cue_comment", { track_id: trackId, ...target, comment }),
 };

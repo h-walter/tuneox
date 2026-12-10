@@ -437,6 +437,38 @@ export function activeLoop(deck: DeckId, startUs: number, active: boolean): void
     .catch(toast);
 }
 
+/** Turns hot cues into memory cues or back, or sorts the hot cues A, B, C… by time; Undo restores the cues. */
+export function convertCues(
+  deck: DeckId,
+  change: { hot_cues?: number[]; memory_cues?: number[]; sort_hot_cues?: boolean },
+  what: string,
+): void {
+  const track = store.deck(deck).track_id;
+  if (track == null) return;
+  commands
+    .convertCues(track, change)
+    .then((r) => {
+      refreshDecks();
+      pushUndo(what, () => commands.setCues(track, r.previous).then(refreshDecks));
+    })
+    .catch(toast);
+}
+
+/** Copies one track's cues onto others (replacing theirs); Undo restores them. */
+export function copyCues(from: number, to: number[]): void {
+  commands
+    .copyCues(from, to)
+    .then((r) => {
+      refreshDecks();
+      const n = r.tracks.length;
+      toast(`Cues pasted onto ${n} track${n === 1 ? "" : "s"}`);
+      pushUndo("Cues pasted", () =>
+        Promise.all(r.tracks.map((t) => commands.setCues(t.track_id, t.previous))).then(refreshDecks),
+      );
+    })
+    .catch(toast);
+}
+
 // ── Beat grid edits ─────────────────────────────────────────────────────────
 
 /** Runs a grid edit on `deck`'s track: the waveform and BPM update at once,

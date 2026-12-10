@@ -74,8 +74,9 @@ pub use change_sets::{
     ListChangeSetsOutput, NOT_STAGEABLE, Preview, StageChanges, StageChangesInput, Step,
 };
 pub use cue_edit::{
-    CueEditOutput, SetActiveLoop, SetActiveLoopInput, SetCueColor, SetCueColorInput, SetCueComment,
-    SetCueCommentInput,
+    ConvertCues, ConvertCuesInput, ConvertCuesOutput, CopiedCues, CopyCues, CopyCuesInput,
+    CopyCuesOutput, CueEditOutput, SetActiveLoop, SetActiveLoopInput, SetCueColor,
+    SetCueColorInput, SetCueComment, SetCueCommentInput, SetCues, SetCuesInput,
 };
 pub use decks::{
     ButtonAction, DeckBeatJump, DeckBeatJumpInput, DeckCue, DeckCueInput, DeckHotCue,
@@ -546,6 +547,9 @@ registry![
     SetCueColor,
     SetCueComment,
     SetActiveLoop,
+    SetCues,
+    ConvertCues,
+    CopyCues,
     ImportUsbCues,
     DeckLoad,
     DeckPlay,
