@@ -321,7 +321,8 @@ impl Command for AddToDevicePlaylist {
     type Output = AddToDevicePlaylistOutput;
 
     fn run(ctx: &mut Context, i: Self::Input) -> Result<Self::Output> {
-        edit(&i.path, |root, lib| {
+        let mut added = Vec::new();
+        let out = edit(&i.path, |root, lib| {
             if find(lib, i.id)?.is_folder {
                 return Err(Error::InvalidInput("can't add tracks to a folder".into()));
             }
@@ -352,6 +353,7 @@ impl Command for AddToDevicePlaylist {
                         && std::fs::metadata(on_stick(root, &t.path)).is_ok_and(|m| m.len() == size)
                 }) {
                     ids.push(t.id);
+                    added.push(*id);
                     continue;
                 }
                 let dest = stick_path(&track, &mut used);
@@ -379,6 +381,7 @@ impl Command for AddToDevicePlaylist {
                 }
                 lib.tracks.push(pdb_track(stick_id, &track, dest, analysis));
                 ids.push(stick_id);
+                added.push(*id);
             }
             out.added = ids.len();
             let p = find(lib, i.id)?;
@@ -387,7 +390,22 @@ impl Command for AddToDevicePlaylist {
                 .map_or(p.track_ids.len(), |n| n.min(p.track_ids.len()));
             p.track_ids.splice(at..at, ids);
             Ok(out)
-        })
+        })?;
+        // A playlist this library syncs to the stick gets them too, or the
+        // next sync would take them off the stick again.
+        let synced = crate::stick_manifest::read(Path::new(&i.path))
+            .filter(|m| {
+                m.sync
+                    .as_ref()
+                    .is_some_and(|s| s.library == crate::export_usb::library_id(ctx))
+            })
+            .and_then(|m| m.from_library.get(&i.id).copied());
+        if let Some(pid) = synced {
+            let mut tracks = ctx.library.playlist_tracks(pid)?;
+            tracks.extend(added);
+            ctx.library.set_playlist_tracks(pid, &tracks)?;
+        }
+        Ok(out)
     }
 }
 

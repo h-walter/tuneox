@@ -879,6 +879,8 @@ button {
 
 /* Drop targets while dragging a track or a playlist */
 body.dragging-track [data-track-drop="playlist"]:hover,
+body.dragging-track [data-track-drop="device-playlist"]:hover,
+body.dragging-track [data-track-drop="trash"]:hover,
 .sidebar.tree-dragging [data-tree-drop]:hover {
   background: var(--accent-soft);
   box-shadow: inset 0 0 0 1px var(--accent);
