@@ -399,6 +399,8 @@ feature = "Related Tracks: rule sets by artist, BPM, colour, comment, composer, 
 rekordbox = "db::RelatedTrack*Search, browse::RelatedTracksSetting, djmdRelatedTracks"
 priority = "P1"
 commands = ["related_tracks", "save_related_tracks_rule"]
+tests = ["related_tracks_follow_the_rules"]
+notes = "Rule sets of key (same or compatible on the Camelot wheel), BPM within ±n%, artist, genre, label, colour, comment, year, format, rating, played together (a history) and a shared My Tag; all rules or any. Four built-in sets (Mixable, Same artist, Same label, Played together); saved sets in related-tracks.json next to the library. Shown under the selected track's details: drag to a deck or playlist, double-click to load. Not built: composer (TuneOx doesn't store it) and date added."
 
 [[item]]
 id = "B05"

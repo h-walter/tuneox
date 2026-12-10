@@ -125,6 +125,17 @@ impl Library {
     }
 
     /// A session's plays, in order. Empty if there's no such session.
+    /// Tracks played in the same history as `track`.
+    pub fn played_alongside(&self, track: TrackId) -> Result<Vec<TrackId>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT DISTINCT b.track_id FROM history_entry a
+             JOIN history_entry b ON b.history_id = a.history_id
+             WHERE a.track_id = ?1 AND b.track_id IS NOT NULL AND b.track_id != ?1",
+        )?;
+        let rows = stmt.query_map([track], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn history_entries(&self, id: i64) -> Result<Vec<HistoryEntry>> {
         let mut stmt = self.conn.prepare(
             "SELECT track_id, title, artist FROM history_entry WHERE history_id = ?1 ORDER BY position",
