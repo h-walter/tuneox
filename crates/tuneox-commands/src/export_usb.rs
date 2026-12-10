@@ -1681,6 +1681,83 @@ pub(crate) mod tests {
         out
     }
 
+    /// An ID3v2.3 tag holding one front cover.
+    fn id3_with_cover(image: &[u8]) -> Vec<u8> {
+        let mut frame = vec![0];
+        frame.extend(b"image/png\0");
+        frame.extend([3, 0]); // front cover, no description
+        frame.extend(image);
+        let mut body = b"APIC".to_vec();
+        body.extend((frame.len() as u32).to_be_bytes());
+        body.extend([0, 0]);
+        body.extend(frame);
+        let n = body.len() as u32;
+        let mut tag = b"ID3\x03\x00\x00".to_vec();
+        tag.extend(
+            [
+                (n >> 21) & 0x7f,
+                (n >> 14) & 0x7f,
+                (n >> 7) & 0x7f,
+                n & 0x7f,
+            ]
+            .map(|b| b as u8),
+        );
+        tag.extend(body);
+        tag
+    }
+
+    #[test]
+    fn export_writes_artwork_thumbnails() {
+        use serde_json::json;
+        let tmp = tempfile::tempdir().unwrap();
+        let (music, stick) = (tmp.path().join("music"), tmp.path().join("STICK"));
+        std::fs::create_dir_all(&music).unwrap();
+        std::fs::create_dir_all(&stick).unwrap();
+        let mut png = Vec::new();
+        image::RgbImage::from_pixel(300, 300, image::Rgb([200, 30, 30]))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let samples: Vec<u8> = (0..20_000u32).map(|n| (n % 251) as u8).collect();
+        // Two songs from one album share a cover; a third has none.
+        for (name, cover) in [("A.wav", true), ("B.wav", true), ("C.wav", false)] {
+            let mut s = samples.clone();
+            s[0] = name.as_bytes()[0];
+            let tag = cover.then(|| id3_with_cover(&png));
+            std::fs::write(music.join(name), wav(&s, tag.as_deref())).unwrap();
+        }
+        let mut ctx = Context::new(tuneox_library::Library::open_in_memory().unwrap(), None);
+        let run = |ctx: &mut Context, name: &str, input: serde_json::Value| {
+            crate::run_json(ctx, name, input).unwrap_or_else(|e| panic!("{name}: {e}"))
+        };
+        let paths: Vec<_> = ["A.wav", "B.wav", "C.wav"].map(|n| music.join(n)).into();
+        let ids = run(&mut ctx, "add_files", json!({ "paths": paths }))["added"].clone();
+        let list = run(&mut ctx, "create_playlist", json!({ "name": "Set" }))["id"].clone();
+        run(
+            &mut ctx,
+            "add_to_playlist",
+            json!({ "id": list, "track_ids": ids }),
+        );
+        let out = export(&mut ctx, &stick, false).unwrap();
+        assert_eq!(out.with_artwork, 2);
+        let lib = pdb::read(stick.join("PIONEER/rekordbox/export.pdb")).unwrap();
+        let art: Vec<_> = lib.tracks.iter().map(|t| t.artwork_path.clone()).collect();
+        let shared = art.iter().flatten().next().unwrap().clone();
+        assert_eq!(
+            art.iter().filter(|a| a.as_ref() == Some(&shared)).count(),
+            2,
+            "{art:?}"
+        );
+        assert_eq!(art.iter().filter(|a| a.is_none()).count(), 1);
+        // A small thumbnail and a larger one, as rekordbox writes them.
+        for (path, px) in [
+            (shared.clone(), 80),
+            (shared.replace(".jpg", "_m.jpg"), 240),
+        ] {
+            let jpeg = image::open(on_stick(&stick, &path)).unwrap();
+            assert_eq!((jpeg.width(), jpeg.height()), (px, px), "{path}");
+        }
+    }
+
     #[test]
     fn audio_already_on_a_stick_is_used_not_copied_again() {
         use serde_json::json;
