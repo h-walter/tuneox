@@ -1,8 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
+  COLUMNS,
+  DEFAULT_LAYOUT,
   TRACK_COLORS,
   fitColumns,
+  moveColumn,
+  type ColumnLayout,
   formatDuration,
   type Column,
   type ColumnId,
@@ -15,6 +19,20 @@ import {
 } from "../model";
 import { Artwork } from "./Artwork";
 import { PreviewCell } from "./PreviewCell";
+import { ContextMenu } from "./decks/Overlays";
+
+const LAYOUT_KEY = "tuneox.columns";
+
+function savedLayout(): ColumnLayout {
+  try {
+    return {
+      ...DEFAULT_LAYOUT,
+      ...JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? "{}"),
+    };
+  } catch {
+    return DEFAULT_LAYOUT;
+  }
+}
 
 const ROW_HEIGHT = 26;
 
@@ -60,7 +78,12 @@ export function TrackTable({
   issues,
   onToggleIssues,
 }: Props) {
-  const [tip, setTip] = useState<{ x: number; y: number; active: Issue[]; dismissed: Issue[] } | null>(null);
+  const [tip, setTip] = useState<{
+    x: number;
+    y: number;
+    active: Issue[];
+    dismissed: Issue[];
+  } | null>(null);
   const tableRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
@@ -71,12 +94,97 @@ export function TrackTable({
   useLayoutEffect(() => {
     const element = tableRef.current;
     if (!element) return;
-    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
+    const observer = new ResizeObserver(([entry]) =>
+      setWidth(entry.contentRect.width),
+    );
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
 
-  const columns = useMemo(() => fitColumns(width), [width]);
+  const [layout, setLayoutState] = useState(savedLayout);
+  const setLayout = (next: ColumnLayout) => {
+    setLayoutState(next);
+    localStorage.setItem(LAYOUT_KEY, JSON.stringify(next));
+  };
+  const [headMenu, setHeadMenu] = useState<{ x: number; y: number } | null>(
+    null,
+  );
+  /** A header drag just ended: don't take its click as a sort. */
+  const dragged = useRef(false);
+  const columns = useMemo(() => fitColumns(width, layout), [width, layout]);
+
+  /** Drag a header sideways to move its column, or its right edge to resize it. */
+  const onHeadMouseDown = (
+    e: React.MouseEvent,
+    id: ColumnId,
+    resize: boolean,
+  ) => {
+    if (e.button !== 0) return;
+    const startX = e.clientX;
+    const startWidth = (
+      e.currentTarget.closest("[data-col]") as HTMLElement
+    ).getBoundingClientRect().width;
+    const current = layout;
+    let moved = false;
+    const onMove = (m: MouseEvent) => {
+      if (Math.abs(m.clientX - startX) > 4) moved = true;
+      if (resize && moved) {
+        const min = COLUMNS.find((c) => c.id === id)!.min;
+        setLayoutState({
+          ...current,
+          widths: {
+            ...current.widths,
+            [id]: Math.max(min, Math.round(startWidth + m.clientX - startX)),
+          },
+        });
+      }
+    };
+    const onUp = (u: MouseEvent) => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      if (!moved) return;
+      dragged.current = true;
+      setTimeout(() => (dragged.current = false));
+      if (resize) {
+        setLayoutState(
+          (l) => (localStorage.setItem(LAYOUT_KEY, JSON.stringify(l)), l),
+        );
+        return;
+      }
+      const target = (
+        document.elementFromPoint(u.clientX, u.clientY) as HTMLElement | null
+      )?.closest("[data-col]") as HTMLElement | null;
+      if (!target || target.dataset.col === id) return;
+      const box = target.getBoundingClientRect();
+      const order = current.order.filter((c) => c !== id);
+      const over = target.dataset.col as ColumnId;
+      const before =
+        u.clientX < box.left + box.width / 2
+          ? over
+          : (order[order.indexOf(over) + 1] ?? null);
+      setLayout({ ...current, order: moveColumn(current.order, id, before) });
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  const headMenuItems = () => [
+    ...COLUMNS.filter((c) => c.id !== "title").map((c) => {
+      const shown = !layout.hidden.includes(c.id);
+      return {
+        label: `${shown ? "✓" : "\u2003"} ${c.label || "Artwork"}`,
+        keepOpen: true,
+        onSelect: () =>
+          setLayout({
+            ...layout,
+            hidden: shown
+              ? [...layout.hidden, c.id]
+              : layout.hidden.filter((h) => h !== c.id),
+          }),
+      };
+    }),
+    { label: "Reset columns", onSelect: () => setLayout(DEFAULT_LAYOUT) },
+  ];
   const template = `10px 14px ${columns.map((c) => c.width).join(" ")}`;
 
   const virtualizer = useVirtualizer({
@@ -98,21 +206,27 @@ export function TrackTable({
   // in sight. Library reloads, sorting and clicks never scroll, and clearing
   // the search doesn't jump to the selection deep in the collection.
   useEffect(() => {
-    const filterChanged = filter.view !== lastFilter.current.view || filter.query !== lastFilter.current.query;
+    const filterChanged =
+      filter.view !== lastFilter.current.view ||
+      filter.query !== lastFilter.current.query;
     const sameView = filter.view === lastFilter.current.view;
     lastFilter.current = filter;
     const element = scrollRef.current;
     if (keyboardMove.current) {
       keyboardMove.current = false;
-      if (selectedIndex >= 0) virtualizer.scrollToIndex(selectedIndex, { align: "auto" });
+      if (selectedIndex >= 0)
+        virtualizer.scrollToIndex(selectedIndex, { align: "auto" });
       return;
     }
     if (!filterChanged || !element) return;
     const searching = sameView && filter.query.trim() !== "";
     if (searching && selectedIndex >= 0) {
       const top = selectedIndex * ROW_HEIGHT;
-      const visible = top >= element.scrollTop && top + ROW_HEIGHT <= element.scrollTop + element.clientHeight;
-      if (!visible) virtualizer.scrollToIndex(selectedIndex, { align: "center" });
+      const visible =
+        top >= element.scrollTop &&
+        top + ROW_HEIGHT <= element.scrollTop + element.clientHeight;
+      if (!visible)
+        virtualizer.scrollToIndex(selectedIndex, { align: "center" });
       return;
     }
     element.scrollTop = 0;
@@ -120,12 +234,19 @@ export function TrackTable({
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (items.length === 0) return;
-    const steps: Record<string, number> = { ArrowDown: 1, ArrowUp: -1, PageDown: 20, PageUp: -20 };
+    const steps: Record<string, number> = {
+      ArrowDown: 1,
+      ArrowUp: -1,
+      PageDown: 20,
+      PageUp: -20,
+    };
     const step = steps[e.key];
     if (!step) return;
     e.preventDefault();
-    const from = selectedIndex < 0 ? (step > 0 ? -1 : items.length) : selectedIndex;
-    const next = items[Math.min(items.length - 1, Math.max(0, from + step))].row.id;
+    const from =
+      selectedIndex < 0 ? (step > 0 ? -1 : items.length) : selectedIndex;
+    const next =
+      items[Math.min(items.length - 1, Math.max(0, from + step))].row.id;
     if (next === selectedId) return;
     keyboardMove.current = true;
     anchor.current = items.findIndex((item) => item.row.id === next);
@@ -134,7 +255,8 @@ export function TrackTable({
 
   const warning = (row: TrackRow) => {
     const found = issues?.(row);
-    if (!found || found.active.length + found.dismissed.length === 0) return <span />;
+    if (!found || found.active.length + found.dismissed.length === 0)
+      return <span />;
     const quiet = found.active.length === 0;
     return (
       <button
@@ -165,40 +287,83 @@ export function TrackTable({
           {tip.active.map((i) => (
             <div key={i.id}>⚠ {i.text}</div>
           ))}
-          {tip.dismissed.length > 0 && <div className="issue-tip-head">Dismissed</div>}
+          {tip.dismissed.length > 0 && (
+            <div className="issue-tip-head">Dismissed</div>
+          )}
           {tip.dismissed.map((i) => (
             <div key={i.id} className="muted">
               {i.text}
             </div>
           ))}
-          <div className="issue-tip-hint">{tip.active.length ? "Click to dismiss" : "Click to bring back"}</div>
+          <div className="issue-tip-hint">
+            {tip.active.length ? "Click to dismiss" : "Click to bring back"}
+          </div>
         </div>
       )}
-      <div className="table-head" style={{ gridTemplateColumns: template }}>
+      <div
+        className="table-head"
+        style={{ gridTemplateColumns: template }}
+        title="Right-click to choose columns; drag to move or resize them"
+        onContextMenu={(e) => {
+          e.preventDefault();
+          setHeadMenu({ x: e.clientX, y: e.clientY });
+        }}
+      >
         <span />
         <span />
-        {columns.map((column) =>
-          column.sortable === false ? (
-            <span key={column.id} className="th static">
-              {column.label}
-            </span>
-          ) : (
-            <button
-              key={column.id}
-              className={`th${column.align ? ` align-${column.align}` : ""}${sort?.column === column.id ? " sorted" : ""}`}
-              onClick={() => onSort(column.id)}
-            >
-              {column.label}
-              {sort?.column === column.id && <span className="sort-arrow">{sort.descending ? "↓" : "↑"}</span>}
-            </button>
-          ),
-        )}
+        {columns.map((column) => (
+          <div key={column.id} className="th-cell" data-col={column.id}>
+            {column.sortable === false ? (
+              <span
+                className="th static"
+                onMouseDown={(e) => onHeadMouseDown(e, column.id, false)}
+              >
+                {column.label}
+              </span>
+            ) : (
+              <button
+                className={`th${column.align ? ` align-${column.align}` : ""}${sort?.column === column.id ? " sorted" : ""}`}
+                onMouseDown={(e) => onHeadMouseDown(e, column.id, false)}
+                onClick={() => dragged.current || onSort(column.id)}
+              >
+                {column.label}
+                {sort?.column === column.id && (
+                  <span className="sort-arrow">
+                    {sort.descending ? "↓" : "↑"}
+                  </span>
+                )}
+              </button>
+            )}
+            <span
+              className="col-resize"
+              onMouseDown={(e) => (
+                e.stopPropagation(),
+                onHeadMouseDown(e, column.id, true)
+              )}
+            />
+          </div>
+        ))}
       </div>
-      <div className="table-body" ref={scrollRef} tabIndex={0} onKeyDown={onKeyDown}>
+      {headMenu && (
+        <ContextMenu
+          x={headMenu.x}
+          y={headMenu.y}
+          items={headMenuItems()}
+          onClose={() => setHeadMenu(null)}
+        />
+      )}
+      <div
+        className="table-body"
+        ref={scrollRef}
+        tabIndex={0}
+        onKeyDown={onKeyDown}
+      >
         {items.length === 0 ? (
           <div className="table-empty">No tracks match.</div>
         ) : (
-          <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
+          <div
+            style={{ height: virtualizer.getTotalSize(), position: "relative" }}
+          >
             {virtualizer.getVirtualItems().map((virtual) => {
               const item = items[virtual.index];
               const { row } = item;
@@ -206,15 +371,30 @@ export function TrackTable({
                 <div
                   key={`${row.id}:${item.position}`}
                   className={`tr${selectedKeys.has(itemKey(item)) ? " selected" : ""}${virtual.index % 2 ? " odd" : ""}`}
-                  style={{ gridTemplateColumns: template, height: ROW_HEIGHT, transform: `translateY(${virtual.start}px)` }}
+                  style={{
+                    gridTemplateColumns: template,
+                    height: ROW_HEIGHT,
+                    transform: `translateY(${virtual.start}px)`,
+                  }}
                   data-track-drop={dropRows ? "row" : undefined}
                   data-position={dropRows ? item.position - 1 : undefined}
                   onMouseDown={(e) => {
                     if (e.button !== 0) return;
                     e.preventDefault(); // no text selection on Shift-click
-                    e.currentTarget.closest<HTMLElement>(".table-body")?.focus();
-                    const mods = { shift: e.shiftKey, toggle: e.altKey || e.metaKey };
-                    const keys = clickSelection(items.map(itemKey), selectedKeys, anchor.current, virtual.index, mods);
+                    e.currentTarget
+                      .closest<HTMLElement>(".table-body")
+                      ?.focus();
+                    const mods = {
+                      shift: e.shiftKey,
+                      toggle: e.altKey || e.metaKey,
+                    };
+                    const keys = clickSelection(
+                      items.map(itemKey),
+                      selectedKeys,
+                      anchor.current,
+                      virtual.index,
+                      mods,
+                    );
                     if (!mods.shift) anchor.current = virtual.index;
                     downAt.current = { x: e.clientX, y: e.clientY };
                     onSelect(row.id, keys);
@@ -227,8 +407,18 @@ export function TrackTable({
                   }}
                   onClick={(e) => {
                     // A plain click that didn't drag narrows a group to this row.
-                    const moved = Math.hypot(e.clientX - downAt.current.x, e.clientY - downAt.current.y);
-                    if (e.shiftKey || e.altKey || e.metaKey || moved >= 5 || selectedKeys.size < 2) return;
+                    const moved = Math.hypot(
+                      e.clientX - downAt.current.x,
+                      e.clientY - downAt.current.y,
+                    );
+                    if (
+                      e.shiftKey ||
+                      e.altKey ||
+                      e.metaKey ||
+                      moved >= 5 ||
+                      selectedKeys.size < 2
+                    )
+                      return;
                     onSelect(row.id, new Set([itemKey(item)]));
                   }}
                   onDoubleClick={() => onRowDoubleClick?.(row.id)}
@@ -241,7 +431,14 @@ export function TrackTable({
                     onRowContextMenu?.(row.id, e.clientX, e.clientY);
                   }}
                 >
-                  <span className="color-dot" style={{ background: row.color ? TRACK_COLORS[row.color] : "transparent" }} />
+                  <span
+                    className="color-dot"
+                    style={{
+                      background: row.color
+                        ? TRACK_COLORS[row.color]
+                        : "transparent",
+                    }}
+                  />
                   {warning(row)}
                   {columns.map((column) => cell(column, item))}
                 </div>
@@ -256,7 +453,11 @@ export function TrackTable({
 
 function cell(column: Column, { row, position }: Item) {
   const align = column.align ? ` align-${column.align}` : "";
-  const span = (className: string, content: React.ReactNode, title?: string) => (
+  const span = (
+    className: string,
+    content: React.ReactNode,
+    title?: string,
+  ) => (
     <span key={column.id} className={`td${align} ${className}`} title={title}>
       {content}
     </span>
@@ -294,5 +495,19 @@ function cell(column: Column, { row, position }: Item) {
       return span("rating", row.rating > 0 ? "★".repeat(row.rating) : "");
     case "added":
       return span("mono muted", row.date_added);
+    case "label":
+      return span("muted", row.label, row.label ?? undefined);
+    case "remixer":
+      return span("muted", row.remixer, row.remixer ?? undefined);
+    case "comment":
+      return span("muted", row.comment, row.comment ?? undefined);
+    case "year":
+      return span("mono muted", row.year);
+    case "plays":
+      return span("mono muted", row.play_count || null);
+    case "bitrate":
+      return span("mono muted", row.bitrate ? `${row.bitrate}` : null);
+    case "format":
+      return span("muted", row.file_type?.toUpperCase());
   }
 }

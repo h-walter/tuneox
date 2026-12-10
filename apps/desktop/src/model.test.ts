@@ -1,5 +1,18 @@
 import { expect, test } from "bun:test";
-import { clickSelection, formatLength, itemKey, reorderTarget, trackIssues, type Item, type TrackRow } from "./model";
+import {
+  DEFAULT_LAYOUT,
+  clickSelection,
+  fitColumns,
+  formatLength,
+  itemKey,
+  layoutColumns,
+  moveColumn,
+  reorderTarget,
+  trackIssues,
+  type ColumnLayout,
+  type Item,
+  type TrackRow,
+} from "./model";
 
 const items: Item[] = [10, 11, 12, 13, 10].map((id, i) => ({ row: { id } as TrackRow, position: i + 1 }));
 const keys = (s: Set<string>) => [...s].sort();
@@ -46,4 +59,24 @@ test("track warnings name what's wrong", () => {
   expect(ids(track("Acid Blood", "999999999， FLKN"))).toEqual(["odd_characters"]);
   expect(ids(track("PREMIERE: Maara - Climate Of Clop", "Bolting Bits", null))).toEqual(["title_junk", "no_genre"]);
   expect(trackIssues(track("Silva Bumpa - On 2nite", null), undefined)[0].text).toBe("No artist (it's in the title)");
+});
+
+test("column layouts keep the user's order, hidden columns and widths", () => {
+  const ids = (cols: { id: string }[]) => cols.map((c) => c.id);
+  // Defaults: the extra columns stay hidden.
+  expect(ids(layoutColumns(DEFAULT_LAYOUT))).not.toContain("label");
+  const order = moveColumn(DEFAULT_LAYOUT.order, "bpm", "title");
+  expect(order.indexOf("bpm")).toBe(order.indexOf("title") - 1);
+  expect(moveColumn(["a", "b", "c"] as never, "a" as never, null)).toEqual(["b", "c", "a"]);
+  const layout = { order, hidden: ["album", "artwork"], widths: { title: 300 } } as ColumnLayout;
+  const cols = layoutColumns(layout);
+  expect(ids(cols)).not.toContain("album");
+  expect(cols.find((c) => c.id === "title")!.width).toBe("300px");
+  // A layout saved before new columns existed: they come at the end, hidden if they are by default.
+  const old = layoutColumns({ order: ["title", "artist", "bpm"], hidden: [], widths: {} });
+  expect(ids(old).slice(0, 3)).toEqual(["title", "artist", "bpm"]);
+  expect(ids(old)).toContain("key");
+  expect(ids(old)).not.toContain("comment");
+  // Narrow windows still drop the least important columns first.
+  expect(ids(fitColumns(400, layout))).toContain("title");
 });

@@ -1596,3 +1596,26 @@ body.dragging-track .tree-drop-new.drop-hover {
 .related-rules input[type="number"] {
   width: 48px;
 }
+
+/* Column headers: drag to move, drag the right edge to resize */
+.th-cell {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  height: 100%;
+}
+.th-cell > .th {
+  flex: 1;
+}
+.col-resize {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  right: -6px;
+  width: 4px;
+  border-right: 1px solid transparent;
+  cursor: col-resize;
+}
+.th-cell:hover .col-resize {
+  border-right-color: var(--border);
+}

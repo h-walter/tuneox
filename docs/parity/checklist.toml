@@ -416,7 +416,8 @@ area = "Browse"
 feature = "Customizable columns (show/hide, order, width) persisted"
 rekordbox = "Column View; djmdSort / djmdCategory / djmdMenuItems"
 priority = "P2"
-grep = [{ path = "apps/desktop/src", pattern = "(?i)columnOrder|visibleColumns" }]
+grep = [{ path = "apps/desktop/src", pattern = "ColumnLayout" }]
+notes = "Right-click the table header to show or hide columns (Label, Remixer, Comment, Year, Plays, Bitrate and Format added, hidden by default); drag a header to move it, its right edge to resize it. Saved in the app's local storage, the same for every view. rekordbox keeps a layout per view; not built."
 
 [[item]]
 id = "B07"

@@ -46,8 +46,23 @@ export function matcher(query: string): (row: TrackRow) => boolean {
 }
 
 const TONICS: Record<string, number> = {
-  C: 0, "C#": 1, Db: 1, D: 2, "D#": 3, Eb: 3, E: 4, F: 5, "F#": 6, Gb: 6,
-  G: 7, "G#": 8, Ab: 8, A: 9, "A#": 10, Bb: 10, B: 11,
+  C: 0,
+  "C#": 1,
+  Db: 1,
+  D: 2,
+  "D#": 3,
+  Eb: 3,
+  E: 4,
+  F: 5,
+  "F#": 6,
+  Gb: 6,
+  G: 7,
+  "G#": 8,
+  Ab: 8,
+  A: 9,
+  "A#": 10,
+  Bb: 10,
+  B: 11,
 };
 
 /** "Ebm" → "2A", "C" → "8B". Mirrors MusicalKey::camelot in tuneox-core. */
@@ -98,7 +113,14 @@ export type ColumnId =
   | "key"
   | "duration"
   | "rating"
-  | "added";
+  | "added"
+  | "label"
+  | "remixer"
+  | "comment"
+  | "year"
+  | "plays"
+  | "bitrate"
+  | "format";
 
 export interface Column {
   id: ColumnId;
@@ -115,30 +137,155 @@ export interface Column {
 }
 
 export const COLUMNS: Column[] = [
-  { id: "position", label: "#", width: "40px", min: 40, drop: 5, align: "right" },
-  { id: "artwork", label: "", width: "20px", min: 20, drop: 4.2, sortable: false },
-  { id: "preview", label: "Preview", width: "116px", min: 116, drop: 4.5, sortable: false },
+  {
+    id: "position",
+    label: "#",
+    width: "40px",
+    min: 40,
+    drop: 5,
+    align: "right",
+  },
+  {
+    id: "artwork",
+    label: "",
+    width: "20px",
+    min: 20,
+    drop: 4.2,
+    sortable: false,
+  },
+  {
+    id: "preview",
+    label: "Preview",
+    width: "116px",
+    min: 116,
+    drop: 4.5,
+    sortable: false,
+  },
   { id: "title", label: "Title", width: "minmax(140px, 3fr)", min: 140 },
   { id: "artist", label: "Artist", width: "minmax(110px, 2fr)", min: 110 },
-  { id: "album", label: "Album", width: "minmax(90px, 1.4fr)", min: 90, drop: 1 },
+  {
+    id: "album",
+    label: "Album",
+    width: "minmax(90px, 1.4fr)",
+    min: 90,
+    drop: 1,
+  },
   { id: "genre", label: "Genre", width: "minmax(80px, 1fr)", min: 80, drop: 2 },
   { id: "bpm", label: "BPM", width: "56px", min: 56, align: "right" },
   { id: "key", label: "Key", width: "40px", min: 40, align: "center" },
   { id: "duration", label: "Time", width: "44px", min: 44, align: "right" },
   { id: "rating", label: "Rating", width: "60px", min: 60, drop: 4 },
   { id: "added", label: "Added", width: "80px", min: 80, drop: 3 },
+  {
+    id: "label",
+    label: "Label",
+    width: "minmax(80px, 1fr)",
+    min: 80,
+    drop: 0.5,
+  },
+  {
+    id: "remixer",
+    label: "Remixer",
+    width: "minmax(80px, 1fr)",
+    min: 80,
+    drop: 0.4,
+  },
+  {
+    id: "comment",
+    label: "Comment",
+    width: "minmax(90px, 1.2fr)",
+    min: 90,
+    drop: 0.3,
+  },
+  {
+    id: "year",
+    label: "Year",
+    width: "44px",
+    min: 44,
+    drop: 0.6,
+    align: "right",
+  },
+  {
+    id: "plays",
+    label: "Plays",
+    width: "44px",
+    min: 44,
+    drop: 0.7,
+    align: "right",
+  },
+  {
+    id: "bitrate",
+    label: "Bitrate",
+    width: "60px",
+    min: 60,
+    drop: 0.2,
+    align: "right",
+  },
+  { id: "format", label: "Format", width: "50px", min: 50, drop: 0.1 },
 ];
+
+/** Which columns show, in what order and how wide: the user's, remembered. */
+export interface ColumnLayout {
+  order: ColumnId[];
+  hidden: ColumnId[];
+  /** Widths set by dragging a column's edge, px. */
+  widths: Partial<Record<ColumnId, number>>;
+}
+
+export const DEFAULT_LAYOUT: ColumnLayout = {
+  order: COLUMNS.map((c) => c.id),
+  hidden: ["label", "remixer", "comment", "year", "plays", "bitrate", "format"],
+  widths: {},
+};
+
+/** The layout's columns, in its order, with its widths. Columns it doesn't
+ * know yet (added since it was saved) go at the end, hidden if they are by
+ * default. */
+export function layoutColumns(layout: ColumnLayout): Column[] {
+  const known = layout.order.filter((id) => COLUMNS.some((c) => c.id === id));
+  const added = COLUMNS.map((c) => c.id).filter((id) => !known.includes(id));
+  const hidden = new Set([
+    ...layout.hidden,
+    ...added.filter((id) => DEFAULT_LAYOUT.hidden.includes(id)),
+  ]);
+  return [...known, ...added]
+    .filter((id) => !hidden.has(id))
+    .map((id) => {
+      const column = COLUMNS.find((c) => c.id === id)!;
+      const px = layout.widths[id];
+      return px ? { ...column, width: `${px}px`, min: px } : column;
+    });
+}
+
+/** `order` with `id` moved to just before `before` (the end if null). */
+export function moveColumn(
+  order: ColumnId[],
+  id: ColumnId,
+  before: ColumnId | null,
+): ColumnId[] {
+  const rest = order.filter((c) => c !== id);
+  const at = before === null ? rest.length : rest.indexOf(before);
+  rest.splice(at < 0 ? rest.length : at, 0, id);
+  return rest;
+}
 
 const COLUMN_GAP = 10;
 /** Color strip, row padding and a scrollbar. */
 const ROW_CHROME = 10 + 8 + 16 + 15;
 
 /** The columns that fit in `width` px, dropping the least important first. */
-export function fitColumns(width: number): Column[] {
-  let columns = COLUMNS;
+export function fitColumns(
+  width: number,
+  layout: ColumnLayout = DEFAULT_LAYOUT,
+): Column[] {
+  let columns = layoutColumns(layout);
   const needed = (cols: Column[]) =>
-    ROW_CHROME + cols.reduce((sum, c) => sum + c.min, 0) + COLUMN_GAP * cols.length;
-  const droppable = COLUMNS.filter((c) => c.drop != null).sort((a, b) => a.drop! - b.drop!);
+    ROW_CHROME +
+    cols.reduce((sum, c) => sum + c.min, 0) +
+    COLUMN_GAP * cols.length;
+  const droppable = columns
+    .filter((c) => c.drop != null)
+    .sort((a, b) => a.drop! - b.drop!);
   for (const victim of droppable) {
     if (width === 0 || needed(columns) <= width) break;
     columns = columns.filter((c) => c !== victim);
@@ -190,6 +337,20 @@ function sortValue(item: Item, column: ColumnId): Value {
       return row.rating;
     case "added":
       return row.date_added;
+    case "label":
+      return row.label;
+    case "remixer":
+      return row.remixer;
+    case "comment":
+      return row.comment;
+    case "year":
+      return row.year;
+    case "plays":
+      return row.play_count;
+    case "bitrate":
+      return row.bitrate;
+    case "format":
+      return row.file_type;
   }
 }
 
@@ -264,7 +425,9 @@ export function reorderTarget(moved: number[], target: number): number {
 /** A playlist's total length: "54 min", "1 h 12 min". */
 export function formatLength(secs: number): string {
   const minutes = Math.round(secs / 60);
-  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+  return minutes < 60
+    ? `${minutes} min`
+    : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
 
 /** Something wrong with a track, for the warning in the track list. */
@@ -275,13 +438,18 @@ export interface Issue {
 }
 
 /** Commands that only change track warnings: no need to reload the library. */
-export const ISSUE_COMMANDS = new Set(["check_audio_quality", "dismiss_track_issues"]);
+export const ISSUE_COMMANDS = new Set([
+  "check_audio_quality",
+  "dismiss_track_issues",
+]);
 
 /**
  * Whether a file's sound stops below 16 kHz: worse than a 128 kbps stream.
  * 16 kHz is SoundCloud's quality, what most downloads have, so it passes.
  */
-export function isLowQuality(cutoffHz: number | null | undefined): cutoffHz is number {
+export function isLowQuality(
+  cutoffHz: number | null | undefined,
+): cutoffHz is number {
   return cutoffHz != null && cutoffHz < 16000;
 }
 
@@ -290,7 +458,10 @@ export function isLowQuality(cutoffHz: number | null | undefined): cutoffHz is n
  * check_audio_quality: undefined when it hasn't been checked, null when
  * there was nothing to judge by.
  */
-export function trackIssues(track: Track, cutoffHz: number | null | undefined): Issue[] {
+export function trackIssues(
+  track: Track,
+  cutoffHz: number | null | undefined,
+): Issue[] {
   const issues: Issue[] = [];
   const title = track.title ?? "";
   if (isLowQuality(cutoffHz))
@@ -300,17 +471,43 @@ export function trackIssues(track: Track, cutoffHz: number | null | undefined): 
     });
   const artist = track.artist?.trim() ?? "";
   if (!artist) {
-    issues.push({ id: "no_artist", text: / [-–] /.test(title) ? "No artist (it's in the title)" : "No artist" });
+    issues.push({
+      id: "no_artist",
+      text: / [-–] /.test(title)
+        ? "No artist (it's in the title)"
+        : "No artist",
+    });
   } else {
-    const first = artist.split(/\s*(?:,|，|&| x | feat\.? | ft\.? )\s*/i)[0].toLowerCase();
+    const first = artist
+      .split(/\s*(?:,|，|&| x | feat\.? | ft\.? )\s*/i)[0]
+      .toLowerCase();
     const lower = title.toLowerCase();
-    if (first && lower.startsWith(first) && /^\s*[-–]/.test(lower.slice(first.length)))
-      issues.push({ id: "artist_in_title", text: "The title repeats the artist" });
+    if (
+      first &&
+      lower.startsWith(first) &&
+      /^\s*[-–]/.test(lower.slice(first.length))
+    )
+      issues.push({
+        id: "artist_in_title",
+        text: "The title repeats the artist",
+      });
   }
-  if (/premiere\s*[:：|｜-]|free\s*(dl|download)|\(official[^)]*\)/i.test(title))
-    issues.push({ id: "title_junk", text: "Upload text in the title (Premiere, Free DL, Official…)" });
+  if (
+    /premiere\s*[:：|｜-]|free\s*(dl|download)|\(official[^)]*\)/i.test(title)
+  )
+    issues.push({
+      id: "title_junk",
+      text: "Upload text in the title (Premiere, Free DL, Official…)",
+    });
   if (!track.genre?.trim()) issues.push({ id: "no_genre", text: "No genre" });
-  if ([...title + artist].some((c) => c.codePointAt(0)! > 0xffff || /[＀-￯]/.test(c)))
-    issues.push({ id: "odd_characters", text: "Characters players may not show (fancy letters, full-width punctuation)" });
+  if (
+    [...(title + artist)].some(
+      (c) => c.codePointAt(0)! > 0xffff || /[＀-￯]/.test(c),
+    )
+  )
+    issues.push({
+      id: "odd_characters",
+      text: "Characters players may not show (fancy letters, full-width punctuation)",
+    });
   return issues;
 }
