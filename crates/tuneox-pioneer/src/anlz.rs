@@ -8,10 +8,12 @@
 //! Waveforms are decoded by [`AnlzFile::waveform`] (in the `waveform`
 //! submodule); `research/waveforms.md` documents their layouts.
 
+mod build;
 mod waveform;
 
 use tuneox_core::{Beat, BeatGrid};
 
+pub use build::{NewAnalysis, build};
 pub use waveform::{
     DETAIL_COLUMNS_PER_SECOND, narrow, waveform_file_extension, waveform_tag, widen,
 };

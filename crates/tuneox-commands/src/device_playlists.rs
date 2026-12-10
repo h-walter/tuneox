@@ -19,8 +19,8 @@ use tuneox_pioneer::pdb::{DeviceLibrary, PdbPlaylist};
 use tuneox_pioneer::{onelibrary, pdb, pdb_patch};
 
 use crate::export_usb::{
-    REKORDBOX_DIR, copy_analysis, copy_if_changed, on_stick, pdb_track, remove_apple_double,
-    stick_path, write_atomic,
+    REKORDBOX_DIR, copy_analysis, copy_if_changed, on_stick, own_analysis, pdb_track,
+    remove_apple_double, stick_path, write_atomic,
 };
 use crate::{Command, Context, Effect, Error, Result};
 
@@ -366,6 +366,10 @@ impl Command for AddToDevicePlaylist {
                             .transpose()
                     })
                     .transpose()?;
+                let analysis = match analysis {
+                    Some(a) => Some(a),
+                    None => own_analysis(ctx, &track, root, &dest, &cues, None, &mut Vec::new())?,
+                };
                 let stick_id = lib.tracks.iter().map(|t| t.id).max().unwrap_or(0) + 1;
                 remove_apple_double(root, &dest);
                 if let Some(a) = &analysis {

@@ -455,12 +455,20 @@ impl Command for CopyUsbTracks {
             if !dest.is_file() {
                 crate::add_files::copy_atomic(Path::new(&t.info.path), &dest)?;
             }
-            copies.push((t, dest, ctx.library.cues(id)?, ctx.library.beat_grid(id)?));
+            let analysis = ctx.library.analysis_dir(id)?;
+            copies.push((
+                t,
+                dest,
+                ctx.library.cues(id)?,
+                ctx.library.beat_grid(id)?,
+                analysis,
+            ));
         }
         let import = ctx.library.import("files", "local")?;
         let today = import.today()?;
         let mut ids = Vec::with_capacity(copies.len());
-        for (t, dest, cues, grid) in copies {
+        let mut analysed = Vec::new();
+        for (t, dest, cues, grid, analysis) in copies {
             let path = dest.display().to_string();
             let info = TrackInfo {
                 path: path.clone(),
@@ -473,9 +481,15 @@ impl Command for CopyUsbTracks {
             }
             let cues: Vec<_> = cues.into_iter().map(|c| (c, None)).collect();
             import.replace_cues(id, &cues)?;
+            analysed.extend(analysis.map(|a| (id, a)));
             ids.push(id);
         }
         import.commit()?;
+        // The stick's analysis comes too, so the copy keeps its waveforms
+        // once the stick is gone.
+        for (id, dir) in analysed {
+            crate::stick_home::keep_analysis_of(ctx, id, Path::new(&dir))?;
+        }
         Ok(ImportUsbTracksOutput { track_ids: ids })
     }
 }

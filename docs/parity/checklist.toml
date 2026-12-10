@@ -1221,9 +1221,9 @@ area = "USB"
 feature = "ANLZ files per track (.DAT/.EXT/.2EX): grid, waveforms, cues, phrases"
 rekordbox = "PPTH PVBR PQTZ PWAV PWV2 PCOB / PWV3–7 PCO2 PSSI / PWVC PVDI"
 priority = "P1"
-tests = ["writes_anlz_files_our_reader_reads_back", "rewrites_the_audio_path", "cues_written_back_match_rekordbox_byte_for_byte", "cue_changes_made_on_a_player_come_home"]
-manual = ["Cues and waveforms on a CDJ-3000 match rekordbox's export of the same track", "Cues set in TuneOx show on an XDJ-RX3 after export (done 2026-12-10: Air Race, hot cues A and B)"]
-notes = "Export copies rekordbox's analysis files with the audio path (PPTH) rewritten; checked byte-identical otherwise on 45 files from WALTER. The library's cues are written into them, in place of rekordbox's. With their own cues written back, 4,135 rekordbox 7 files came out byte-identical (set TUNEOX_ANLZ_DIR to a USBANLZ folder to run that test). Files from an older rekordbox store cues newest first with padded entries, so they differ. Checked on an XDJ-RX3 (firmware 1.19) 2026-12-10: library cues written by export show in the right places with the right pad colours. Tracks rekordbox never analysed get no analysis files."
+tests = ["a_track_only_tuneox_analysed_gets_analysis_files", "built_sections_match_rekordbox", "rewrites_the_audio_path", "cues_written_back_match_rekordbox_byte_for_byte", "cue_changes_made_on_a_player_come_home", "analysis_only_on_a_stick_is_copied_to_the_mac"]
+manual = ["Cues and waveforms on a CDJ-3000 match rekordbox's export of the same track", "Cues set in TuneOx show on an XDJ-RX3 after export (done 2026-12-10: Air Race, hot cues A and B)", "A track only TuneOx analysed shows its waveform, beat grid and cues on an XDJ-RX3"]
+notes = "Export copies rekordbox's analysis files with the audio path (PPTH) rewritten; checked byte-identical otherwise on 45 files from WALTER. The library's cues are written into them, in place of rekordbox's. With their own cues written back, 4,135 rekordbox 7 files came out byte-identical (set TUNEOX_ANLZ_DIR to a USBANLZ folder to run that test). Files from an older rekordbox store cues newest first with padded entries, so they differ. Checked on an XDJ-RX3 (firmware 1.19) 2026-12-10: library cues written by export show in the right places with the right pad colours. Tracks rekordbox never analysed get files built from TuneOx's own analysis (anlz::build): beat grid, blue, rgb and 3-band waveforms; built from rekordbox's own decoded data they match its sections byte for byte on 2,058 tracks (PWV2 and the PWV4 bytes 0–2 are derived; PQT2, PSSI and PVDI are left out). Tracks brought in from a stick get that stick's analysis copied next to the library when it's plugged in, or when copied to the Mac, so they keep it once it's unplugged."
 
 [[item]]
 id = "U04"
@@ -1280,7 +1280,9 @@ area = "USB"
 feature = "Sync Manager: keep chosen playlists in sync with a stick automatically"
 rekordbox = "PlaylistSyncManager, DeviceSyncSetting"
 priority = "P2"
-commands = ["set_usb_sync"]
+commands = ["sync_usb_sticks"]
+tests = ["audio_already_on_a_stick_is_used_not_copied_again"]
+notes = "Built without a separate setting: stick.json records what each export chose (library, playlists, players) and the app runs sync_usb_sticks a few seconds after each edit for every plugged-in stick this library exported to."
 
 [[item]]
 id = "U10"
