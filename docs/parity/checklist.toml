@@ -190,6 +190,7 @@ feature = "Import history sessions and play counts"
 rekordbox = "djmdHistory, djmdSongHistory; DJ play count"
 priority = "P2"
 tests = ["imports_history_sessions"]
+notes = "History sessions (djmdHistory Attribute 0; the year/month folders above them aren't kept) import oldest first as TuneOx histories with source `rekordbox`, their plays (djmdSongHistory by TrackNo) matched to collection tracks by title and file size. Play counts aren't raised: DJPlayCount, imported with the track, already includes them. Re-importing adds nothing; a session rekordbox kept adding to gains only its new plays. 2026-12-11 on a copy of the real library: 15 sessions, 69 plays, all matched; a second import added none."
 
 [[item]]
 id = "M06"

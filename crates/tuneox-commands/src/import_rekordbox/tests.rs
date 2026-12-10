@@ -765,3 +765,67 @@ fn imports_related_track_rules() {
         0
     );
 }
+
+#[test]
+fn imports_history_sessions() {
+    let root = tempfile::tempdir().unwrap();
+    let master = rekordbox_dir(root.path());
+    // As rekordbox 7.3 keeps them: year and month folders, sessions inside.
+    add_73_tables(
+        &master,
+        "CREATE TABLE djmdHistory (ID VARCHAR, Seq INTEGER, Name VARCHAR, Attribute INTEGER,
+           ParentID VARCHAR, DateCreated VARCHAR, rb_local_deleted INTEGER);
+         CREATE TABLE djmdSongHistory (ID VARCHAR, HistoryID VARCHAR, ContentID VARCHAR,
+           TrackNo INTEGER, rb_local_deleted INTEGER);
+         INSERT INTO djmdHistory VALUES
+           ('2026', 1, '2026', 1, 'root', '2026-12-07 21:00:00', 0),
+           ('202612', 1, '12', 1, '2026', '2026-12-07 21:00:00', 0),
+           ('h2', 2, 'HISTORY 2026-12-07 (1)', 0, '202612', '2026-12-07 23:00:00', 0),
+           ('h1', 1, 'HISTORY 2026-12-07', 0, '202612', '2026-12-07 21:00:00', 0),
+           ('h3', 3, 'Deleted', 0, '202612', '2026-12-07 23:30:00', 1);
+         INSERT INTO djmdSongHistory VALUES
+           ('e1', 'h1', '1', 1, 0), ('e2', 'h1', '2', 2, 0), ('e3', 'h1', '2', 3, 1),
+           ('e4', 'h2', '2', 1, 0), ('e5', 'h3', '1', 1, 0);",
+    );
+    let mut ctx = Context::new(Library::open_in_memory().unwrap(), None);
+    let report = run(&mut ctx, root.path(), &master, false);
+    assert_eq!((report.history_sessions, report.history_plays), (2, 3));
+
+    let histories = ctx.library.histories().unwrap();
+    // Newest first, as TuneOx lists them.
+    let names: Vec<_> = histories
+        .iter()
+        .map(|h| (h.name.as_str(), h.source.as_str(), h.plays))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("HISTORY 2026-12-07 (1)", "rekordbox", 1),
+            ("HISTORY 2026-12-07", "rekordbox", 2)
+        ]
+    );
+    let first = ctx.library.history_entries(histories[1].id).unwrap();
+    let titles: Vec<_> = first.iter().map(|e| e.title.as_str()).collect();
+    assert_eq!(titles, ["Bulletproof", "Missing"]);
+    assert!(
+        first.iter().all(|e| e.track_id.is_some()),
+        "plays match the imported tracks"
+    );
+    // Bulletproof's play count is rekordbox's DJPlayCount, not raised again.
+    let bulletproof = ctx
+        .library
+        .track(first[0].track_id.unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(bulletproof.info.play_count, 7);
+
+    // A re-import adds nothing; a session rekordbox kept adding to gains only the new play.
+    assert_eq!(run(&mut ctx, root.path(), &master, false).history_plays, 0);
+    add_73_tables(
+        &master,
+        "INSERT INTO djmdSongHistory VALUES ('e6', 'h2', '1', 2, 0);",
+    );
+    let again = run(&mut ctx, root.path(), &master, false);
+    assert_eq!((again.history_sessions, again.history_plays), (1, 1));
+    assert_eq!(ctx.library.histories().unwrap().len(), 2);
+}

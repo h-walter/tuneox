@@ -42,6 +42,18 @@ pub struct RekordboxLibrary {
     pub my_tags: Vec<RbMyTag>,
     /// Saved Related Tracks rule sets (`djmdRelatedTracks`, rekordbox 7).
     pub related_rules: Vec<RbRelatedRules>,
+    /// Play history sessions, oldest first.
+    pub histories: Vec<RbHistory>,
+}
+
+/// A history session (`djmdHistory`, Attribute 0; the year and month
+/// folders above them aren't kept).
+#[derive(Debug, Clone)]
+pub struct RbHistory {
+    /// e.g. `HISTORY 2026-12-07 (3)`.
+    pub name: String,
+    /// rekordbox track IDs, in the order played.
+    pub track_ids: Vec<String>,
 }
 
 /// A saved Related Tracks rule set: its name and rekordbox's criteria JSON.
@@ -141,7 +153,43 @@ impl MasterDb {
             cues: self.cues()?,
             my_tags: self.my_tags()?,
             related_rules: self.related_rules()?,
+            histories: self.histories()?,
         })
+    }
+
+    fn histories(&self) -> Result<Vec<RbHistory>> {
+        if !self.has_table("djmdHistory") || !self.has_table("djmdSongHistory") {
+            return Ok(vec![]);
+        }
+        let mut plays: HashMap<String, Vec<String>> = HashMap::new();
+        let mut stmt = self.conn.prepare(
+            "SELECT HistoryID, ContentID FROM djmdSongHistory
+             WHERE rb_local_deleted = 0 ORDER BY HistoryID, TrackNo",
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            if let (Some(history), Some(track)) = (text(r, 0), text(r, 1)) {
+                plays.entry(history).or_default().push(track);
+            }
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT ID, Name FROM djmdHistory
+             WHERE rb_local_deleted = 0 AND Attribute = 0 ORDER BY DateCreated, Seq",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                text(r, 0).unwrap_or_default(),
+                text(r, 1).unwrap_or_default(),
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, name) = row?;
+            if let Some(track_ids) = plays.remove(&id) {
+                out.push(RbHistory { name, track_ids });
+            }
+        }
+        Ok(out)
     }
 
     fn has_table(&self, name: &str) -> bool {
