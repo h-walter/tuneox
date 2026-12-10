@@ -78,23 +78,66 @@ impl AnlzFile {
     /// `path`, as a copy for a USB stick needs: players match analysis to
     /// audio by this path. Other sections are kept byte for byte.
     pub fn with_path(&self, path: &str) -> Vec<u8> {
+        self.rewrite(path, None)
+    }
+
+    /// Like [`with_path`](Self::with_path), with the cue lists replaced by
+    /// `cues` too. Only the cue sections the file already has are filled,
+    /// laid out as rekordbox does: a `.DAT` (no `PCO2`) gets hot cues A–C
+    /// and every memory cue in `PCOB`; an `.EXT` gets the hot cues after C
+    /// in `PCOB` and all of them in `PCO2`.
+    pub fn with_path_and_cues(&self, path: &str, cues: &[AnlzCue]) -> Vec<u8> {
+        self.rewrite(path, Some(cues))
+    }
+
+    fn rewrite(&self, path: &str, cues: Option<&[AnlzCue]>) -> Vec<u8> {
         let header_len = be_u32(&self.data, 4).unwrap_or(0) as usize;
         let mut out = self.data[..header_len].to_vec();
+        let ext = self.section(b"PCO2").is_some();
         for s in self.sections() {
-            if &s.fourcc == b"PPTH" {
-                let body: Vec<u8> = path
-                    .encode_utf16()
-                    .chain([0])
-                    .flat_map(u16::to_be_bytes)
+            let hot = be_u32(s.header, 12) == Some(1);
+            let pick = |legacy: bool| -> Vec<&AnlzCue> {
+                let mut picked: Vec<_> = cues
+                    .unwrap_or_default()
+                    .iter()
+                    .filter(|c| c.hot_cue <= 8 && (c.hot_cue > 0) == hot)
+                    .filter(|c| !legacy || !hot || (c.hot_cue > 3) == ext)
+                    .filter(|_| !legacy || hot || !ext)
                     .collect();
-                out.extend(b"PPTH");
-                out.extend(16u32.to_be_bytes());
-                out.extend((16 + body.len() as u32).to_be_bytes());
-                out.extend((body.len() as u32).to_be_bytes());
-                out.extend(body);
-            } else {
-                out.extend(s.header);
-                out.extend(s.body);
+                picked.sort_by_key(|c| (c.hot_cue, c.time_ms));
+                picked
+            };
+            match &s.fourcc {
+                b"PPTH" => {
+                    let body: Vec<u8> = path
+                        .encode_utf16()
+                        .chain([0])
+                        .flat_map(u16::to_be_bytes)
+                        .collect();
+                    out.extend(b"PPTH");
+                    out.extend(16u32.to_be_bytes());
+                    out.extend((16 + body.len() as u32).to_be_bytes());
+                    out.extend((body.len() as u32).to_be_bytes());
+                    out.extend(body);
+                }
+                b"PCOB" if cues.is_some() => {
+                    let list = pick(true);
+                    let mut header = s.header[12..].to_vec();
+                    header[6..8].copy_from_slice(&(list.len() as u16).to_be_bytes());
+                    let body: Vec<u8> = list.into_iter().flat_map(pcpt).collect();
+                    out.extend(section_bytes(b"PCOB", &header, &body));
+                }
+                b"PCO2" if cues.is_some() => {
+                    let list = pick(false);
+                    let mut header = s.header[12..].to_vec();
+                    header[4..6].copy_from_slice(&(list.len() as u16).to_be_bytes());
+                    let body: Vec<u8> = list.into_iter().flat_map(pcp2).collect();
+                    out.extend(section_bytes(b"PCO2", &header, &body));
+                }
+                _ => {
+                    out.extend(s.header);
+                    out.extend(s.body);
+                }
             }
         }
         let total = out.len() as u32;
@@ -188,6 +231,9 @@ pub struct AnlzCue {
     /// `None` unless this cue is a loop.
     pub loop_end_ms: Option<u32>,
     pub comment: Option<String>,
+    /// Index into rekordbox's hot cue palette (1–62; `None`: the default).
+    /// Only `PCP2` entries carry it.
+    pub color: Option<u8>,
 }
 
 /// Legacy `PCPT` entry.
@@ -201,6 +247,7 @@ fn parse_pcpt(entry: &[u8]) -> Option<AnlzCue> {
         time_ms: be_u32(entry, 32)?,
         loop_end_ms: is_loop.then(|| be_u32(entry, 36)).flatten(),
         comment: None,
+        color: None,
     })
 }
 
@@ -211,6 +258,15 @@ fn parse_pcp2(entry: &[u8]) -> Option<AnlzCue> {
     }
     let is_loop = *entry.get(16)? == 2;
     let comment_len = be_u32(entry, 40).unwrap_or(0) as usize;
+    let hot = be_u32(entry, 12)? > 0;
+    // Hot cues keep their colour after the comment; memory cues at byte 28.
+    let color = if hot {
+        entry.get(44 + comment_len)
+    } else {
+        entry.get(28)
+    }
+    .copied()
+    .filter(|&c| c > 0);
     let comment = entry
         .get(44..44 + comment_len)
         .map(|bytes| {
@@ -229,8 +285,125 @@ fn parse_pcp2(entry: &[u8]) -> Option<AnlzCue> {
         time_ms: be_u32(entry, 20)?,
         loop_end_ms: is_loop.then(|| be_u32(entry, 24)).flatten(),
         comment,
+        color,
     })
 }
+
+/// A section's bytes: fourcc, header length, total length, the rest of the
+/// header, the body.
+fn section_bytes(fourcc: &[u8; 4], header_fields: &[u8], body: &[u8]) -> Vec<u8> {
+    let header_len = 12 + header_fields.len() as u32;
+    let mut out = fourcc.to_vec();
+    out.extend(header_len.to_be_bytes());
+    out.extend((header_len + body.len() as u32).to_be_bytes());
+    out.extend(header_fields);
+    out.extend(body);
+    out
+}
+
+/// A legacy `PCPT` entry, as rekordbox 6/7 writes it.
+fn pcpt(c: &AnlzCue) -> Vec<u8> {
+    let mut e = b"PCPT".to_vec();
+    e.extend(28u32.to_be_bytes());
+    e.extend(56u32.to_be_bytes());
+    e.extend(c.hot_cue.to_be_bytes());
+    e.extend(0u32.to_be_bytes()); // status
+    e.extend(0x10000u32.to_be_bytes());
+    e.extend([0xff; 4]); // previous/next memory cue: none
+    e.extend([if c.loop_end_ms.is_some() { 2 } else { 1 }, 0]);
+    e.extend(1000u16.to_be_bytes());
+    e.extend(c.time_ms.to_be_bytes());
+    e.extend(c.loop_end_ms.unwrap_or(u32::MAX).to_be_bytes());
+    e.extend([0; 16]);
+    e
+}
+
+/// An extended `PCP2` entry, as rekordbox 6/7 writes it: a hot cue gets its
+/// palette index and the RGB players light its pad with.
+fn pcp2(c: &AnlzCue) -> Vec<u8> {
+    let comment: Vec<u8> = match &c.comment {
+        Some(t) if !t.is_empty() => t
+            .encode_utf16()
+            .chain([0])
+            .flat_map(u16::to_be_bytes)
+            .collect(),
+        _ => Vec::new(),
+    };
+    let hot = c.hot_cue > 0;
+    let mut e = b"PCP2".to_vec();
+    e.extend(16u32.to_be_bytes());
+    e.extend(0u32.to_be_bytes()); // length, set below
+    e.extend(c.hot_cue.to_be_bytes());
+    e.extend([if c.loop_end_ms.is_some() { 2 } else { 1 }, 0]);
+    e.extend(1000u16.to_be_bytes());
+    e.extend(c.time_ms.to_be_bytes());
+    e.extend(c.loop_end_ms.unwrap_or(u32::MAX).to_be_bytes());
+    e.extend([
+        if hot { 0 } else { c.color.unwrap_or(0) },
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+    ]);
+    e.extend([0; 4]); // loop length as a beat fraction: unset
+    e.extend((comment.len() as u32).to_be_bytes());
+    e.extend(comment);
+    if hot {
+        let index = c.color.unwrap_or(if c.loop_end_ms.is_some() {
+            HOT_LOOP_COLOR
+        } else {
+            SLOT_COLORS[(c.hot_cue as usize - 1) % 8]
+        });
+        e.push(index);
+        e.extend(pad_rgb(index));
+    } else {
+        e.extend([0; 4]);
+    }
+    let len = e.len() as u32;
+    e[8..12].copy_from_slice(&len.to_be_bytes());
+    e
+}
+
+/// rekordbox's default (COLORFUL) palette index per hot cue slot A–H, and
+/// for hot loops.
+const SLOT_COLORS: [u8; 8] = [43, 8, 23, 60, 19, 38, 1, 32];
+const HOT_LOOP_COLOR: u8 = 36;
+
+/// The pad colour rekordbox stores beside a palette index. These pairs are
+/// the ones seen in rekordbox-written files; other indexes fall back to the
+/// palette's screen colour.
+// ponytail: partial table; fill in from more rekordbox files if a player
+// shows a colour off.
+fn pad_rgb(index: u8) -> [u8; 3] {
+    match index {
+        1 => [0x00, 0x00, 0xff],
+        8 => [0x00, 0xc4, 0xff],
+        19 => [0x00, 0xff, 0x30],
+        23 => [0x33, 0xff, 0x00],
+        38 => [0xff, 0x5e, 0x00],
+        43 => [0xff, 0x00, 0x17],
+        60 => [0x4d, 0x00, 0xff],
+        _ => {
+            let hex = PALETTE.get(index as usize).copied().unwrap_or(0);
+            [(hex >> 16) as u8, (hex >> 8) as u8, hex as u8]
+        }
+    }
+}
+
+/// rekordbox's hot cue palette as shown on screen, indexed 1–64 (0 unused).
+const PALETTE: [u32; 65] = [
+    0, 0x305AFF, 0x5073FF, 0x508CFF, 0x50A0FF, 0x50B4FF, 0x50B0F2, 0x50AEE8, 0x45ACDB, 0x00E0FF,
+    0x19DAF0, 0x32D2E6, 0x21B4B9, 0x20AAA0, 0x1FA392, 0x19A08C, 0x14A584, 0x14AA7D, 0x10B176,
+    0x30D26E, 0x37DE5A, 0x3CEB50, 0x28E214, 0x7DC13D, 0x8CC832, 0x9BD723, 0xA5E116, 0xA5DC0A,
+    0xAAD208, 0xB4C805, 0xB4BE04, 0xBAB404, 0xC3AF04, 0xE1AA00, 0xFFA000, 0xFF9600, 0xFF8C00,
+    0xFF7500, 0xE0641B, 0xE0461E, 0xE0301E, 0xE02823, 0xE62828, 0xFF376F, 0xFF2D6F, 0xFF127B,
+    0xF51E8C, 0xEB2DA0, 0xE637B4, 0xDE44CF, 0xDE448D, 0xE630B4, 0xE619DC, 0xE600FF, 0xDC00FF,
+    0xCC00FF, 0xB432FF, 0xB93CFF, 0xC542FF, 0xAA5AFF, 0xAA72FF, 0x8272FF, 0x6473FF, 0x000000,
+    0xFFFFFF,
+];
 
 fn be_u32(data: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_be_bytes(data.get(at..at + 4)?.try_into().ok()?))
@@ -311,6 +484,44 @@ mod tests {
         header.extend((entries.len() as u16).to_be_bytes());
         header.extend([0; 2]);
         section(b"PCO2", &header, &entries.concat())
+    }
+
+    /// Every analysis file under `$TUNEOX_ANLZ_DIR` (a rekordbox or stick
+    /// `USBANLZ` folder) comes out byte for byte the same when its own cues
+    /// are written back: the writer lays cues out as rekordbox does.
+    #[test]
+    fn cues_written_back_match_rekordbox_byte_for_byte() {
+        let Some(dir) = std::env::var_os("TUNEOX_ANLZ_DIR") else {
+            return;
+        };
+        let mut checked = 0;
+        let mut stack = vec![std::path::PathBuf::from(dir)];
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    stack.push(p);
+                    continue;
+                }
+                if !matches!(p.extension().and_then(|e| e.to_str()), Some("DAT" | "EXT")) {
+                    continue;
+                }
+                let bytes = std::fs::read(&p).unwrap();
+                let Ok(f) = AnlzFile::parse(bytes.clone()) else {
+                    continue;
+                };
+                // Take every cue from the .EXT when there is one (PCO2 has them all).
+                let ext = p.with_extension("EXT");
+                let cues = AnlzFile::parse(std::fs::read(&ext).unwrap_or_default())
+                    .ok()
+                    .and_then(|x| x.cues().ok())
+                    .unwrap_or_else(|| f.cues().unwrap());
+                let out = f.with_path_and_cues(&f.path().unwrap_or_default(), &cues);
+                assert!(out == bytes, "{} differs", p.display());
+                checked += 1;
+            }
+        }
+        eprintln!("{checked} files match");
     }
 
     #[test]
