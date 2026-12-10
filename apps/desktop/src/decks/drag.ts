@@ -59,6 +59,16 @@ export function setTrackDropHandler(handler: DropHandler | null): void {
 
 const THRESHOLD_PX = 5;
 
+// The drop target under a dragged track gets `drop-hover`: the webview
+// doesn't update :hover while the mouse button is held.
+let hovered: HTMLElement | null = null;
+function hover(element: HTMLElement | null) {
+  if (element === hovered) return;
+  hovered?.classList.remove("drop-hover");
+  element?.classList.add("drop-hover");
+  hovered = element;
+}
+
 /**
  * Call on mousedown over a track row; becomes a drag once the mouse moves.
  * A deck takes the first track; a drop target takes them all.
@@ -80,6 +90,7 @@ export function beginTrackDrag(trackIds: number[], label: string, event: MouseEv
     }
     ghost.style.transform = `translate(${e.clientX + 12}px, ${e.clientY + 10}px)`;
     set(true, deckAt(e.clientX, e.clientY));
+    hover(document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>("[data-track-drop]") ?? null);
   };
   const up = (e: MouseEvent) => {
     window.removeEventListener("mousemove", move);
@@ -88,6 +99,7 @@ export function beginTrackDrag(trackIds: number[], label: string, event: MouseEv
     if (!ghost) return;
     ghost.remove();
     document.body.classList.remove("dragging-track");
+    hover(null);
     const deck = deckAt(e.clientX, e.clientY);
     set(false, null);
     if (deck) {
@@ -104,6 +116,7 @@ export function beginTrackDrag(trackIds: number[], label: string, event: MouseEv
     window.removeEventListener("keydown", cancel);
     ghost?.remove();
     document.body.classList.remove("dragging-track");
+    hover(null);
     set(false, null);
   };
   window.addEventListener("mousemove", move);

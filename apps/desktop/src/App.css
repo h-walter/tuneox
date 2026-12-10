@@ -878,15 +878,15 @@ button {
 }
 
 /* Drop targets while dragging a track or a playlist */
-body.dragging-track [data-track-drop="playlist"]:hover,
-body.dragging-track [data-track-drop="device-playlist"]:hover,
-body.dragging-track [data-track-drop="trash"]:hover,
+body.dragging-track [data-track-drop="playlist"].drop-hover,
+body.dragging-track [data-track-drop="device-playlist"].drop-hover,
+body.dragging-track [data-track-drop="trash"].drop-hover,
 .sidebar.tree-dragging [data-tree-drop]:hover {
   background: var(--accent-soft);
   box-shadow: inset 0 0 0 1px var(--accent);
 }
 
-body.dragging-track [data-track-drop="row"]:hover {
+body.dragging-track [data-track-drop="row"].drop-hover {
   box-shadow: inset 0 2px 0 var(--accent);
 }
 
@@ -982,7 +982,7 @@ body.dragging-track .tree-drop-new {
   display: block;
 }
 
-body.dragging-track .tree-drop-new:hover {
+body.dragging-track .tree-drop-new.drop-hover {
   border-color: var(--accent);
   background: var(--accent-soft);
   color: #fff;

@@ -42,11 +42,14 @@ export function describeBusy(busy: Busy): string {
       ? `Exporting to ${stick ?? "a stick"}`
       : busy.command === "sync_usb_sticks"
         ? `Updating ${stick ?? "sticks"}`
-        : busy.command === "import_usb_changes"
+        : busy.command === "add_to_device_playlist"
+          ? `Copying to ${stick ?? "a stick"}`
+          : busy.command === "import_usb_changes"
           ? `Bringing ${stick ?? "a stick"}'s changes home`
           : busy.command === "consolidate_tracks"
           ? "Copying tracks to this Mac"
           : busy.command;
   const step = busy.total > 0 ? ` · ${busy.stage} ${busy.done.toLocaleString()} of ${busy.total.toLocaleString()}` : "";
-  return `${what}${step}`;
+  const wait = busy.path && busy.command !== "import_usb_changes" ? " · don't eject it yet" : "";
+  return `${what}${step}${wait}`;
 }
