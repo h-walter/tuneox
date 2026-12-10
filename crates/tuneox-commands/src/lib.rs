@@ -8,6 +8,7 @@
 
 mod add_files;
 mod analysis;
+mod app_settings;
 mod artwork;
 mod backup;
 mod change_sets;
@@ -56,6 +57,7 @@ pub use analysis::{
     AnalysisStatus, AnalysisStatusInput, AnalysisStatusOutput, AnalyzeTracks, AnalyzeTracksInput,
     Analyzer, CancelAnalysis, SetAnalysisLock,
 };
+pub use app_settings::{GetSettings, SetSettings};
 pub use artwork::{
     ArtworkGroup, FindTracksWithoutArtwork, FindTracksWithoutArtworkInput,
     FindTracksWithoutArtworkOutput, GetArtwork, GetArtworkInput, GetArtworkOutput, SetArtwork,
@@ -470,6 +472,8 @@ registry![
     ImportUsbChanges,
     GetPlayerSettings,
     SetPlayerSettings,
+    GetSettings,
+    SetSettings,
     RelatedTracks,
     SaveRelatedTracksRule,
     ListMissingFiles,

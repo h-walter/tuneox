@@ -55,9 +55,9 @@ export function useDeckEngine(): void {
         preview.apply(state, sent_at_ms);
       }),
     ];
-    commands
-      .status()
-      .then((status) => {
+    // The library's saved preferences first, so the engine gets those.
+    Promise.all([commands.status(), settings.hydrate()])
+      .then(([status]) => {
         if (!alive) return;
         store.applyStatus(status);
         preview.apply(status.preview);

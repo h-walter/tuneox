@@ -65,6 +65,11 @@ const TONICS: Record<string, number> = {
   B: 11,
 };
 
+/** A key as the user likes to see it (the keyFormat preference). */
+export function keyLabel(key: string | null, format: "camelot" | "classic"): string | null {
+  return format === "classic" ? key : camelot(key);
+}
+
 /** "Ebm" → "2A", "C" → "8B". Mirrors MusicalKey::camelot in tuneox-core. */
 export function camelot(key: string | null): string | null {
   if (!key) return null;

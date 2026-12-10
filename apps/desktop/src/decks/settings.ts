@@ -1,8 +1,10 @@
-// Deck UI preferences. The waveform style, zoom and panel toggles persist in
-// localStorage (per-viewer conveniences; the app works without it).
+// App preferences: waveform style, zoom, quantize, sync, key notation and
+// panel toggles. Saved next to the library (`set_settings`) and applied at
+// launch; localStorage keeps a copy so the first frame already has them.
 
 import { DEFAULT_JUMP, DEFAULT_LOOP_BEATS, JUMP_SIZES, LOOP_SIZES, type JumpSizeId } from "./grid";
 import type { WaveformStyle } from "./types";
+import { run } from "../api";
 
 /**
  * Visible span of the detail waveforms in seconds, full width. rekordbox's
@@ -19,6 +21,8 @@ export const QUANTIZE_VALUES = [0.125, 0.25, 0.5, 1] as const;
 export type QuantizeValue = (typeof QUANTIZE_VALUES)[number];
 /** What beat sync aligns: the beat (rekordbox) or the bar (a TuneOx extra). */
 export type SyncPhase = "beat" | "bar";
+/** How keys are shown: Camelot (`8A`) or classic (`Am`). */
+export type KeyFormat = "camelot" | "classic";
 
 export interface Settings {
   style: WaveformStyle;
@@ -36,6 +40,7 @@ export interface Settings {
   masterTempo: [boolean, boolean];
   /** rekordbox's Smart Cue (off by default). */
   smartCue: boolean;
+  keyFormat: KeyFormat;
 }
 
 const STORAGE_KEY = "tuneox.decks.v1";
@@ -52,6 +57,7 @@ const PERSISTED: (keyof Settings)[] = [
   "syncPhase",
   "masterTempo",
   "smartCue",
+  "keyFormat",
 ];
 
 const defaults: Settings = {
@@ -70,6 +76,7 @@ const defaults: Settings = {
   syncPhase: "beat",
   masterTempo: [false, false],
   smartCue: false,
+  keyFormat: "camelot",
 };
 
 function valid(s: Settings): Settings {
@@ -91,6 +98,7 @@ function valid(s: Settings): Settings {
     syncPhase: s.syncPhase === "bar" ? "bar" : "beat",
     masterTempo: pair(s.masterTempo, (v) => typeof v === "boolean", defaults.masterTempo),
     smartCue: s.smartCue === true,
+    keyFormat: s.keyFormat === "classic" ? "classic" : "camelot",
   };
 }
 
@@ -114,14 +122,42 @@ class SettingsStore {
     return this.value;
   }
 
+  private saving: ReturnType<typeof setTimeout> | undefined;
+
+  private persisted(): Record<string, unknown> {
+    return Object.fromEntries(PERSISTED.map((k) => [k, this.value[k]]));
+  }
+
   update(change: Partial<Settings> | ((s: Settings) => Partial<Settings>)): void {
     const partial = typeof change === "function" ? change(this.value) : change;
     this.value = { ...this.value, ...partial };
     try {
-      const persisted = Object.fromEntries(PERSISTED.map((k) => [k, this.value[k]]));
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(persisted));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.persisted()));
     } catch {
       // Not persisted; fine.
+    }
+    // Dragging a slider shouldn't write the file each step.
+    clearTimeout(this.saving);
+    this.saving = setTimeout(() => {
+      run("set_settings", { settings: this.persisted() }).catch(() => {});
+    }, 300);
+    for (const listener of this.listeners) listener();
+  }
+
+  /** At launch: the library's saved preferences win; with none yet, this
+   * viewer's are saved there. */
+  async hydrate(): Promise<void> {
+    const saved = await run<{ settings: Partial<Settings> }>("get_settings").then((r) => r.settings, () => null);
+    if (!saved) return;
+    if (Object.keys(saved).length === 0) {
+      await run("set_settings", { settings: this.persisted() }).catch(() => {});
+      return;
+    }
+    this.value = valid({ ...this.value, ...saved });
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.persisted()));
+    } catch {
+      // Fine.
     }
     for (const listener of this.listeners) listener();
   }

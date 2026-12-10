@@ -6,7 +6,8 @@ import { useEffect, useState } from "react";
 import { api, type RelatedRule, type RelatedRuleSet } from "../api";
 import { loadToFreeDeck } from "../decks/actions";
 import { beginTrackDrag } from "../decks/drag";
-import type { TrackRow } from "../model";
+import { keyLabel, type TrackRow } from "../model";
+import { settings } from "../decks/settings";
 
 const SHOWN = 50;
 const PICKED = "tuneox.related-set";
@@ -150,7 +151,7 @@ export function RelatedTracks({ trackId, rowOf }: { trackId: number; rowOf: (id:
               >
                 <span className="related-title">{label}</span>
                 <span className="mono muted">{row.bpm?.toFixed(1)}</span>
-                <span className="mono muted">{row.camelot}</span>
+                <span className="mono muted">{keyLabel(row.key, settings.get().keyFormat)}</span>
               </li>,
             ];
           })}
