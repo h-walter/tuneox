@@ -297,7 +297,7 @@ mod tests {
             Some(lib_path),
         );
         let import = ctx.library.import("files", "local").unwrap();
-        let mut add = |n: &str, artist: &str, key: &str, bpm: f64| {
+        let add = |n: &str, artist: &str, key: &str, bpm: f64| {
             let info = TrackInfo {
                 path: format!("/music/{n}.mp3"),
                 title: n.into(),
