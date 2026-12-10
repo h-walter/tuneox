@@ -596,6 +596,12 @@ fn stick_only_tracks_stay_out_of_the_collection() {
     assert_eq!(found(everything), ["B"], "search sees the collection too");
     assert!(found(query("A")).is_empty());
     assert!(lib.track(stick).unwrap().is_some(), "still loadable by id");
+
+    // Copied to this Mac, it's in the collection.
+    let usb = lib.import("usb", "WALTER").unwrap();
+    usb.set_path(stick, "/Users/me/Music/TuneOx/a.mp3").unwrap();
+    usb.commit().unwrap();
+    assert_eq!(lib.summary().unwrap().tracks, 2);
 }
 
 #[test]

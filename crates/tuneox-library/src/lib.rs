@@ -172,8 +172,12 @@ pub struct Library {
     conn: Connection,
 }
 
-const IN_COLLECTION: &str = "trashed_at IS NULL AND id NOT IN (SELECT track_id FROM track_source
-    GROUP BY track_id HAVING min(source = 'usb') = 1)";
+/// In the collection: not trashed, and not a track that's only on a stick
+/// (known only from a stick, at its path there). A stick track copied to
+/// this Mac (`set_path`, which marks `path_edited`) counts.
+const IN_COLLECTION: &str = "trashed_at IS NULL AND (path_edited
+    OR id NOT IN (SELECT track_id FROM track_source
+    GROUP BY track_id HAVING min(source = 'usb') = 1))";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Summary {
