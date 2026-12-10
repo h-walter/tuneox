@@ -56,7 +56,7 @@ import { onUndone, pushUndo, undoLast } from "./undo";
 import { forgetThumbnail } from "./decks/thumbnails";
 import { trackData } from "./decks/trackData";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { loadToFreeDeck, loadTrack, setQuantizeValue, setSmartCue, setSyncPhase } from "./decks/actions";
 import { beginTrackDrag, setTrackDropHandler } from "./decks/drag";
 import { useDeckEngine, useSettings } from "./decks/hooks";
@@ -913,6 +913,18 @@ export default function App() {
     });
     if (typeof picked === "string") runImport(picked);
   };
+  const exportXml = async () => {
+    const path = await saveDialog({
+      title: "Export the collection as rekordbox XML",
+      defaultPath: "TuneOx collection.xml",
+      filters: [{ name: "rekordbox XML", extensions: ["xml"] }],
+    });
+    if (!path) return;
+    api.exportRekordboxXml(path).then(
+      (r) => toast(`Exported ${r.tracks.toLocaleString()} tracks and ${r.playlists} playlists to ${path.split("/").pop()}`),
+      toast,
+    );
+  };
   /** A backup picked to restore, waiting for the user to confirm. */
   const [restoring, setRestoring] = useState<string | null>(null);
   // One automatic backup a day, kept for a week.
@@ -1449,7 +1461,7 @@ export default function App() {
               </button>
               <button
                 className="icon-button"
-                data-tip={importing ? progressLabel(importing) : "Import from rekordbox…"}
+                data-tip={importing ? progressLabel(importing) : "Import from or export to rekordbox…"}
                 aria-label="Import from rekordbox"
                 onClick={(e) => {
                   const rect = e.currentTarget.getBoundingClientRect();
@@ -1618,6 +1630,7 @@ export default function App() {
           items={[
             { label: "rekordbox library on this Mac", onSelect: () => runImport() },
             { label: "rekordbox XML file…", onSelect: pickXml },
+            { label: "Export a rekordbox XML file…", onSelect: exportXml },
           ]}
         />
       )}

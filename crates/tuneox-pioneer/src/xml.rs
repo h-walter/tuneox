@@ -66,7 +66,12 @@ pub const COLOURS: [(TrackColor, &str); 8] = [
 
 fn track(a: &HashMap<String, String>) -> Option<RbTrack> {
     let get = |k: &str| a.get(k).map(|s| s.trim()).filter(|s| !s.is_empty());
-    let num = |k: &str| get(k).and_then(|s| s.parse::<f64>().ok());
+    // rekordbox writes 0 for what it doesn't know.
+    let num = |k: &str| {
+        get(k)
+            .and_then(|s| s.parse::<f64>().ok())
+            .filter(|&n| n > 0.0)
+    };
     let path = path_from_location(get("Location")?);
     let info = TrackInfo {
         title: get("Name").unwrap_or_default().to_string(),
@@ -171,12 +176,14 @@ fn grid(tempos: &[Tempo], length_secs: Option<f64>) -> Option<BeatGrid> {
         if bpm <= 0.0 {
             continue;
         }
-        let until = tempos.get(i + 1).map_or(end, |next| next.0);
         let step = 60.0 / bpm;
+        let until = tempos.get(i + 1).map_or(end + step / 2.0, |next| next.0);
         let mut n = 0;
         loop {
             let at = start + n as f64 * step;
-            if at >= until - 1e-6 || beats.len() > 200_000 {
+            // Half a beat short of the next marker, so a marker a hair after
+            // this segment's next beat doesn't make that beat twice.
+            if at >= until - step / 2.0 || beats.len() > 200_000 {
                 break;
             }
             beats.push(Beat {
@@ -332,6 +339,194 @@ pub fn read(text: &str) -> Result<XmlLibrary, String> {
     Ok(XmlLibrary { library, grids })
 }
 
+/// Characters escaped in `Location`, as rekordbox does: everything but
+/// letters, digits, `/` and `-._~:`.
+const LOCATION: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
+    .remove(b'/')
+    .remove(b'-')
+    .remove(b'.')
+    .remove(b'_')
+    .remove(b'~')
+    .remove(b':');
+
+/// `/Users/me/a b.mp3` → `file://localhost/Users/me/a%20b.mp3`.
+pub fn location_from_path(path: &str) -> String {
+    let path = path.replace('\\', "/");
+    let slash = if path.starts_with('/') { "" } else { "/" };
+    format!(
+        "file://localhost{slash}{}",
+        percent_encoding::utf8_percent_encode(&path, LOCATION)
+    )
+}
+
+/// `TEMPO` markers for a grid: one where it starts and wherever the tempo
+/// changes or the beats stop following the last marker (by over 1 ms).
+fn tempos(grid: &BeatGrid) -> Vec<Tempo> {
+    let mut out: Vec<(Tempo, usize)> = Vec::new();
+    for (i, b) in grid.beats.iter().enumerate() {
+        let at = b.time_us as f64 / 1e6;
+        let bpm = b.bpm_centi as f64 / 100.0;
+        let follows = out.last().is_some_and(|&((start, last_bpm, _), from)| {
+            last_bpm == bpm && (start + (i - from) as f64 * 60.0 / bpm - at).abs() < 0.001
+        });
+        if !follows && bpm > 0.0 {
+            out.push(((at, bpm, b.bar_position), i));
+        }
+    }
+    out.into_iter().map(|(t, _)| t).collect()
+}
+
+fn kind(file: Option<FileType>) -> &'static str {
+    match file {
+        Some(FileType::Mp3) => "MP3 File",
+        Some(FileType::M4a) => "M4A File",
+        Some(FileType::Flac) => "FLAC File",
+        Some(FileType::Wav) => "WAV File",
+        Some(FileType::Aiff) => "AIFF File",
+        None => "",
+    }
+}
+
+/// Writes a rekordbox XML collection: `library`'s tracks, cues and playlist
+/// tree (smart playlists are left out), with beat grids as `TEMPO` markers.
+pub fn write(xml: &XmlLibrary, product_version: &str) -> String {
+    use std::fmt::Write;
+    let esc = |s: &str| quick_xml::escape::escape(s).into_owned();
+    let lib = &xml.library;
+    let mut out = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<DJ_PLAYLISTS Version=\"1.0.0\">\n",
+    );
+    let _ = writeln!(
+        out,
+        "  <PRODUCT Name=\"TuneOx\" Version=\"{}\" Company=\"TuneOx\"/>",
+        esc(product_version)
+    );
+    let _ = writeln!(out, "  <COLLECTION Entries=\"{}\">", lib.tracks.len());
+    let mut cues: HashMap<&str, Vec<&RbCue>> = HashMap::new();
+    for c in &lib.cues {
+        cues.entry(c.track_id.as_str()).or_default().push(c);
+    }
+    for t in &lib.tracks {
+        let i = &t.info;
+        let text = |v: &Option<String>| esc(v.as_deref().unwrap_or_default());
+        let num = |v: Option<String>| v.unwrap_or_else(|| "0".into());
+        let _ = write!(
+            out,
+            "    <TRACK TrackID=\"{}\" Name=\"{}\" Artist=\"{}\" Composer=\"\" Album=\"{}\" Grouping=\"\" Genre=\"{}\" Kind=\"{}\" Size=\"{}\" TotalTime=\"{}\" DiscNumber=\"0\" TrackNumber=\"{}\" Year=\"{}\" AverageBpm=\"{}\" DateAdded=\"{}\" BitRate=\"{}\" SampleRate=\"{}\" Comments=\"{}\" PlayCount=\"{}\" Rating=\"{}\" Location=\"{}\" Remixer=\"{}\" Tonality=\"{}\" Label=\"{}\" Mix=\"\"",
+            esc(&t.id),
+            esc(&i.title),
+            text(&i.artist),
+            text(&i.album),
+            text(&i.genre),
+            kind(i.file_type),
+            num(i.file_size.map(|n| n.to_string())),
+            num(i.duration_secs.map(|d| (d.round() as u64).to_string())),
+            num(i.track_number.map(|n| n.to_string())),
+            num(i.year.map(|n| n.to_string())),
+            i.bpm.map_or("0.00".into(), |b| format!("{b:.2}")),
+            text(&i.date_added),
+            num(i.bitrate.map(|n| n.to_string())),
+            num(i.sample_rate.map(|n| n.to_string())),
+            text(&i.comment),
+            i.play_count,
+            i.rating.min(5) as u32 * 51,
+            esc(&location_from_path(&i.path)),
+            text(&i.remixer),
+            i.key.map(|k| k.to_string()).unwrap_or_default(),
+            text(&i.label),
+        );
+        if let Some(c) = i.color.and_then(|c| COLOURS.iter().find(|(k, _)| *k == c)) {
+            let _ = write!(out, " Colour=\"{}\"", c.1);
+        }
+        out.push_str(">\n");
+        if let Some(grid) = xml.grids.get(&t.id) {
+            for (start, bpm, beat) in tempos(grid) {
+                let _ = writeln!(
+                    out,
+                    "      <TEMPO Inizio=\"{start:.3}\" Bpm=\"{bpm:.2}\" Metro=\"4/4\" Battito=\"{beat}\"/>"
+                );
+            }
+        }
+        for c in cues.get(t.id.as_str()).into_iter().flatten() {
+            let cue = &c.cue;
+            let (ty, end) = match cue.end_us {
+                Some(e) => ("4", format!(" End=\"{:.3}\"", e as f64 / 1e6)),
+                None => ("0", String::new()),
+            };
+            let num = cue.hot_cue.map_or(-1, i64::from);
+            let rgb = match (cue.hot_cue, cue.color.filter(|&c| (1..=64).contains(&c))) {
+                (Some(_), Some(c)) => {
+                    let v = CUE_PALETTE[c as usize - 1];
+                    format!(
+                        " Red=\"{}\" Green=\"{}\" Blue=\"{}\"",
+                        v >> 16,
+                        (v >> 8) & 0xff,
+                        v & 0xff
+                    )
+                }
+                _ => String::new(),
+            };
+            let _ = writeln!(
+                out,
+                "      <POSITION_MARK Name=\"{}\" Type=\"{ty}\" Start=\"{:.3}\"{end} Num=\"{num}\"{rgb}/>",
+                esc(cue.comment.as_deref().unwrap_or_default()),
+                cue.start_us as f64 / 1e6
+            );
+        }
+        out.push_str("    </TRACK>\n");
+    }
+    out.push_str("  </COLLECTION>\n  <PLAYLISTS>\n");
+    let mut children: HashMap<Option<&str>, Vec<&RbPlaylist>> = HashMap::new();
+    for p in lib
+        .playlists
+        .iter()
+        .filter(|p| p.kind != PlaylistKind::Smart)
+    {
+        children.entry(p.parent_id.as_deref()).or_default().push(p);
+    }
+    children.values_mut().for_each(|c| c.sort_by_key(|p| p.seq));
+    fn node(
+        out: &mut String,
+        children: &HashMap<Option<&str>, Vec<&RbPlaylist>>,
+        parent: Option<&str>,
+        depth: usize,
+    ) {
+        use std::fmt::Write;
+        let pad = "  ".repeat(depth);
+        for p in children.get(&parent).into_iter().flatten() {
+            let name = quick_xml::escape::escape(&p.name);
+            if p.kind == PlaylistKind::Folder {
+                let kids = children.get(&Some(p.id.as_str())).map_or(0, Vec::len);
+                let _ = writeln!(
+                    out,
+                    "{pad}<NODE Type=\"0\" Name=\"{name}\" Count=\"{kids}\">"
+                );
+                node(out, children, Some(&p.id), depth + 1);
+                let _ = writeln!(out, "{pad}</NODE>");
+            } else {
+                let _ = writeln!(
+                    out,
+                    "{pad}<NODE Name=\"{name}\" Type=\"1\" KeyType=\"0\" Entries=\"{}\">",
+                    p.track_ids.len()
+                );
+                for t in &p.track_ids {
+                    let _ = writeln!(
+                        out,
+                        "{pad}  <TRACK Key=\"{}\"/>",
+                        quick_xml::escape::escape(t)
+                    );
+                }
+                let _ = writeln!(out, "{pad}</NODE>");
+            }
+        }
+    }
+    let top = children.get(&None).map_or(0, Vec::len);
+    let _ = writeln!(out, "    <NODE Type=\"0\" Name=\"ROOT\" Count=\"{top}\">");
+    node(&mut out, &children, None, 3);
+    out.push_str("    </NODE>\n  </PLAYLISTS>\n</DJ_PLAYLISTS>\n");
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -444,5 +639,45 @@ mod tests {
             ]
         );
         assert!(read("<html/>").is_err());
+    }
+    #[test]
+    fn written_xml_reads_back_the_same() {
+        let first = read(XML).unwrap();
+        let text = write(&first, "test");
+        let again = read(&text).unwrap();
+        let info = |x: &XmlLibrary| {
+            x.library
+                .tracks
+                .iter()
+                .map(|t| (t.id.clone(), t.info.clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(info(&again), info(&first), "{text}");
+        let cues = |x: &XmlLibrary| {
+            x.library
+                .cues
+                .iter()
+                .map(|c| (c.track_id.clone(), c.cue.clone(), c.kind))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(cues(&again), cues(&first));
+        assert_eq!(again.grids, first.grids);
+        // Playlists come back keyed by ID even when they were by location.
+        let lists = |x: &XmlLibrary| {
+            x.library
+                .playlists
+                .iter()
+                .map(|p| (p.id.clone(), p.kind, p.track_ids.clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(lists(&again), lists(&first));
+        assert_eq!(
+            location_from_path("/a b/ç#.mp3"),
+            "file://localhost/a%20b/%C3%A7%23.mp3"
+        );
+        assert_eq!(
+            location_from_path("C:\\Music\\x.mp3"),
+            "file://localhost/C:/Music/x.mp3"
+        );
     }
 }

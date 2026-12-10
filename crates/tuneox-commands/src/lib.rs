@@ -111,7 +111,8 @@ pub use history::{
     ImportUsbHistoryOutput, ListHistory, ListHistoryOutput,
 };
 pub use import_rekordbox::{
-    ImportCounts, ImportRekordbox, ImportRekordboxInput, ImportRekordboxXml, ImportReport,
+    ExportRekordboxXml, ImportCounts, ImportRekordbox, ImportRekordboxInput, ImportRekordboxXml,
+    ImportReport,
 };
 pub use library::{
     GetBeatGrid, GetBeatGridInput, GetBeatGridOutput, GetPlaylist, GetPlaylistInput,
@@ -443,6 +444,7 @@ registry![
     GetArtwork,
     ImportRekordbox,
     ImportRekordboxXml,
+    ExportRekordboxXml,
     AddFiles,
     AddFolder,
     ConsolidateTracks,
