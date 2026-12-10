@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tuneox_core::{Cue, FileType, MusicalKey, Track, TrackColor, TrackId, TrackInfo};
-use tuneox_pioneer::anlz::AnlzFile;
+use tuneox_pioneer::anlz::{AnlzCue, AnlzFile};
 use tuneox_pioneer::onelibrary;
 use tuneox_pioneer::pdb::{self, PdbTrack};
 
@@ -242,11 +242,27 @@ pub(crate) fn cues_at(dat: &Path) -> Vec<Cue> {
             hot_cue: (1..=8).contains(&c.hot_cue).then(|| c.hot_cue as u8 - 1),
             start_us: c.time_ms as i64 * 1000,
             end_us: c.loop_end_ms.map(|e| e as i64 * 1000),
-            color: None,
+            color: c.color,
             comment: c.comment,
             active_loop: false,
         })
         .collect()
+}
+
+/// A library cue as an analysis file stores it; `None` for hot cues past H,
+/// which players don't have.
+pub(crate) fn anlz_cue(c: &Cue) -> Option<AnlzCue> {
+    Some(AnlzCue {
+        hot_cue: match c.hot_cue {
+            Some(h @ 0..=7) => h as u32 + 1,
+            Some(_) => return None,
+            None => 0,
+        },
+        time_ms: (c.start_us / 1000).max(0) as u32,
+        loop_end_ms: c.end_us.map(|e| (e / 1000).max(0) as u32),
+        comment: c.comment.clone(),
+        color: c.color,
+    })
 }
 
 pub(crate) fn read_stick(root: &Path) -> Result<pdb::DeviceLibrary> {
@@ -534,15 +550,20 @@ mod tests {
         assert!(!out.tracks.is_empty());
         assert!(out.tracks[0].info.path.starts_with(&path));
         let first = out.tracks[0].id as u32;
-        let ids = ImportUsbTracks::run(
-            &mut ctx,
-            ImportUsbTracksInput {
-                path: path.clone(),
-                track_ids: vec![first, first],
-            },
+        let ids: Vec<TrackId> = serde_json::from_value(
+            crate::run_json(
+                &mut ctx,
+                "import_usb_tracks",
+                serde_json::json!({ "path": path, "track_ids": [first, first] }),
+            )
+            .unwrap()["track_ids"]
+                .clone(),
         )
-        .unwrap()
-        .track_ids;
+        .unwrap();
+        assert!(
+            ctx.library.edits(20).unwrap().is_empty(),
+            "opening a stick isn't an edit to undo"
+        );
         assert_eq!(
             ids[0], ids[1],
             "importing twice updates instead of duplicating"
