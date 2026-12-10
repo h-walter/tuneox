@@ -21,6 +21,7 @@ import {
   reorderTarget,
   sortItems,
   toRow,
+  isLowQuality,
   trackIssues,
   type ColumnId,
   type Issue,
@@ -977,7 +978,7 @@ export default function App() {
     const verdict =
       after === undefined
         ? "cues and playlists kept"
-        : after > 16000
+        : after !== null && !isLowQuality(after)
           ? `good copy, sound goes up to ${kHz(after)}`
           : before !== undefined && before !== null && after <= before
             ? `but it's no better: the sound still stops at ${kHz(after)}`

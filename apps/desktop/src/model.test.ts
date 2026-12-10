@@ -39,7 +39,8 @@ test("track warnings name what's wrong", () => {
     ({ title, artist, genre }) as TrackRow;
   const ids = (t: TrackRow, cutoff?: number | null) => trackIssues(t, cutoff).map((i) => i.id);
   expect(ids(track("Dreaming", "Aiden Francis"), 20000)).toEqual([]);
-  expect(ids(track("Dreaming", "Aiden Francis"), 16000)).toEqual(["low_quality"]);
+  expect(ids(track("Dreaming", "Aiden Francis"), 16000)).toEqual([]);
+  expect(ids(track("Dreaming", "Aiden Francis"), 15000)).toEqual(["low_quality"]);
   expect(ids(track("Dreaming", "Aiden Francis"), null)).toEqual([]);
   expect(ids(track("Aiden Francis - Dreaming", "Aiden Francis"))).toEqual(["artist_in_title"]);
   expect(ids(track("Acid Blood", "999999999， FLKN"))).toEqual(["odd_characters"]);

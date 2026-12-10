@@ -278,6 +278,14 @@ export interface Issue {
 export const ISSUE_COMMANDS = new Set(["check_audio_quality", "dismiss_track_issues"]);
 
 /**
+ * Whether a file's sound stops below 16 kHz: worse than a 128 kbps stream.
+ * 16 kHz is SoundCloud's quality, what most downloads have, so it passes.
+ */
+export function isLowQuality(cutoffHz: number | null | undefined): cutoffHz is number {
+  return cutoffHz != null && cutoffHz < 16000;
+}
+
+/**
  * What's wrong with a track. `cutoffHz` is where its sound stops, from
  * check_audio_quality: undefined when it hasn't been checked, null when
  * there was nothing to judge by.
@@ -285,10 +293,10 @@ export const ISSUE_COMMANDS = new Set(["check_audio_quality", "dismiss_track_iss
 export function trackIssues(track: Track, cutoffHz: number | null | undefined): Issue[] {
   const issues: Issue[] = [];
   const title = track.title ?? "";
-  if (cutoffHz != null && cutoffHz <= 16000)
+  if (isLowQuality(cutoffHz))
     issues.push({
       id: "low_quality",
-      text: `Low quality: the sound stops at ${cutoffHz / 1000} kHz, like a 128 kbps stream. Find a better copy.`,
+      text: `Low quality: the sound stops at ${cutoffHz / 1000} kHz, worse than a 128 kbps stream. Find a better copy.`,
     });
   const artist = track.artist?.trim() ?? "";
   if (!artist) {
