@@ -17,7 +17,7 @@ fn file(ctx: &Context) -> Option<PathBuf> {
     Some(ctx.library_path.as_ref()?.parent()?.join(FILE))
 }
 
-fn read(ctx: &Context) -> Result<Map<String, Value>> {
+pub(crate) fn read(ctx: &Context) -> Result<Map<String, Value>> {
     let Some(path) = file(ctx).filter(|p| p.is_file()) else {
         return Ok(Map::new());
     };
@@ -26,6 +26,23 @@ fn read(ctx: &Context) -> Result<Map<String, Value>> {
         // A broken file isn't worth refusing to start over: defaults.
         _ => Ok(Map::new()),
     }
+}
+
+/// Merges `changes` into the saved settings (null removes one). Returns
+/// them all.
+pub(crate) fn write(ctx: &Context, changes: Map<String, Value>) -> Result<Map<String, Value>> {
+    let path = file(ctx)
+        .ok_or_else(|| Error::InvalidInput("no library file to keep settings next to".into()))?;
+    let mut settings = read(ctx)?;
+    for (name, value) in changes {
+        if value.is_null() {
+            settings.remove(&name);
+        } else {
+            settings.insert(name, value);
+        }
+    }
+    write_atomic(&path, &serde_json::to_vec_pretty(&settings).expect("JSON"))?;
+    Ok(settings)
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -70,19 +87,9 @@ impl Command for SetSettings {
     type Output = SettingsOutput;
 
     fn run(ctx: &mut Context, input: SetSettingsInput) -> Result<SettingsOutput> {
-        let path = file(ctx).ok_or_else(|| {
-            Error::InvalidInput("no library file to keep settings next to".into())
-        })?;
-        let mut settings = read(ctx)?;
-        for (name, value) in input.settings {
-            if value.is_null() {
-                settings.remove(&name);
-            } else {
-                settings.insert(name, value);
-            }
-        }
-        write_atomic(&path, &serde_json::to_vec_pretty(&settings).expect("JSON"))?;
-        Ok(SettingsOutput { settings })
+        Ok(SettingsOutput {
+            settings: write(ctx, input.settings)?,
+        })
     }
 }
 
