@@ -4,7 +4,7 @@
 // "Mixer" toggle.
 
 import { mixerSet } from "../../decks/actions";
-import { useMixer, useTrackData, useDeck } from "../../decks/hooks";
+import { useLevels, useMixer, useTrackData, useDeck } from "../../decks/hooks";
 import type { DeckId } from "../../decks/types";
 import { DeckButton, Fader, Knob } from "./controls";
 
@@ -90,8 +90,25 @@ function formatEq(db: number): string {
   return db <= -80 ? "−∞ dB" : `${db > 0 ? "+" : ""}${db.toFixed(1)} dB`;
 }
 
+/** A level's height on a meter: −48 dBFS at the bottom to 0 dBFS at the top. */
+export function meterFill(level: number): number {
+  if (level <= 0) return 0;
+  const db = 20 * Math.log10(level);
+  return Math.max(0, Math.min(1, (db + 48) / 48));
+}
+
+function Meter({ level, title }: { level: number; title: string }) {
+  const fill = meterFill(level);
+  return (
+    <div className={`meter${level >= 0.966 ? " hot" : ""}`} title={title}>
+      <div className="meter-mask" style={{ height: `${(1 - fill) * 100}%` }} />
+    </div>
+  );
+}
+
 function ExtrasChannel({ deck }: { deck: DeckId }) {
   const mixer = useMixer();
+  const levels = useLevels();
   const channel = mixer.channels[deck - 1];
   const eq = (band: "eq_high" | "eq_mid" | "eq_low", label: string) => (
     <Knob
@@ -123,6 +140,7 @@ function ExtrasChannel({ deck }: { deck: DeckId }) {
         onChange={(v) => mixerSet({ deck, volume: Math.round(v * 1000) / 1000 })}
         onReset={() => mixerSet({ deck, volume: 1 })}
       />
+      <Meter level={levels.channels[deck - 1]} title={`Channel ${deck} level`} />
     </div>
   );
 }
@@ -130,6 +148,8 @@ function ExtrasChannel({ deck }: { deck: DeckId }) {
 /** TuneOx extras beyond the DUAL PLAYER. */
 export function MixerExtras() {
   const mixer = useMixer();
+  const levels = useLevels();
+  const limiting = levels.limiter_db < -0.5;
   return (
     <div className="mix-extras">
       <ExtrasChannel deck={1} />
@@ -144,6 +164,16 @@ export function MixerExtras() {
           title="Master volume"
           onChange={(v) => mixerSet({ master_volume: Math.round(v * 1000) / 1000 })}
         />
+        <div className="master-meters">
+          <Meter level={levels.master[0]} title="Master left" />
+          <Meter level={levels.master[1]} title="Master right" />
+          <span
+            className={`limit${limiting ? " on" : ""}`}
+            title={`Master limiter: keeps the mix under −0.3 dBFS${limiting ? ` (now ${levels.limiter_db.toFixed(1)} dB)` : ""}`}
+          >
+            LIMIT
+          </span>
+        </div>
       </div>
       <ExtrasChannel deck={2} />
     </div>

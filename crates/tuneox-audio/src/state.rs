@@ -332,4 +332,6 @@ pub enum EngineEvent {
     Deck(Box<DeckEvent>),
     Mixer(MixerState),
     Preview(Box<PreviewEvent>),
+    /// Meter levels, about 20 times a second while there's signal.
+    Levels(crate::mixer::Levels),
 }
