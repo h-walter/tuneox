@@ -27,6 +27,13 @@ export const ExportIcon = () => (
 );
 
 /** Something coming in (import from rekordbox). */
+/** A clock with an arrow round it: library backups. */
+export const BackupIcon = () => (
+  <svg {...props}>
+    <path d="M4 12a8 8 0 1 0 2.3-5.6M4 4v4h4M12 8v4l3 2" />
+  </svg>
+);
+
 export const ImportIcon = () => (
   <svg {...props}>
     <path d="M12 4v11M7 10l5 5 5-5M5 15v4h14v-4" />

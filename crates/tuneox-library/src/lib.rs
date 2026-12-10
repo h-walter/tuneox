@@ -1292,6 +1292,7 @@ fn mark_cues_edited(tx: &Transaction, track: TrackId) -> Result<()> {
 }
 
 mod analysis;
+mod backup;
 mod change_sets;
 mod checks;
 mod history;
@@ -1301,6 +1302,7 @@ mod tracks;
 mod trash;
 mod undo;
 
+pub use backup::BackupFile;
 pub use change_sets::{ChangeSet, RowChange, StagedStep};
 pub use checks::QualityCheck;
 pub use history::{History, HistoryEntry, Played};

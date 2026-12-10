@@ -61,7 +61,7 @@ import { useDeckEngine, useSettings } from "./decks/hooks";
 import { useDeckKeys } from "./decks/keyboard";
 import { settings as deckSettings, type QuantizeValue } from "./decks/settings";
 import type { WaveformStyle } from "./decks/types";
-import { ExportIcon, ImportIcon, PlusIcon } from "./components/icons";
+import { BackupIcon, ExportIcon, ImportIcon, PlusIcon } from "./components/icons";
 import "./App.css";
 import "./decks.css";
 
@@ -893,6 +893,35 @@ export default function App() {
   const [adding, setAdding] = useState(false);
   const [dropping, setDropping] = useState(false);
   const [addMenu, setAddMenu] = useState<{ x: number; y: number } | null>(null);
+  const [backupMenu, setBackupMenu] = useState<{ x: number; y: number } | null>(null);
+  /** A backup picked to restore, waiting for the user to confirm. */
+  const [restoring, setRestoring] = useState<string | null>(null);
+  // One automatic backup a day, kept for a week.
+  useEffect(() => {
+    run("backup_library", { auto: true }).catch(() => {});
+  }, []);
+  const backUp = () =>
+    run<{ path: string }>("backup_library", {}).then(
+      (r) => toast(`Backed up to ${r.path.split("/").slice(-2).join("/")}`),
+      toast,
+    );
+  const pickBackup = async () => {
+    const picked = await openDialog({
+      title: "Restore the library from a backup",
+      filters: [{ name: "TuneOx backup", extensions: ["tuneoxbackup"] }],
+    });
+    if (typeof picked === "string") setRestoring(picked);
+  };
+  const restore = async (path: string, undo = true) => {
+    try {
+      const { before } = await run<{ before: string }>("restore_library", { path });
+      load();
+      if (undo) toast("Library restored", { label: "Undo", run: () => restore(before, false) });
+      else toast("Library put back as it was");
+    } catch (e) {
+      toast(e);
+    }
+  };
   // Added files also go into the playlist they were dropped on, or else the open one.
   const placeAdded = useRef((_ids: number[], _target?: DOMStringMap) => {});
   placeAdded.current = (ids, target) => {
@@ -1407,6 +1436,17 @@ export default function App() {
               >
                 <ImportIcon />
               </button>
+              <button
+                className="icon-button"
+                data-tip="Back up or restore the library"
+                aria-label="Library backups"
+                onClick={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  setBackupMenu({ x: rect.left, y: rect.top - 70 });
+                }}
+              >
+                <BackupIcon />
+              </button>
               {analyzing > 0 && (
                 <span className="analyzing">
                   Analyzing {analyzing} {analyzing === 1 ? "track" : "tracks"}…{" "}
@@ -1540,6 +1580,31 @@ export default function App() {
             { label: "Choose files…", onSelect: () => pickMusic(false) },
             { label: "Choose a folder (adds everything in it)…", onSelect: () => pickMusic(true) },
           ]}
+        />
+      )}
+      {backupMenu && (
+        <ContextMenu
+          x={backupMenu.x}
+          y={backupMenu.y}
+          onClose={() => setBackupMenu(null)}
+          items={[
+            { label: "Back up now", onSelect: backUp },
+            { label: "Restore from a backup…", onSelect: pickBackup },
+          ]}
+        />
+      )}
+      {restoring && (
+        <Dialog
+          title="Restore the library?"
+          message={`Everything in the library (tracks, tags, cues, playlists, history) is replaced with the backup "${restoring.split("/").pop()}". Your library as it is now is backed up first, and Undo puts it back. Audio files aren't touched.`}
+          confirmLabel="Restore"
+          danger
+          onSubmit={() => {
+            const path = restoring;
+            setRestoring(null);
+            restore(path);
+          }}
+          onCancel={() => setRestoring(null)}
         />
       )}
       {dropping && (
