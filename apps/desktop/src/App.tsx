@@ -51,6 +51,7 @@ import { useDeckEngine, useSettings } from "./decks/hooks";
 import { useDeckKeys } from "./decks/keyboard";
 import { settings as deckSettings, type QuantizeValue } from "./decks/settings";
 import type { WaveformStyle } from "./decks/types";
+import { ExportIcon, ImportIcon, PlusIcon } from "./components/icons";
 import "./App.css";
 import "./decks.css";
 
@@ -1254,14 +1255,33 @@ export default function App() {
           footer={
             <>
               <button
-                className="link-button"
+                className="icon-button"
                 disabled={adding}
+                data-tip={adding ? "Adding music…" : "Add music…"}
+                aria-label="Add music"
                 onClick={(e) => {
                   const rect = e.currentTarget.getBoundingClientRect();
                   setAddMenu({ x: rect.left, y: rect.top - 70 });
                 }}
               >
-                {adding ? "Adding music…" : "Add music…"}
+                <PlusIcon />
+              </button>
+              <button
+                className="icon-button"
+                data-tip="Export to USB…"
+                aria-label="Export to USB"
+                onClick={() => setExporting(true)}
+              >
+                <ExportIcon />
+              </button>
+              <button
+                className="icon-button"
+                data-tip={importing ? progressLabel(importing) : "Import from rekordbox"}
+                aria-label="Import from rekordbox"
+                onClick={runImport}
+                disabled={importing !== null}
+              >
+                <ImportIcon />
               </button>
               {analyzing > 0 && (
                 <span className="analyzing">
@@ -1276,12 +1296,6 @@ export default function App() {
                   Review changes ({staged})
                 </button>
               )}
-              <button className="link-button" onClick={() => setExporting(true)}>
-                Export to USB…
-              </button>
-              <button className="link-button" onClick={runImport} disabled={importing !== null}>
-                {importing ? progressLabel(importing) : "Import from rekordbox"}
-              </button>
             </>
           }
         />
