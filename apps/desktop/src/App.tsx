@@ -623,7 +623,6 @@ export default function App() {
               .then((home) => {
                 const parts = [
                   [home.tracks_added, "new song", "new songs"],
-                  [home.playlists, "playlist", "playlists"],
                   [home.tags_updated, "tag edit", "tag edits"],
                   [home.cues_updated, "cue edit", "cue edits"],
                   [home.history_plays, "play", "plays"],

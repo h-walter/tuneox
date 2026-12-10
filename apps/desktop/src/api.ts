@@ -369,7 +369,6 @@ export function onProgress(
 export interface UsbChanges {
   history_plays: number;
   tracks_added: number;
-  playlists: number;
   tags_updated: number;
   cues_updated: number;
   /** Collection tracks whose analysis was only on this stick, now copied to this Mac. */
