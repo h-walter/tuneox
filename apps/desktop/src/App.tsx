@@ -12,6 +12,7 @@ import {
   type Playlist,
   type Progress,
   type UsbLibrary,
+  type MissingFile,
 } from "./api";
 import {
   ISSUE_COMMANDS,
@@ -45,6 +46,7 @@ import { ExportDialog } from "./components/ExportDialog";
 import { describeBusy, stickName, useBusy } from "./busy";
 import { AiPanel } from "./components/AiPanel";
 import { ReviewDialog } from "./components/ReviewDialog";
+import { MissingFilesDialog } from "./components/MissingFilesDialog";
 import { Splitter } from "./components/Splitter";
 import { ContextMenu, Dialog, Toasts, type MenuItem } from "./components/decks/Overlays";
 import { toast } from "./decks/toast";
@@ -111,6 +113,9 @@ export default function App() {
   // Change sets an agent staged for review.
   const [staged, setStaged] = useState(0);
   const [reviewing, setReviewing] = useState(false);
+  // Tracks whose file isn't where the library says, checked on each load.
+  const [missing, setMissing] = useState<MissingFile[]>([]);
+  const [relocating, setRelocating] = useState(false);
   const [aiOpen, setAiOpen] = useState(() => localStorage.getItem("ai-open") === "1");
   const refreshStaged = useCallback(async () => {
     const { change_sets } = await run<{ change_sets: unknown[] }>("list_change_sets", { status: "staged" });
@@ -139,6 +144,7 @@ export default function App() {
       setPlaylists(await api.playlists());
       refreshTrash();
       refreshHistory();
+      api.missingFiles().then(setMissing, () => {});
       refreshMyTags();
       const next = new Map<number, TrackRow>();
       await loadAllTracks((page, loaded, total) => {
@@ -1409,6 +1415,11 @@ export default function App() {
                   </button>
                 </span>
               )}
+              {missing.length > 0 && (
+                <button className="link-button review-button" onClick={() => setRelocating(true)}>
+                  Missing files ({missing.length})
+                </button>
+              )}
               {staged > 0 && (
                 <button className="link-button review-button" onClick={() => setReviewing(true)}>
                   Review changes ({staged})
@@ -1592,6 +1603,16 @@ export default function App() {
             toast(`Exported to ${stickName(path)} · ${report.tracks.toLocaleString()} tracks`);
             if (report.history_plays > 0 || report.cue_changes > 0) load(); // history, play counts, cues
           }}
+        />
+      )}
+      {relocating && (
+        <MissingFilesDialog
+          missing={missing}
+          onChanged={() => {
+            api.missingFiles().then(setMissing, () => {});
+            load();
+          }}
+          onClose={() => setRelocating(false)}
         />
       )}
       {reviewing && (

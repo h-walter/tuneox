@@ -22,6 +22,7 @@ mod history;
 pub mod host;
 mod import_rekordbox;
 mod library;
+mod missing;
 mod my_tags;
 mod player_settings;
 mod playlists;
@@ -112,6 +113,7 @@ pub use library::{
     LibrarySummaryOutput, ListPlaylists, ListPlaylistsOutput, ListTracks, ListTracksInput,
     ListTracksOutput, NoInput, SearchTracks, SearchTracksInput, SearchTracksOutput,
 };
+pub use missing::{AutoRelocate, ListMissingFiles, RelocateTracks};
 pub use my_tags::{
     CreateMyTag, CreateMyTagInput, CreateMyTagOutput, DeleteMyTag, GetMyTagTracks,
     GetMyTagTracksInput, GetMyTagTracksOutput, GetTracksMyTags, ListMyTags, ListMyTagsOutput,
@@ -457,6 +459,9 @@ registry![
     SetPlayerSettings,
     RelatedTracks,
     SaveRelatedTracksRule,
+    ListMissingFiles,
+    RelocateTracks,
+    AutoRelocate,
     CreateDevicePlaylist,
     RenameDevicePlaylist,
     MoveDevicePlaylist,
