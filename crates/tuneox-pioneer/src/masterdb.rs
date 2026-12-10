@@ -40,6 +40,15 @@ pub struct RekordboxLibrary {
     pub cues: Vec<RbCue>,
     /// My Tag columns and tags.
     pub my_tags: Vec<RbMyTag>,
+    /// Saved Related Tracks rule sets (`djmdRelatedTracks`, rekordbox 7).
+    pub related_rules: Vec<RbRelatedRules>,
+}
+
+/// A saved Related Tracks rule set: its name and rekordbox's criteria JSON.
+#[derive(Debug, Clone)]
+pub struct RbRelatedRules {
+    pub name: String,
+    pub criteria: String,
 }
 
 /// A My Tag column (`parent_id` `None`) or a tag in one.
@@ -131,11 +140,51 @@ impl MasterDb {
             playlists: self.playlists()?,
             cues: self.cues()?,
             my_tags: self.my_tags()?,
+            related_rules: self.related_rules()?,
         })
     }
 
-    fn tracks(&self) -> Result<Vec<RbTrack>> {
+    fn has_table(&self, name: &str) -> bool {
+        self.conn
+            .query_row(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
+                [name],
+                |_| Ok(()),
+            )
+            .is_ok()
+    }
+
+    /// `AND column NOT IN (trash)` when rekordbox 7.3's trash table exists.
+    /// rekordbox moves a trashed row there, so this only guards against one
+    /// left in both.
+    fn not_in_trash(&self, column: &str, trash: &str) -> String {
+        if self.has_table(trash) {
+            format!(" AND {column} NOT IN (SELECT ID FROM {trash})")
+        } else {
+            String::new()
+        }
+    }
+
+    fn related_rules(&self) -> Result<Vec<RbRelatedRules>> {
+        if !self.has_table("djmdRelatedTracks") {
+            return Ok(vec![]);
+        }
+        // Attribute 11 is a rule set; 10 the root folder above them.
         let mut stmt = self.conn.prepare(
+            "SELECT Name, Criteria FROM djmdRelatedTracks
+             WHERE rb_local_deleted = 0 AND Attribute = 11 AND Criteria IS NOT NULL ORDER BY Seq",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(RbRelatedRules {
+                name: text(r, 0).unwrap_or_default(),
+                criteria: text(r, 1).unwrap_or_default(),
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    fn tracks(&self) -> Result<Vec<RbTrack>> {
+        let mut stmt = self.conn.prepare(&format!(
             "SELECT c.ID, c.FolderPath, c.Title, artist.Name, album.Name, genre.Name,
                     label.Name, remixer.Name, c.Commnt, key.ScaleName, c.BPM, c.Length,
                     c.Rating, c.ColorID, c.FileType, c.SampleRate, c.BitDepth, c.BitRate,
@@ -152,8 +201,9 @@ impl MasterDb {
              LEFT JOIN djmdLabel label ON label.ID = c.LabelID
              LEFT JOIN djmdArtist remixer ON remixer.ID = c.RemixerID
              LEFT JOIN djmdKey key ON key.ID = c.KeyID
-             WHERE c.rb_local_deleted = 0",
-        )?;
+             WHERE c.rb_local_deleted = 0{}",
+            self.not_in_trash("c.ID", "djmdTrashContent")
+        ))?;
         let rows = stmt.query_map([], |r| {
             let path = text(r, 1).unwrap_or_default();
             let info = TrackInfo {
@@ -225,11 +275,12 @@ impl MasterDb {
 
     fn playlists(&self) -> Result<Vec<RbPlaylist>> {
         let mut members: HashMap<String, Vec<String>> = HashMap::new();
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn.prepare(&format!(
             "SELECT PlaylistID, ContentID FROM djmdSongPlaylist
-             WHERE rb_local_deleted = 0
+             WHERE rb_local_deleted = 0{}
              ORDER BY PlaylistID, TrackNo",
-        )?;
+            self.not_in_trash("ContentID", "djmdTrashContent")
+        ))?;
         let mut rows = stmt.query([])?;
         while let Some(r) = rows.next()? {
             if let (Some(playlist), Some(track)) = (text(r, 0), text(r, 1)) {
@@ -237,10 +288,11 @@ impl MasterDb {
             }
         }
 
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn.prepare(&format!(
             "SELECT ID, ParentID, Name, Attribute, Seq, SmartList FROM djmdPlaylist
-             WHERE rb_local_deleted = 0",
-        )?;
+             WHERE rb_local_deleted = 0{}",
+            self.not_in_trash("ID", "djmdTrashPlaylist")
+        ))?;
         let rows = stmt.query_map([], |r| {
             let id = text(r, 0).unwrap_or_default();
             let attribute = int(r, 3).unwrap_or(0);

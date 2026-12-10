@@ -630,3 +630,138 @@ fn imports_a_rekordbox_xml_collection() {
         .unwrap();
     assert_eq!(fresh.library.playlist_tracks(set2.id).unwrap().len(), 2);
 }
+
+/// Adds rekordbox 7.3 tables to the fixture.
+fn add_73_tables(master: &Path, sql: &str) {
+    let conn = Connection::open(master).unwrap();
+    conn.pragma_update(None, "key", KEY).unwrap();
+    conn.execute_batch(sql).unwrap();
+}
+
+#[test]
+fn skips_trashed_tracks_and_playlists() {
+    let root = tempfile::tempdir().unwrap();
+    let master = rekordbox_dir(root.path());
+    // rekordbox moves trashed rows into these; one left in both isn't imported.
+    add_73_tables(
+        &master,
+        "CREATE TABLE djmdTrashContent (ID VARCHAR PRIMARY KEY, FolderPath VARCHAR, Title VARCHAR);
+         CREATE TABLE djmdTrashPlaylist (ID VARCHAR PRIMARY KEY, Name VARCHAR);
+         INSERT INTO djmdTrashContent VALUES ('2', '/nowhere/missing.mp3', 'Missing');
+         INSERT INTO djmdTrashPlaylist VALUES ('s', 'Recent');",
+    );
+    let mut ctx = Context::new(Library::open_in_memory().unwrap(), None);
+    let report = run(&mut ctx, root.path(), &master, false);
+    assert_eq!(report.tracks.found, 2, "the trashed track is skipped");
+    let titles: Vec<_> = ctx
+        .library
+        .tracks(0, 10)
+        .unwrap()
+        .into_iter()
+        .map(|t| t.info.title)
+        .collect();
+    assert!(!titles.contains(&"Missing".to_string()), "{titles:?}");
+    let names: Vec<_> = ctx
+        .library
+        .playlists()
+        .unwrap()
+        .into_iter()
+        .map(|p| p.name)
+        .collect();
+    assert!(!names.contains(&"Recent".to_string()), "{names:?}");
+    assert!(names.contains(&"10-9-26".to_string()));
+    assert_eq!(
+        report.skipped_playlist_entries, 1,
+        "only the soft-deleted track's entry is broken; the trashed one's isn't counted"
+    );
+}
+
+#[test]
+fn imports_related_track_rules() {
+    let root = tempfile::tempdir().unwrap();
+    let master = rekordbox_dir(root.path());
+    // Criteria as rekordbox 7.3 writes them (from a real library).
+    let crit = |on: &str| {
+        let mut c: serde_json::Value = serde_json::from_str(
+            r#"{"Ver": 1, "Hist": {"Diff": 3}, "Matc": {}, "BPM": {"Type": 1, "Diff": {"Diff": 5, "HaDo": 1},
+            "Rang": {"Type": 1, "Min": 10000, "Max": 12000}}, "Key": {"Typ1": 1, "Typ2": 2}, "DAdd": {"Days": 30},
+            "Genr": {}, "Comp": {}, "Remi": {}, "Labe": {}, "Colo": {}, "Rate": {"Rate": 0}, "MTag": {"Type": 0},
+            "Arti": {"Titl": 1}, "Comm": {"Type": 1, "Word": []}, "Year": {"Type": 1, "Diff": {"Diff": 0}},
+            "Form": {"Form": 32767, "BitR": -1}}"#,
+        )
+        .unwrap();
+        for key in on.split(',').filter(|k| !k.is_empty()) {
+            c[key]["True"] = 1.into();
+        }
+        c.to_string().replace('\'', "''")
+    };
+    add_73_tables(
+        &master,
+        &format!(
+            "CREATE TABLE djmdRelatedTracks (ID VARCHAR, Seq INTEGER, Name VARCHAR, Attribute INTEGER,
+               ParentID VARCHAR, Criteria TEXT, rb_local_deleted INTEGER);
+             INSERT INTO djmdRelatedTracks VALUES
+               ('1', 1, 'Related Tracks Root', 10, 'root', '{root}', 0),
+               ('2', 1, 'BPM + KEY', 11, '1', '{bpm_key}', 0),
+               ('3', 2, 'Same Genre in 30day', 11, '1', '{genre}', 0),
+               ('4', 3, 'Same artist', 11, '1', '{artist}', 0),
+               ('5', 4, 'Only new', 11, '1', '{added}', 0),
+               ('6', 5, 'Deleted', 11, '1', '{artist}', 1);",
+            root = crit("BPM"),
+            bpm_key = crit("BPM,Key"),
+            genre = crit("DAdd,Genr"),
+            artist = crit("Arti"),
+            added = crit("DAdd"),
+        ),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("library.db");
+    let mut ctx = Context::new(Library::open(&path).unwrap(), Some(path.clone()));
+    let report = run(&mut ctx, root.path(), &master, false);
+
+    // "Same artist" is one of TuneOx's own sets: kept as it is.
+    assert_eq!(report.related_rule_sets, 2);
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|w| w.contains("Same Genre in 30day") && w.contains("date added"))
+    );
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|w| w.contains("Only new") && w.contains("not imported"))
+    );
+    let sets = crate::run_json(
+        &mut ctx,
+        "save_related_tracks_rule",
+        serde_json::json!({
+            "rule_set": { "name": "probe", "rules": [] }
+        }),
+    )
+    .unwrap();
+    let find = |name: &str| {
+        sets["rule_sets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["name"] == name)
+            .cloned()
+    };
+    assert_eq!(
+        find("BPM + KEY").unwrap()["rules"],
+        serde_json::json!([{ "field": "bpm", "percent": 5.0 }, { "field": "key", "compatible": true }])
+    );
+    assert_eq!(
+        find("Same Genre in 30day").unwrap()["rules"],
+        serde_json::json!([{ "field": "genre" }])
+    );
+    assert!(find("Related Tracks Root").is_none() && find("Deleted").is_none());
+
+    // A re-import adds nothing again.
+    assert_eq!(
+        run(&mut ctx, root.path(), &master, false).related_rule_sets,
+        0
+    );
+}

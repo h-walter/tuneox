@@ -156,11 +156,20 @@ notes = "Kinds 5–17 map to D–P (kind − 2). Schema 15 turns cues already im
 [[item]]
 id = "M03"
 area = "Import"
-feature = "Import 7.3 tables: stem cues/sets, hot cue bank lists, related-track rules, sampler, tag list, censor, playlist icon colours, sort/category; skip trash"
-rekordbox = "djmdStemCue/StemSet/StemSource, djmdHotCueBanklist, djmdRelatedTracks, djmdSampler, djmdSongTagList, djmdActiveCensor, djmdPlaylistIconColor, djmdTrash*"
+feature = "Import 7.3 Related Tracks rule sets; skip trashed tracks and playlists"
+rekordbox = "djmdRelatedTracks, djmdTrashContent / djmdTrashPlaylist"
 priority = "P1"
-tests = ["imports_hot_cue_bank_lists", "imports_related_track_rules", "imports_censor_regions", "skips_trashed_tracks_and_playlists"]
-grep = [{ path = "crates/tuneox-pioneer/src", pattern = "djmdHotCueBanklist|djmdActiveCensor" }]
+tests = ["imports_related_track_rules", "skips_trashed_tracks_and_playlists"]
+notes = "Related Tracks rule sets (djmdRelatedTracks, Attribute 11) become TuneOx rule sets in related-tracks.json; one already saved under the same name (any case) is kept. Conditions with \"True\": 1 map to TuneOx rules: BPM within ±N % (Type 1), key (as compatible keys: rekordbox's Typ1/Typ2 key modes aren't decoded), genre, artist, label, colour, rating, My Tag, comment, year, format, history. Date added, composer, remixer and an absolute BPM range have no TuneOx rule: the set imports without them and the report warns. 2026-12-11 on a copy of the real library: 3 rule sets (BPM + KEY, Same Genre in 30day, Same Artist, which matched TuneOx's own Same artist and was kept as is), and BPM + KEY found 25 tracks for a test track. Trash: rekordbox 7.3 creates djmdTrashContent / djmdTrashPlaylist / djmdTrashSongPlaylist on first use (the real library has none yet); their columns copy djmdContent's, so a trashed row is moved out of djmdContent and never reaches the import. As a guard, IDs in them are skipped when the tables exist."
+
+[[item]]
+id = "M10"
+area = "Import"
+feature = "Import the other 7.3 tables: hot cue bank lists, censor regions, stem cues/sets, sampler slots, tag list, playlist icon colours, sort/category menus"
+rekordbox = "djmdHotCueBanklist/SongHotCueBanklist, djmdActiveCensor, djmdStemCue/StemSet/StemSource, djmdSampler/SongSampler, djmdSongTagList, djmdPlaylistIconColor, djmdSort/djmdCategory"
+priority = "P3"
+tests = ["imports_hot_cue_bank_lists", "imports_censor_regions"]
+notes = "Split from M03 on 2026-12-11: TuneOx has no feature that uses these yet (no hot cue banks, censoring, stems, sampler or tag list), so importing them now would store data nothing reads. The real library has no hot cue banks, censor regions or tag list entries; it has 7 sampler banks with 12 entries and the browser's sort/category menus. Import each with the feature that needs it."
 
 [[item]]
 id = "M04"

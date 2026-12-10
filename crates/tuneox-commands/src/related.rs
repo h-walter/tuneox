@@ -246,6 +246,83 @@ pub struct RuleSets {
     pub rule_sets: Vec<RuleSet>,
 }
 
+/// A rekordbox rule set (`djmdRelatedTracks.Criteria`) as a TuneOx one, with
+/// the conditions TuneOx can't apply, by name. A condition counts when its
+/// `"True": 1` is set.
+pub(crate) fn from_rekordbox(name: &str, criteria: &str) -> Option<(RuleSet, Vec<&'static str>)> {
+    let c: serde_json::Value = serde_json::from_str(criteria).ok()?;
+    let on = |k: &str| c[k]["True"].as_i64() == Some(1);
+    let mut rules = Vec::new();
+    let mut dropped = Vec::new();
+    if on("BPM") {
+        // Type 1: within ±Diff %; 2: an absolute range, which TuneOx has no rule for.
+        match (c["BPM"]["Type"].as_i64(), c["BPM"]["Diff"]["Diff"].as_f64()) {
+            (Some(1), Some(percent)) => rules.push(Rule::Bpm { percent }),
+            _ => dropped.push("BPM range"),
+        }
+    }
+    // ponytail: rekordbox's key modes (Typ1/Typ2) aren't decoded; compatible keys is the DJ default.
+    if on("Key") {
+        rules.push(Rule::Key { compatible: true });
+    }
+    for (key, rule) in [
+        ("Genr", Rule::Genre),
+        ("Arti", Rule::Artist),
+        ("Labe", Rule::Label),
+        ("Colo", Rule::Color),
+        ("Rate", Rule::Rating),
+        ("MTag", Rule::MyTag),
+        ("Comm", Rule::Comment),
+        ("Year", Rule::Year),
+        ("Form", Rule::Format),
+        ("Hist", Rule::History),
+    ] {
+        if on(key) {
+            rules.push(rule);
+        }
+    }
+    for (key, what) in [
+        ("DAdd", "date added"),
+        ("Comp", "composer"),
+        ("Remi", "remixer"),
+    ] {
+        if on(key) {
+            dropped.push(what);
+        }
+    }
+    let name = name.trim();
+    (!name.is_empty() && !rules.is_empty()).then(|| {
+        (
+            RuleSet {
+                name: name.to_string(),
+                rules,
+                any: false,
+            },
+            dropped,
+        )
+    })
+}
+
+/// Adds imported rule sets, keeping any already saved under the same name.
+/// Returns how many were added.
+pub(crate) fn add_imported(ctx: &Context, imported: Vec<RuleSet>) -> Result<u64> {
+    let Some(path) = file(ctx) else { return Ok(0) };
+    let mut sets = rule_sets(ctx)?;
+    let mut added = 0;
+    for set in imported {
+        if !sets.iter().any(|s| s.name.eq_ignore_ascii_case(&set.name)) {
+            sets.push(set);
+            added += 1;
+        }
+    }
+    if added > 0 {
+        let text =
+            serde_json::to_string_pretty(&sets).map_err(|e| Error::InvalidInput(e.to_string()))?;
+        write_atomic(&path, text.as_bytes())?;
+    }
+    Ok(added)
+}
+
 pub struct SaveRelatedTracksRule;
 
 impl Command for SaveRelatedTracksRule {
