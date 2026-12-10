@@ -1296,6 +1296,7 @@ mod backup;
 mod change_sets;
 mod checks;
 mod history;
+mod merge;
 mod my_tags;
 mod playlists;
 mod tracks;
