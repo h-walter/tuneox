@@ -46,6 +46,11 @@ pub struct TrackInfo {
     /// Gain that brings the track to a common loudness during playback, in
     /// dB (rekordbox's Auto Gain).
     pub auto_gain_db: Option<f64>,
+    /// Analysis leaves its BPM, key and beat grid alone, and its grid
+    /// can't be edited (rekordbox's analysis lock). Set with
+    /// `set_analysis_lock`.
+    #[serde(default)]
+    pub analysis_locked: bool,
 }
 
 /// The eight track colors Pioneer DJ hardware and rekordbox support.

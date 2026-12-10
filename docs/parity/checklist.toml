@@ -360,6 +360,8 @@ feature = "Edit key and BPM by hand (with analysis lock)"
 rekordbox = "modifyKeyName, modifyBPM, modAnalysisLockIfNeed"
 priority = "P1"
 commands = ["update_tracks", "set_analysis_lock"]
+tests = ["locked_analysis_keeps_hand_set_key_and_bpm"]
+notes = "update_tracks takes key (classic or Camelot) and BPM; Edit info has BPM, Key and a Lock analysis box. A locked track is skipped by analysis (and an analysis already running saves no BPM, key or grid over it), its beat grid can't be edited (deck grid tools and set_beat_grid refuse), and a rekordbox re-import keeps its key, BPM and grid. Editing BPM leaves the beat grid as it is. rekordbox's own lock flag isn't imported."
 
 [[item]]
 id = "T05"

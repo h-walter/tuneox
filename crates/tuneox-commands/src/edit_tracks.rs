@@ -2,10 +2,10 @@
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
-use tuneox_core::TrackId;
+use tuneox_core::{MusicalKey, TrackId};
 use tuneox_library::TrackEdit;
 
-use crate::{Command, Context, Effect, Result};
+use crate::{Command, Context, Effect, Error, Result};
 
 /// Tells a field that's missing (leave it) from one that's null (clear it).
 fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
@@ -40,6 +40,12 @@ pub struct UpdateTracksInput {
     pub year: Option<Option<u16>>,
     #[serde(default, deserialize_with = "present")]
     pub track_number: Option<Option<u32>>,
+    /// Classic (`Am`) or Camelot (`8A`).
+    #[serde(default, deserialize_with = "present")]
+    pub key: Option<Option<String>>,
+    /// The track's BPM; its beat grid is left as it is.
+    #[serde(default, deserialize_with = "present")]
+    pub bpm: Option<Option<f64>>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -49,7 +55,7 @@ pub struct UpdateTracksOutput {
 
 impl Command for UpdateTracks {
     const NAME: &'static str = "update_tracks";
-    const DESCRIPTION: &'static str = "Edits tags (title, artist, album, genre, label, remixer, comment, year, track number) of one or more tracks in one go. Leave a field out to keep it, set it to null to clear it. Edited tags survive a rekordbox re-import. The audio files aren't changed.";
+    const DESCRIPTION: &'static str = "Edits tags (title, artist, album, genre, label, remixer, comment, year, track number, key, BPM) of one or more tracks in one go. Leave a field out to keep it, set it to null to clear it. Edited tags survive a rekordbox re-import; key and BPM do once the analysis is locked (set_analysis_lock). The audio files aren't changed.";
     const EFFECT: Effect = Effect::Edit;
     type Input = UpdateTracksInput;
     type Output = UpdateTracksOutput;
@@ -65,6 +71,20 @@ impl Command for UpdateTracks {
             comment: input.comment,
             year: input.year,
             track_number: input.track_number,
+            key: match input
+                .key
+                .as_ref()
+                .map(|k| k.as_deref().map(str::trim).filter(|k| !k.is_empty()))
+            {
+                Some(Some(k)) => {
+                    Some(Some(MusicalKey::parse(k).ok_or_else(|| {
+                        Error::InvalidInput(format!("{k:?} isn't a key"))
+                    })?))
+                }
+                Some(None) => Some(None),
+                None => None,
+            },
+            bpm: input.bpm,
             ..TrackEdit::default()
         };
         let updated = ctx.library.update_tracks(&input.ids, &edit)?;

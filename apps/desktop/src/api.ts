@@ -41,6 +41,8 @@ export interface Track {
   date_added: string | null;
   /** Playback gain for loudness matching, dB (rekordbox Auto Gain). */
   auto_gain_db: number | null;
+  /** Analysis leaves BPM, key and grid alone; the grid can't be edited. */
+  analysis_locked?: boolean;
 }
 
 export type PlaylistKind = "folder" | "playlist" | "smart";
@@ -308,6 +310,8 @@ export const api = {
   listTrash: () => run<{ tracks: (Track & { trashed_at: number })[] }>("list_trash").then((r) => r.tracks),
   restoreFromTrash: (ids: number[]) => run<{ count: number }>("restore_from_trash", { ids }),
   emptyTrash: (ids?: number[]) => run<{ count: number }>("empty_trash", ids ? { ids } : {}),
+  setAnalysisLock: (ids: number[], locked: boolean) =>
+    run<{ count: number }>("set_analysis_lock", { ids, locked }),
   updateTracks: (ids: number[], changes: object) =>
     run<{ updated: number }>("update_tracks", { ids, ...changes }),
   analyzeTracks: (ids?: number[]) => run<{ count: number }>("analyze_tracks", ids ? { ids } : {}),

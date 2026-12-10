@@ -155,7 +155,12 @@ impl Command for AnalyzeTracks {
             Some(ids) => {
                 let mut keep = Vec::new();
                 for id in ids {
-                    if ctx.library.analysis_dir(id)?.is_none() && ctx.library.track(id)?.is_some() {
+                    if ctx.library.analysis_dir(id)?.is_none()
+                        && ctx
+                            .library
+                            .track(id)?
+                            .is_some_and(|t| !t.info.analysis_locked)
+                    {
                         keep.push(id);
                     }
                 }
@@ -182,6 +187,30 @@ impl Command for AnalyzeTracks {
                 }
             }
         }
+        Ok(CountOutput { count })
+    }
+}
+
+pub struct SetAnalysisLock;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetAnalysisLockInput {
+    pub ids: Vec<TrackId>,
+    pub locked: bool,
+}
+
+impl Command for SetAnalysisLock {
+    const NAME: &'static str = "set_analysis_lock";
+    const DESCRIPTION: &'static str = "Locks or unlocks tracks' analysis (rekordbox's analysis lock): analysis then \
+        leaves their BPM, key and beat grid alone and the beat grid can't be edited. Set BPM and key by hand with \
+        update_tracks, then lock. count = tracks changed.";
+    const EFFECT: Effect = Effect::Edit;
+    type Input = SetAnalysisLockInput;
+    type Output = CountOutput;
+
+    fn run(ctx: &mut Context, input: SetAnalysisLockInput) -> Result<CountOutput> {
+        let count = ctx.library.set_analysis_lock(&input.ids, input.locked)? as u64;
         Ok(CountOutput { count })
     }
 }
@@ -355,5 +384,64 @@ mod tests {
         let preview = json!({ "track_id": 2, "style": "three_band", "resolution": "preview" });
         assert_eq!(run(&mut ctx, "get_waveform", preview)["columns"], 1200);
         assert_eq!(run(&mut ctx, "cancel_analysis", json!({}))["count"], 0);
+    }
+
+    #[test]
+    fn locked_analysis_keeps_hand_set_key_and_bpm() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a.wav");
+        write_wav(&a);
+        let mut ctx = Context::new(Library::open_in_memory().unwrap(), None);
+        ctx.music_folder = Some(dir.path().join("Music"));
+        run(&mut ctx, "add_files", json!({ "paths": [a] }));
+        run(
+            &mut ctx,
+            "update_tracks",
+            json!({ "ids": [1], "bpm": 87.5, "key": "5A" }),
+        );
+        assert_eq!(
+            run(
+                &mut ctx,
+                "set_analysis_lock",
+                json!({ "ids": [1], "locked": true })
+            )["count"],
+            1
+        );
+        assert!(ctx.library.track(1).unwrap().unwrap().info.analysis_locked);
+
+        // Analysis skips it, asked for or not; its grid can't be edited.
+        assert_eq!(run(&mut ctx, "analyze_tracks", json!({}))["count"], 0);
+        assert_eq!(
+            run(&mut ctx, "analyze_tracks", json!({ "ids": [1] }))["count"],
+            0
+        );
+        assert!(ctx.library.edit_beat_grid(1, None).is_err());
+        assert!(
+            run_json(
+                &mut ctx,
+                "set_beat_grid",
+                json!({ "track_id": 1, "beats": [] })
+            )
+            .is_err()
+        );
+        // Even an analysis already running saves nothing over it.
+        let grid = tuneox_core::BeatGrid::steady(120.0, 0, 1, 2_000_000);
+        ctx.library
+            .save_analysis(1, None, None, &[], Some((120.0, &grid)), None, None, true)
+            .unwrap();
+        let t = ctx.library.track(1).unwrap().unwrap().info;
+        assert_eq!(
+            (t.bpm, t.key.map(|k| k.to_string())),
+            (Some(87.5), Some("Cm".into()))
+        );
+        assert!(ctx.library.beat_grid(1).unwrap().is_none());
+
+        // Unlocked (and undone): analysed again.
+        run(&mut ctx, "undo", json!({}));
+        assert!(!ctx.library.track(1).unwrap().unwrap().info.analysis_locked);
+        assert_eq!(
+            run(&mut ctx, "analyze_tracks", json!({ "ids": [1] }))["count"],
+            1
+        );
     }
 }

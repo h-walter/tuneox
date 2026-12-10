@@ -284,6 +284,7 @@ fn migrates_a_version_1_library() {
                     && !l.contains("stale ")
                     && !l.contains("_edited")
                     && !l.contains("active_loop")
+                    && !l.contains("analysis_locked")
                     && !l.trim_start().starts_with("edited ")
             })
             .collect::<Vec<_>>()
@@ -1085,6 +1086,7 @@ fn migration_turns_imported_kinds_10_to_17_into_hot_cues_i_to_p() {
              ALTER TABLE change_set_step DROP COLUMN unsure;
              ALTER TABLE track DROP COLUMN path_edited;
              ALTER TABLE my_tag DROP COLUMN edited;
+             ALTER TABLE track DROP COLUMN analysis_locked;
              PRAGMA user_version = 14;"
         ))
         .unwrap();

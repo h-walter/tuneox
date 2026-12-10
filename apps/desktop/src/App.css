@@ -1656,3 +1656,9 @@ body.dragging-track .tree-drop-new.drop-hover {
 .smart-rule input {
   width: 110px;
 }
+
+.edit-lock {
+  display: block;
+  margin-top: 10px;
+  font-size: 12px;
+}
