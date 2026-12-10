@@ -393,20 +393,10 @@ export default function App() {
       setPlaylists(remaining);
       if (openPlaylist !== null && !remaining.some((p) => p.id === openPlaylist)) setView({ kind: "collection" });
       if (!saved?.length) return;
-      // Their tracks go to the Trash; undo brings back tracks and playlists.
-      const trashed = [...new Set(saved.flatMap((n) => n.tracks))];
-      if (trashed.length && (await attempt(api.removeTracks(trashed)))) {
-        setTracks((current) => {
-          const next = new Map(current);
-          for (const id of trashed) next.delete(id);
-          return next;
-        });
-        await afterTrashChange();
-      }
+      // Its tracks stay in the collection, which holds every track: only
+      // deleting them from the collection sends them to the Trash.
       const what = ids.length === 1 ? `"${saved[0].p.name}"` : `${ids.length} items`;
-      const n = trashed.length;
-      pushUndo(`Deleted ${what}${n ? ` · ${n} ${n === 1 ? "track" : "tracks"} to the Trash` : ""}`, async () => {
-        if (n) await api.restoreFromTrash(trashed);
+      pushUndo(`Deleted ${what}`, async () => {
         await recreate(saved);
         await load();
       });

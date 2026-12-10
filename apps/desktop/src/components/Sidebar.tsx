@@ -289,7 +289,7 @@ export function Sidebar({
       chosen.length > 1 ? `${chosen.length} items` : p.kind === "folder" ? "folder and its contents" : "playlist";
     items.push(
       confirmDelete
-        ? { label: `Delete ${what}, tracks to Trash`, danger: true, onSelect: () => edits.remove(ids) }
+        ? { label: `Delete ${what}`, danger: true, onSelect: () => edits.remove(ids) }
         : { label: "Delete…", danger: true, keepOpen: true, onSelect: () => setConfirmDelete(true) },
     );
     return items;
@@ -581,8 +581,8 @@ export function Sidebar({
           title={ask.ids.length === 1 ? `Delete "${askNames[0]}"?` : `Delete ${ask.ids.length} items?`}
           message={
             ask.ids.some((id) => byId.get(id)?.kind === "folder")
-              ? "Folders are deleted with everything in them. Their tracks go to the Trash (⌘Z or Undo brings it all back)."
-              : "Its tracks go to the Trash (⌘Z or Undo brings it all back)."
+              ? "Folders are deleted with everything in them. The tracks stay in the collection (⌘Z or Undo brings it all back)."
+              : "Its tracks stay in the collection (⌘Z or Undo brings it back)."
           }
           confirmLabel="Delete"
           danger
