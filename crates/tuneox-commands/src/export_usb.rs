@@ -33,6 +33,52 @@ const DATABASES: [&str; 4] = [
     "exportSyncCore.db",
 ];
 
+/// rekordbox writes this next to a stick's export.pdb when it crashes while
+/// writing the stick, and on its next start moves the stick's databases to
+/// `Broken/` and starts afresh (rekordbox 7.3, `removeBrokenDBIfExist`).
+pub(crate) const BROKEN_DB: &str = "brokendb";
+
+/// Whether rekordbox marked the stick's library as broken.
+pub(crate) fn marked_broken(root: &Path) -> bool {
+    root.join(REKORDBOX_DIR).join(BROKEN_DB).is_file()
+}
+
+/// Does what rekordbox does with a stick marked broken: moves its databases
+/// to `PIONEER/rekordbox/Broken/<name>_<date>.<ext>` and drops the marker.
+/// Returns where they went.
+fn set_aside_broken(root: &Path) -> Result<Vec<String>> {
+    let dir = root.join(REKORDBOX_DIR);
+    let broken = dir.join("Broken");
+    // Today, local time, as rekordbox names them (`_%Y-%m-%d`).
+    // SAFETY: plain libc calls on local values.
+    let date = unsafe {
+        let now = libc::time(std::ptr::null_mut());
+        let mut tm: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&now, &mut tm);
+        format!(
+            "{:04}-{:02}-{:02}",
+            tm.tm_year + 1900,
+            tm.tm_mon + 1,
+            tm.tm_mday
+        )
+    };
+    let mut moved = Vec::new();
+    for name in DATABASES.into_iter().filter(|f| dir.join(f).is_file()) {
+        std::fs::create_dir_all(&broken)?;
+        let (stem, ext) = name.split_once('.').unwrap_or((name, ""));
+        let mut to = broken.join(format!("{stem}_{date}.{ext}"));
+        let mut n = 2;
+        while to.exists() {
+            to = broken.join(format!("{stem}_{date} ({n}).{ext}"));
+            n += 1;
+        }
+        std::fs::rename(dir.join(name), &to)?;
+        moved.push(to.display().to_string());
+    }
+    std::fs::remove_file(dir.join(BROKEN_DB))?;
+    Ok(moved)
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ExportUsbInput {
@@ -200,9 +246,16 @@ impl Command for ExportUsb {
             Some(yes) => yes,
         };
         let ours = root.join(MARKER).is_file();
+        // A library rekordbox marked broken isn't read or kept: it's set
+        // aside as rekordbox would, and a new one written.
+        let broken = marked_broken(&root);
+        let set_aside = match broken && !input.dry_run {
+            true => set_aside_broken(&root)?,
+            false => Vec::new(),
+        };
         let existing: Vec<&str> = DATABASES
             .into_iter()
-            .filter(|f| root.join(REKORDBOX_DIR).join(f).is_file())
+            .filter(|f| !broken && root.join(REKORDBOX_DIR).join(f).is_file())
             .collect();
         // What TuneOx wrote here last time, so unchanged audio isn't copied
         // again and files no longer needed can go.
@@ -291,6 +344,18 @@ impl Command for ExportUsb {
             kept_playlists: 0,
             free_bytes: free_space(&root),
         };
+        if broken {
+            out.warnings.push(format!(
+                "rekordbox marked this stick's library as broken (it stopped while writing it). {} PIONEER/rekordbox/Broken and a new library is written; history and edits made on players since can't be brought home from it.",
+                match input.dry_run {
+                    true => "Its database files will be moved to",
+                    false => "Its database files were moved to",
+                }
+            ));
+            if !set_aside.is_empty() {
+                eprintln!("export_usb: set aside {}", set_aside.join(", "));
+            }
+        }
         // rekordbox's caps: past them a player may not load the stick. `all`
         // lists parents before children, so the first 1,000 keep every
         // folder above what's kept.
@@ -1564,6 +1629,68 @@ pub(crate) mod tests {
         assert!(stick.join("Contents/Art_ist/mine.txt").exists());
         assert!(!stick.join(&analysis_dir(a)[1..]).exists());
         assert!(stick.join("Contents/Two/UnknownAlbum/b_c.mp3").exists());
+    }
+
+    #[test]
+    fn a_stick_marked_broken_is_set_aside_and_rewritten() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (music, stick) = (tmp.path().join("music"), tmp.path().join("STICK"));
+        std::fs::create_dir_all(&music).unwrap();
+        let db = stick.join("PIONEER/rekordbox");
+        std::fs::create_dir_all(&db).unwrap();
+        // rekordbox stopped while writing this (not TuneOx's) stick.
+        for f in ["export.pdb", "exportExt.pdb"] {
+            std::fs::write(db.join(f), "half written").unwrap();
+        }
+        std::fs::write(db.join(BROKEN_DB), " ").unwrap();
+        let mut ctx = setup(&music);
+
+        // Not edited in place.
+        let err = crate::run_json(
+            &mut ctx,
+            "create_device_playlist",
+            serde_json::json!({ "path": stick.display().to_string(), "name": "New" }),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("broken"), "{err}");
+
+        let input = |dry_run| ExportUsbInput {
+            path: stick.display().to_string(),
+            playlist_ids: None,
+            replace_existing: false,
+            newer_players: None,
+            dry_run,
+        };
+        let dry = ExportUsb::run(&mut ctx, input(true)).unwrap();
+        assert!(
+            dry.warnings.iter().any(|w| w.contains("will be moved")),
+            "{:?}",
+            dry.warnings
+        );
+        assert!(db.join(BROKEN_DB).is_file(), "a dry run moves nothing");
+
+        // No replace_existing needed: rekordbox would discard it too.
+        let out = ExportUsb::run(&mut ctx, input(false)).unwrap();
+        assert!(
+            out.warnings.iter().any(|w| w.contains("were moved")),
+            "{:?}",
+            out.warnings
+        );
+        assert!(!db.join(BROKEN_DB).exists());
+        let aside: Vec<String> = std::fs::read_dir(db.join("Broken"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(aside.len(), 2, "{aside:?}");
+        assert!(
+            aside
+                .iter()
+                .all(|f| f.starts_with("export") && f.ends_with(".pdb") && f.contains('_'))
+        );
+        let lib = pdb::read(db.join("export.pdb")).unwrap();
+        assert_eq!(lib.tracks.len(), out.tracks);
+        assert!(out.tracks > 0);
     }
 
     #[test]
