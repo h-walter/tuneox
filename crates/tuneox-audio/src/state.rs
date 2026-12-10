@@ -49,6 +49,9 @@ pub struct DeckState {
     pub quantize: bool,
     /// Master tempo (key lock): tempo changes keep the pitch.
     pub master_tempo: bool,
+    /// Key shift in semitones (−12…12): the pitch moves, the tempo doesn't.
+    #[serde(default)]
+    pub key_shift: i8,
     /// A pitch bend button held right now.
     pub pitch_bend: Option<BendDirection>,
     /// The cue point; none until one is set (a freshly loaded deck has none).
@@ -161,6 +164,7 @@ impl DeckState {
             master: false,
             quantize: true,
             master_tempo: false,
+            key_shift: 0,
             pitch_bend: None,
             cue_us: None,
             cue_hot_cue: None,

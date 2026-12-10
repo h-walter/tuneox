@@ -249,6 +249,7 @@ impl Shared {
         state.master = s.master;
         state.quantize = s.quantize;
         state.master_tempo = s.key_lock;
+        state.key_shift = s.key_shift;
         let Some(pcm) = meta.pcm.as_ref() else {
             return state;
         };
@@ -1235,6 +1236,16 @@ impl Engine {
     pub fn set_master_tempo(&self, deck: u8, on: bool) -> Result<DeckState> {
         let index = Self::deck_index(deck)?;
         self.send(Control::KeyLock { deck: index, on })?;
+        self.deck(deck)
+    }
+
+    /// Key shift in semitones (−12…12) for one deck.
+    pub fn set_key_shift(&self, deck: u8, semitones: i8) -> Result<DeckState> {
+        let index = Self::deck_index(deck)?;
+        self.send(Control::KeyShift {
+            deck: index,
+            semitones: semitones.clamp(-12, 12),
+        })?;
         self.deck(deck)
     }
 

@@ -142,6 +142,10 @@ pub(crate) enum Control {
         deck: usize,
         on: bool,
     },
+    KeyShift {
+        deck: usize,
+        semitones: i8,
+    },
     Quantize {
         deck: usize,
         on: bool,
@@ -193,6 +197,7 @@ pub(crate) struct DeckSnapshot {
     pub following: bool,
     pub quantize: bool,
     pub key_lock: bool,
+    pub key_shift: i8,
     pub bend: i8,
     pub cue: Option<f64>,
     pub cue_hot_cue: Option<u8>,
@@ -495,6 +500,9 @@ impl Core {
             }
             Control::Quantize { deck, on } => self.decks[deck].quantize = on,
             Control::KeyLock { deck, on } => self.decks[deck].key_lock = on,
+            Control::KeyShift { deck, semitones } => {
+                self.decks[deck].key_shift = semitones.clamp(-12, 12)
+            }
             Control::HotCueGate(on) => self.hot_cue_gate = on,
             Control::SmartCue(on) => self.smart_cue = on,
             Control::QuantizeBeats(beats) => {
@@ -770,6 +778,7 @@ impl Core {
             following,
             quantize: d.quantize,
             key_lock: d.key_lock,
+            key_shift: d.key_shift,
             bend: d.bend,
             cue: d.cue,
             cue_hot_cue: d.cue_hot_cue,

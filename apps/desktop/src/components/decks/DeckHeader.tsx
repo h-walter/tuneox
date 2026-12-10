@@ -8,7 +8,7 @@ import { formatBeats } from "../../decks/grid";
 import { useDeck, useSettings, useTrackData } from "../../decks/hooks";
 import { animator } from "../../decks/render/animator";
 import { deckLetter, type DeckId, type DeckState } from "../../decks/types";
-import { keyLabel } from "../../model";
+import { keyLabel, shiftKey } from "../../model";
 import { busyStickFor, useBusy } from "../../busy";
 import { DeckButton, HoldButton } from "./controls";
 
@@ -72,8 +72,11 @@ function InfoRow({ deck, state }: { deck: DeckId; state: DeckState }) {
       <div className="deck-bpm" title={state.original_bpm != null ? `Track ${state.original_bpm.toFixed(2)} BPM` : undefined}>
         <span className="bpm">{loaded && bpm != null ? bpm.toFixed(2) : "--.--"}</span>
         <span className="unit">BPM</span>
-        <span className="key" title={track?.key ?? undefined}>
-          {keyLabel(track?.key ?? null, keyFormat) ?? ""}
+        <span
+          className={`key${state.key_shift ? " shifted" : ""}`}
+          title={state.key_shift ? `${track?.key ?? "?"} shifted ${state.key_shift > 0 ? "+" : ""}${state.key_shift}` : (track?.key ?? undefined)}
+        >
+          {keyLabel(shiftKey(track?.key ?? null, state.key_shift), keyFormat) ?? ""}
         </span>
       </div>
       <TimeDisplay deck={deck} loaded={loaded} />
@@ -198,6 +201,26 @@ function FunctionRow({ deck, state, onGrid }: { deck: DeckId; state: DeckState; 
         </span>
         <DeckButton className="txt mt" active={state.master_tempo} title="Master tempo: tempo changes keep the key" onClick={() => act.toggleMasterTempo(deck)}>
           MT
+        </DeckButton>
+      </div>
+      <div className="group key-shift">
+        <DeckButton className="arrow" disabled={!loaded} title="Key shift: a semitone down" onClick={() => act.keyShift(deck, -1)}>
+          ♭
+        </DeckButton>
+        <DeckButton
+          className="txt"
+          disabled={!loaded}
+          active={state.key_shift !== 0}
+          title="Key shift in semitones (click to reset)"
+          onClick={() => act.keyShift(deck, "reset")}
+        >
+          {state.key_shift === 0 ? "KEY" : `${state.key_shift > 0 ? "+" : "−"}${Math.abs(state.key_shift)}`}
+        </DeckButton>
+        <DeckButton className="arrow" disabled={!loaded} title="Key shift: a semitone up" onClick={() => act.keyShift(deck, 1)}>
+          ♯
+        </DeckButton>
+        <DeckButton className="txt" disabled={!loaded} title="Key sync: shift into the other deck's key" onClick={() => act.keySync(deck)}>
+          K.SYNC
         </DeckButton>
       </div>
       <div className="group">

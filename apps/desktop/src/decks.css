@@ -753,7 +753,8 @@
   color: #6c6e76;
 }
 
-.tempo-pct.shifted {
+.tempo-pct.shifted,
+.deck-bpm .key.shifted {
   color: #c8c8cc;
 }
 
