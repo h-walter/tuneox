@@ -143,6 +143,39 @@ export interface ExportReport {
 }
 
 /** A My Tag column (parent_id null) or a tag in one, from rekordbox. */
+export type SmartField =
+  | "title"
+  | "artist"
+  | "album"
+  | "genre"
+  | "label"
+  | "remixer"
+  | "comment"
+  | "key"
+  | "bpm"
+  | "rating"
+  | "color"
+  | "year"
+  | "plays"
+  | "added"
+  | "format"
+  | "my_tag";
+export type SmartOp = "is" | "is_not" | "contains" | "not_contains" | "at_least" | "at_most" | "between" | "in_last_days";
+export interface SmartRule {
+  field: SmartField;
+  op: SmartOp;
+  value: string;
+  value2?: string;
+}
+/** A smart playlist's rules (`create_smart_playlist`). */
+export interface SmartRules {
+  rules: SmartRule[];
+  /** Any rule rather than all. */
+  any: boolean;
+  /** At most this many, newest first. */
+  limit?: number;
+}
+
 export interface MyTag {
   id: number;
   parent_id: number | null;
@@ -295,6 +328,10 @@ export const api = {
   createPlaylist: (name: string, parentId: number | null, folder: boolean) =>
     run<Playlist>("create_playlist", { name, parent_id: parentId, folder }),
   renamePlaylist: (id: number, name: string) => run<Playlist>("rename_playlist", { id, name }),
+  createSmartPlaylist: (name: string, parentId: number | null, rules: SmartRules) =>
+    run<Playlist>("create_smart_playlist", { name, parent_id: parentId, rules }),
+  updateSmartPlaylist: (id: number, rules: SmartRules) => run<Playlist>("update_smart_playlist", { id, rules }),
+  smartPlaylist: (id: number) => run<{ rules: SmartRules | null }>("get_smart_playlist", { id }).then((r) => r.rules),
   movePlaylist: (id: number, parentId: number | null, position: number | null) =>
     run<Playlist>("move_playlist", { id, parent_id: parentId, position }),
   deletePlaylist: (id: number) => run<{ deleted: number }>("delete_playlist", { id }),

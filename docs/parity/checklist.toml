@@ -483,7 +483,8 @@ feature = "Smart playlists: create/edit rules and evaluate them live"
 rekordbox = "Intelligent Playlist; modifySmartPlaylistCriteria"
 priority = "P1"
 commands = ["create_smart_playlist", "update_smart_playlist"]
-tests = ["smart_playlists_evaluate_their_rules"]
+tests = ["smart_playlists_evaluate_their_rules", "rules_match_tracks"]
+notes = "Rules on title, artist, album, genre, label, remixer, comment, key, BPM, rating, colour, year, plays, date added, format and My Tag (is, is not, contains, doesn't contain, at least, at most, between, in the last n days); all or any; optional limit, newest first. Worked out whenever the playlist is read, inside the library's playlist_tracks, so the playlist view, USB export and everything else see the current tracks. Smart playlists imported from rekordbox keep rekordbox's rules but hold nothing until rules are set in TuneOx (rekordbox's rule format isn't translated)."
 
 [[item]]
 id = "P04"

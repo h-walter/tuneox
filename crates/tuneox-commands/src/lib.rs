@@ -129,11 +129,11 @@ pub use my_tags::{
 };
 pub use player_settings::{GetPlayerSettings, SetPlayerSettings};
 pub use playlists::{
-    AddToPlaylist, AddToPlaylistInput, CreatePlaylist, CreatePlaylistInput, DeletePlaylist,
-    DeletePlaylistInput, DeletePlaylistOutput, MergePlaylists, MergePlaylistsInput, MovePlaylist,
-    MovePlaylistInput, PlaylistTracks, RemoveFromPlaylist, RemoveFromPlaylistInput, RenamePlaylist,
-    RenamePlaylistInput, ReorderPlaylist, ReorderPlaylistInput, SetPlaylistTracks,
-    SetPlaylistTracksInput,
+    AddToPlaylist, AddToPlaylistInput, CreatePlaylist, CreatePlaylistInput, CreateSmartPlaylist,
+    DeletePlaylist, DeletePlaylistInput, DeletePlaylistOutput, GetSmartPlaylist, MergePlaylists,
+    MergePlaylistsInput, MovePlaylist, MovePlaylistInput, PlaylistTracks, RemoveFromPlaylist,
+    RemoveFromPlaylistInput, RenamePlaylist, RenamePlaylistInput, ReorderPlaylist,
+    ReorderPlaylistInput, SetPlaylistTracks, SetPlaylistTracksInput, UpdateSmartPlaylist,
 };
 pub use quality::{
     CheckAudioQuality, CheckAudioQualityInput, CheckAudioQualityOutput, DismissTrackIssues,
@@ -445,6 +445,9 @@ registry![
     ImportRekordbox,
     ImportRekordboxXml,
     ExportRekordboxXml,
+    CreateSmartPlaylist,
+    UpdateSmartPlaylist,
+    GetSmartPlaylist,
     AddFiles,
     AddFolder,
     ConsolidateTracks,

@@ -14,6 +14,7 @@ import {
   type UsbLibrary,
   type MissingFile,
   type DuplicateGroup,
+  type SmartRules,
 } from "./api";
 import {
   ISSUE_COMMANDS,
@@ -49,6 +50,7 @@ import { AiPanel } from "./components/AiPanel";
 import { ReviewDialog } from "./components/ReviewDialog";
 import { MissingFilesDialog } from "./components/MissingFilesDialog";
 import { DuplicatesDialog } from "./components/DuplicatesDialog";
+import { SmartPlaylistDialog } from "./components/SmartPlaylistDialog";
 import { Splitter } from "./components/Splitter";
 import { ContextMenu, Dialog, Toasts, type MenuItem } from "./components/decks/Overlays";
 import { toast } from "./decks/toast";
@@ -121,6 +123,7 @@ export default function App() {
   // Duplicate tracks and playlists, checked on each load.
   const [dupes, setDupes] = useState<{ tracks: DuplicateGroup[]; playlists: number[][] }>({ tracks: [], playlists: [] });
   const [deduping, setDeduping] = useState(false);
+  const [smart, setSmart] = useState<{ parent: number | null } | { playlist: Playlist } | null>(null);
   const refreshDupes = () =>
     Promise.all([api.duplicateTracks(), api.duplicatePlaylists()]).then(
       ([tracks, playlists]) => setDupes({ tracks, playlists }),
@@ -307,9 +310,13 @@ export default function App() {
   );
   // Playlists (with their tracks) as they were, so a delete can be undone.
   const snapshot = async (ids: number[]) => {
-    const nodes: { p: Playlist; tracks: number[] }[] = [];
+    const nodes: { p: Playlist; tracks: number[]; rules?: SmartRules | null }[] = [];
     const walk = async (p: Playlist) => {
-      nodes.push({ p, tracks: p.kind === "playlist" ? await api.playlistTrackIds(p.id) : [] });
+      nodes.push({
+        p,
+        tracks: p.kind === "playlist" ? await api.playlistTrackIds(p.id) : [],
+        rules: p.kind === "smart" ? await api.smartPlaylist(p.id) : undefined,
+      });
       const kids = playlists.filter((c) => c.parent_id === p.id).sort((x, y) => x.position - y.position);
       for (const c of kids) await walk(c);
     };
@@ -319,13 +326,15 @@ export default function App() {
     }
     return nodes;
   };
-  // ponytail: smart playlists aren't recreated (their rules aren't editable yet).
-  const recreate = async (nodes: { p: Playlist; tracks: number[] }[]) => {
+  // ponytail: a smart playlist with rekordbox's rules (unreadable here) isn't recreated.
+  const recreate = async (nodes: { p: Playlist; tracks: number[]; rules?: SmartRules | null }[]) => {
     const made = new Map<number, number>();
-    for (const { p, tracks } of nodes) {
-      if (p.kind === "smart") continue;
+    for (const { p, tracks, rules } of nodes) {
+      if (p.kind === "smart" && !rules) continue;
       const parent = p.parent_id === null ? null : (made.get(p.parent_id) ?? p.parent_id);
-      const created = await api.createPlaylist(p.name, parent, p.kind === "folder");
+      const created = rules
+        ? await api.createSmartPlaylist(p.name, parent, rules)
+        : await api.createPlaylist(p.name, parent, p.kind === "folder");
       made.set(p.id, created.id);
       await api.movePlaylist(created.id, parent, p.position);
       if (tracks.length) await api.setPlaylistTracks(created.id, tracks);
@@ -1437,6 +1446,7 @@ export default function App() {
           }}
           edits={edits}
           deviceEdits={deviceEdits}
+          onSmart={setSmart}
           footer={
             <>
               <button
@@ -1720,6 +1730,19 @@ export default function App() {
             toast(`Exported to ${stickName(path)} · ${report.tracks.toLocaleString()} tracks`);
             if (report.history_plays > 0 || report.cue_changes > 0) load(); // history, play counts, cues
           }}
+        />
+      )}
+      {smart && (
+        <SmartPlaylistDialog
+          playlist={"playlist" in smart ? smart.playlist : undefined}
+          parent={"parent" in smart ? smart.parent : undefined}
+          myTags={myTags}
+          onDone={async (id) => {
+            setPlaylists(await api.playlists());
+            if (openPlaylistRef.current === id) setPlaylistIds(await api.playlistTrackIds(id));
+            else setView({ kind: "playlist", id });
+          }}
+          onClose={() => setSmart(null)}
         />
       )}
       {deduping && (
