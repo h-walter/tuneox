@@ -8,6 +8,16 @@
 set -eu
 cd "$(dirname "$0")/.."
 
+# tauri builds with this set (its default minimum macOS); the C crates'
+# build scripts (aws-lc-sys, openssl-sys, libsqlite3-sys) watch it, so the
+# CLI must use the same value or each build throws away the other's cache.
+export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-10.13}"
+# The desktop crate relinks on every run (tauri embeds the fresh frontend);
+# release's fat LTO with one codegen unit makes that ~80 s, thin LTO ~20 s.
+# Release builds in CI keep the full profile.
+export CARGO_PROFILE_RELEASE_LTO="${CARGO_PROFILE_RELEASE_LTO:-thin}"
+export CARGO_PROFILE_RELEASE_CODEGEN_UNITS="${CARGO_PROFILE_RELEASE_CODEGEN_UNITS:-16}"
+
 [ "${1:-}" = "--no-pull" ] || git pull --ff-only
 
 (cd apps/desktop && bun install --frozen-lockfile && bun run tauri build --bundles app)
