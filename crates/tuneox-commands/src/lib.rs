@@ -9,6 +9,7 @@
 mod add_files;
 mod analysis;
 mod artwork;
+mod backup;
 mod change_sets;
 mod cue_edit;
 mod decks;
@@ -59,6 +60,7 @@ pub use artwork::{
     FindTracksWithoutArtworkOutput, GetArtwork, GetArtworkInput, GetArtworkOutput, SetArtwork,
     SetArtworkInput, SetArtworkOutput,
 };
+pub use backup::{BackupLibrary, RestoreLibrary};
 pub use change_sets::{
     ApplyChangeSet, ApplyChangeSetInput, ApplyChangeSetOutput, ChangeSetIdInput, ChangeSetOutput,
     ChangeSetSummary, DiscardChangeSet, GetChangeSet, ListChangeSets, ListChangeSetsInput,
@@ -462,6 +464,8 @@ registry![
     ListMissingFiles,
     RelocateTracks,
     AutoRelocate,
+    BackupLibrary,
+    RestoreLibrary,
     CreateDevicePlaylist,
     RenameDevicePlaylist,
     MoveDevicePlaylist,

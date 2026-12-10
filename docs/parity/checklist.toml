@@ -309,6 +309,8 @@ feature = "Library backup and restore (zip), automatic backups"
 rekordbox = "db::BackupZipBuilder, LibraryBackupThread, RestoreFromLocalBackupThread, getAutoBackupDBFileName"
 priority = "P1"
 commands = ["backup_library", "restore_library"]
+tests = ["backups_restore_the_library_and_its_settings"]
+notes = "A backup is one .tuneoxbackup file (an SQLite snapshot with the player and Related Tracks settings inside), in Backups next to the library: about 7 MB for this library, under a second. The app makes one automatically a day when it starts and keeps seven. Restoring backs the library up first ('Before restore …') and offers Undo. Audio files and analysis caches aren't in backups (rekordbox's zip leaves out audio too)."
 
 [[item]]
 id = "L11"
