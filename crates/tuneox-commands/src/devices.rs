@@ -550,15 +550,20 @@ mod tests {
         assert!(!out.tracks.is_empty());
         assert!(out.tracks[0].info.path.starts_with(&path));
         let first = out.tracks[0].id as u32;
-        let ids = ImportUsbTracks::run(
-            &mut ctx,
-            ImportUsbTracksInput {
-                path: path.clone(),
-                track_ids: vec![first, first],
-            },
+        let ids: Vec<TrackId> = serde_json::from_value(
+            crate::run_json(
+                &mut ctx,
+                "import_usb_tracks",
+                serde_json::json!({ "path": path, "track_ids": [first, first] }),
+            )
+            .unwrap()["track_ids"]
+                .clone(),
         )
-        .unwrap()
-        .track_ids;
+        .unwrap();
+        assert!(
+            ctx.library.edits(20).unwrap().is_empty(),
+            "opening a stick isn't an edit to undo"
+        );
         assert_eq!(
             ids[0], ids[1],
             "importing twice updates instead of duplicating"
