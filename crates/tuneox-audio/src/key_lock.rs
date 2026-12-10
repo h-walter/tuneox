@@ -33,6 +33,8 @@ pub(crate) struct KeyLock {
     /// Fractional input frames owed to the next chunk.
     carry: f64,
     primed: bool,
+    /// Pitch factor the stretcher transposes by (1 = none).
+    transpose: f64,
 }
 
 impl KeyLock {
@@ -59,6 +61,15 @@ impl KeyLock {
             feed: 0.0,
             carry: 0.0,
             primed: false,
+            transpose: 1.0,
+        }
+    }
+
+    /// Transposes the output by `factor` (2 = an octave up).
+    pub(crate) fn set_transpose(&mut self, factor: f64) {
+        if (factor - self.transpose).abs() > 1e-6 {
+            self.transpose = factor;
+            self.stretch.set_transpose_factor(factor as f32, None);
         }
     }
 

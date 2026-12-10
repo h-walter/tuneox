@@ -558,6 +558,51 @@ fn master_tempo_keeps_the_pitch() {
 }
 
 #[test]
+fn key_shift_moves_the_pitch_not_the_tempo() {
+    let engine = Engine::offline(RATE);
+    engine
+        .load(
+            1,
+            samples(RATE, tones(RATE, 10.0, &[(440.0, 0.5)]), None, vec![]),
+        )
+        .unwrap();
+    deck_one_only(&engine);
+    assert_eq!(engine.set_key_shift(1, 2).unwrap().key_shift, 2);
+    engine.play(1).unwrap();
+    render(&engine, 0.5);
+    let up = left(&render(&engine, 2.0));
+    let level = |signal: &[f32], freq| db(amplitude(signal, freq, RATE) / 0.5);
+    let two_up = 440.0 * 2f64.powf(2.0 / 12.0);
+    assert!(
+        level(&up, two_up) > level(&up, 440.0) + 30.0,
+        "+2 semitones heard"
+    );
+    assert_near(
+        engine.deck(1).unwrap().position_us,
+        2_500_000,
+        1.0,
+        "tempo unchanged",
+    );
+
+    // Key lock off, +8%: the shift adds to the pitch the tempo brings.
+    engine.set_tempo(1, 8.0).unwrap();
+    render(&engine, 0.3);
+    let vinyl = left(&render(&engine, 1.0));
+    assert!(level(&vinyl, two_up * 1.08) > level(&vinyl, two_up) + 20.0);
+    // Back to 0: plain playback again.
+    engine.set_tempo(1, 0.0).unwrap();
+    assert_eq!(engine.set_key_shift(1, 0).unwrap().key_shift, 0);
+    render(&engine, 0.3);
+    let plain = left(&render(&engine, 1.0));
+    assert!(level(&plain, 440.0) > level(&plain, two_up) + 30.0);
+    assert_eq!(
+        engine.set_key_shift(1, 40).unwrap().key_shift,
+        12,
+        "clamped"
+    );
+}
+
+#[test]
 fn master_tempo_is_heard_on_the_playhead() {
     // Clicks every 0.5 s: with key lock at +8% each is heard when the
     // deck's position reaches it, despite the stretcher's latency.
