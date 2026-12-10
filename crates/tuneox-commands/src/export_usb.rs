@@ -343,16 +343,31 @@ impl Command for ExportUsb {
                         out.bytes_copied += bytes;
                     }
                     let mut written = Vec::new();
+                    let cues = ctx.library.cues(id)?;
                     let analysis = match ctx.library.analysis_dir(id)? {
                         Some(dir) => copy_analysis(
                             Path::new(&dir),
                             &root,
                             &dest,
-                            &ctx.library.cues(id)?,
+                            &cues,
                             before.as_ref(),
                             &mut written,
                         )?,
                         None => None,
+                    };
+                    // No rekordbox analysis (or it's on a stick that isn't
+                    // plugged in): TuneOx's own, if it made one.
+                    let analysis = match analysis {
+                        Some(a) => Some(a),
+                        None => own_analysis(
+                            ctx,
+                            &track,
+                            &root,
+                            &dest,
+                            &cues,
+                            before.as_ref(),
+                            &mut written,
+                        )?,
                     };
                     out.analysed += analysis.is_some() as usize;
                     if let Some(a) = &analysis {
@@ -732,6 +747,60 @@ pub(crate) fn copy_analysis(
         }
     }
     Ok(Some(stored_dat))
+}
+
+/// Writes analysis files built from TuneOx's own analysis (beat grid and
+/// waveforms) for a track rekordbox never analysed, returning the `.DAT`
+/// path as stored on the stick. `None` when TuneOx hasn't analysed it.
+pub(crate) fn own_analysis(
+    ctx: &Context,
+    track: &Track,
+    root: &Path,
+    audio: &str,
+    cues: &[Cue],
+    before: Option<&stick_manifest::Manifest>,
+    written: &mut Vec<(String, stick_manifest::Written)>,
+) -> Result<Option<String>> {
+    use tuneox_core::{WaveformResolution, WaveformStyle};
+    let mut waveforms = Vec::new();
+    for style in WaveformStyle::ALL {
+        for res in WaveformResolution::ALL {
+            waveforms.extend(ctx.library.generated_waveform(track.id, style, res)?);
+        }
+    }
+    if waveforms.is_empty() {
+        return Ok(None);
+    }
+    let grid = ctx.library.beat_grid(track.id)?;
+    let cues: Vec<_> = cues.iter().filter_map(crate::devices::anlz_cue).collect();
+    let i = &track.info;
+    // ponytail: rekordbox stores the MP3's frame count × 1152; this rounds
+    // the decoded length to whole frames, which can be a frame or two off.
+    let mp3_samples = (i.file_type == Some(tuneox_core::FileType::Mp3))
+        .then(|| Some((i.duration_secs? * i.sample_rate? as f64 / 1152.0).round() as u32 * 1152))
+        .flatten();
+    let stored_dir = analysis_dir(audio);
+    let files = tuneox_pioneer::anlz::build(
+        audio,
+        &tuneox_pioneer::anlz::NewAnalysis {
+            grid: grid.as_ref(),
+            waveforms: &waveforms,
+            cues: &cues,
+            mp3_samples,
+        },
+    );
+    let mut dat = None;
+    for (ext, bytes) in files {
+        let stored = format!("{stored_dir}/ANLZ0000.{ext}");
+        written.push((
+            stored.clone(),
+            stick_manifest::write_small(root, &stored, &bytes, before)?,
+        ));
+        if ext == "DAT" {
+            dat = Some(stored);
+        }
+    }
+    Ok(dat)
 }
 
 /// Where players look for a track's analysis files: `/PIONEER/USBANLZ/
@@ -1181,6 +1250,146 @@ pub(crate) mod tests {
         let out = run(&mut ctx, "export_usb", json!({ "path": stick }));
         assert_eq!(out["with_artwork"], 0);
         assert!(!stick.join("PIONEER/Artwork/00001/a1.jpg").exists());
+    }
+
+    #[test]
+    fn a_track_only_tuneox_analysed_gets_analysis_files() {
+        use tuneox_core::{Beat, BeatGrid, Waveform, WaveformStyle};
+        use tuneox_pioneer::anlz::AnlzFile;
+        let tmp = tempfile::tempdir().unwrap();
+        let (music, stick) = (tmp.path().join("music"), tmp.path().join("STICK"));
+        std::fs::create_dir_all(&music).unwrap();
+        std::fs::create_dir_all(&stick).unwrap();
+        let mut ctx = setup(&music);
+        let b = ctx
+            .library
+            .tracks(0, 10)
+            .unwrap()
+            .into_iter()
+            .find(|t| t.info.title == "B")
+            .unwrap()
+            .id;
+        // 300 detail columns (2 s) of loud, then quiet; values `widen` makes.
+        let cols = |n: usize, col: &[u8]| col.repeat(n);
+        let waves = [
+            Waveform::new(
+                WaveformStyle::Blue,
+                Some(150.0),
+                [cols(150, &[255, 36]), cols(150, &[0, 0])].concat(),
+            ),
+            Waveform::new(
+                WaveformStyle::Rgb,
+                Some(150.0),
+                [cols(150, &[255, 146, 36, 255]), cols(150, &[0; 4])].concat(),
+            ),
+            Waveform::new(
+                WaveformStyle::ThreeBand,
+                Some(150.0),
+                [cols(150, &[255, 129, 0]), cols(150, &[0; 3])].concat(),
+            ),
+            Waveform::new(WaveformStyle::ThreeBand, None, cols(1200, &[129, 0, 0])),
+        ]
+        .map(Option::unwrap);
+        let grid = BeatGrid {
+            beats: (0..4)
+                .map(|i| Beat {
+                    time_us: 100_000 + i * 500_000,
+                    bar_position: i as u8 + 1,
+                    bpm_centi: 12000,
+                })
+                .collect(),
+        };
+        ctx.library
+            .save_analysis(
+                b,
+                None,
+                None,
+                &waves,
+                Some((120.0, &grid)),
+                None,
+                None,
+                true,
+            )
+            .unwrap();
+        let hot = Cue {
+            hot_cue: Some(0),
+            start_us: 600_000,
+            end_us: None,
+            color: None,
+            comment: None,
+            active_loop: false,
+        };
+        ctx.library.add_cue(b, &hot).unwrap();
+
+        ExportUsb::run(
+            &mut ctx,
+            ExportUsbInput {
+                path: stick.display().to_string(),
+                playlist_ids: None,
+                replace_existing: false,
+                newer_players: Some(false),
+                dry_run: false,
+            },
+        )
+        .unwrap();
+        let lib = pdb::read(stick.join("PIONEER/rekordbox/export.pdb")).unwrap();
+        let row = lib.tracks.iter().find(|t| t.title == "B").unwrap();
+        let dat = on_stick(
+            &stick,
+            row.analysis_path.as_deref().expect("B has analysis now"),
+        );
+        let read =
+            |ext: &str| AnlzFile::parse(std::fs::read(dat.with_extension(ext)).unwrap()).unwrap();
+        let (d, e, x) = (read("DAT"), read("EXT"), read("2EX"));
+        assert_eq!(
+            d.path().unwrap(),
+            row.path,
+            "players match analysis to audio by this path"
+        );
+        let got = d.beat_grid().unwrap().unwrap();
+        assert_eq!(
+            got.beats.iter().map(|b| b.time_us).collect::<Vec<_>>(),
+            [100_000, 600_000, 1_100_000, 1_600_000]
+        );
+        for (f, w) in [
+            (&e, &waves[0]),
+            (&e, &waves[1]),
+            (&x, &waves[2]),
+            (&x, &waves[3]),
+        ] {
+            let style = w.style;
+            let res = w.resolution();
+            assert_eq!(
+                f.waveform(style, res).unwrap().unwrap().data,
+                w.data,
+                "{style:?} {res:?}"
+            );
+        }
+        let blue = d
+            .waveform(
+                WaveformStyle::Blue,
+                tuneox_core::WaveformResolution::Preview,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(blue.columns, 400);
+        let rgb = e
+            .waveform(WaveformStyle::Rgb, tuneox_core::WaveformResolution::Preview)
+            .unwrap()
+            .unwrap();
+        assert_eq!(rgb.columns, 1200);
+        assert_eq!(
+            &rgb.data[..6],
+            [127, 1, 127, 127, 64, 0],
+            "first column: loud low band"
+        );
+        assert_eq!(
+            crate::devices::cues_at(&dat)
+                .iter()
+                .map(|c| (c.hot_cue, c.start_us))
+                .collect::<Vec<_>>(),
+            [(Some(0), 600_000)]
+        );
     }
 
     #[test]

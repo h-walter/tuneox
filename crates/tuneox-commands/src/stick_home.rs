@@ -35,6 +35,44 @@ pub struct Home {
     /// Cue changes made on players: tracks whose cues the player's
     /// replaced, plus player cues added as memory cues (`import_usb_cues`).
     pub cues_updated: usize,
+    /// Collection tracks whose analysis files were only on this stick, now
+    /// copied to this Mac.
+    pub analysis_kept: usize,
+}
+
+/// Copies the analysis files of collection tracks that only have them on
+/// this stick (tracks brought in from a stick, whose audio is now on the
+/// Mac) next to the library, so waveforms, grids and cues stay when the
+/// stick is unplugged and exports to other sticks have them.
+pub(crate) fn keep_analysis(ctx: &mut Context, root: &Path) -> Result<usize> {
+    let mut kept = 0;
+    for (track, dir) in ctx.library.analysis_under(&root.display().to_string())? {
+        kept += keep_analysis_of(ctx, track, Path::new(&dir))? as usize;
+    }
+    Ok(kept)
+}
+
+/// Copies one track's analysis files from `dir` to `analysis/<track>` next
+/// to the library and points the track there. False when there's no
+/// library folder (an in-memory library) or no `.DAT` to copy.
+pub(crate) fn keep_analysis_of(ctx: &Context, track: TrackId, dir: &Path) -> Result<bool> {
+    let Some(home) = ctx.library_path.as_ref().and_then(|p| p.parent()) else {
+        return Ok(false);
+    };
+    if !dir.join("ANLZ0000.DAT").is_file() {
+        return Ok(false);
+    }
+    let to = home.join("analysis").join(track.to_string());
+    std::fs::create_dir_all(&to)?;
+    for ext in ["DAT", "EXT", "2EX"] {
+        let from = dir.join(format!("ANLZ0000.{ext}"));
+        if from.is_file() {
+            crate::add_files::copy_atomic(&from, &to.join(format!("ANLZ0000.{ext}")))?;
+        }
+    }
+    ctx.library
+        .set_analysis_dir(track, &to.display().to_string())?;
+    Ok(true)
 }
 
 /// The stick's library counts as rewritten since the export when it was
@@ -52,6 +90,10 @@ pub(crate) fn bring_home(ctx: &mut Context, root: &Path, lib: &DeviceLibrary) ->
     let mut home = Home {
         history_plays: crate::history::import(ctx, root).unwrap_or_else(|e| {
             eprintln!("couldn't bring the history home from {path}: {e}");
+            0
+        }),
+        analysis_kept: keep_analysis(ctx, root).unwrap_or_else(|e| {
+            eprintln!("couldn't copy analysis files from {path}: {e}");
             0
         }),
         ..Home::default()
@@ -382,6 +424,51 @@ mod tests {
         file.extend([0; 16]);
         file.extend(section);
         file
+    }
+
+    #[test]
+    fn analysis_only_on_a_stick_is_copied_to_the_mac() {
+        let tmp = tempfile::tempdir().unwrap();
+        let stick = tmp.path().join("WALTER");
+        let dir = stick.join("PIONEER/USBANLZ/P001/0000ABCD");
+        std::fs::create_dir_all(&dir).unwrap();
+        for ext in ["DAT", "EXT"] {
+            std::fs::write(dir.join(format!("ANLZ0000.{ext}")), ext).unwrap();
+        }
+        let lib_path = tmp.path().join("lib/library.db");
+        std::fs::create_dir_all(lib_path.parent().unwrap()).unwrap();
+        let mut ctx = Context::new(
+            tuneox_library::Library::open(&lib_path).unwrap(),
+            Some(lib_path.clone()),
+        );
+        let import = ctx.library.import("files", "local").unwrap();
+        let info = tuneox_core::TrackInfo {
+            path: tmp.path().join("song.wav").display().to_string(),
+            title: "Song".into(),
+            ..Default::default()
+        };
+        let id = import
+            .upsert_track("1", &info, Some(dir.to_str().unwrap()))
+            .unwrap()
+            .id;
+        import.commit().unwrap();
+
+        assert_eq!(keep_analysis(&mut ctx, &stick).unwrap(), 1);
+        let kept = lib_path
+            .parent()
+            .unwrap()
+            .join("analysis")
+            .join(id.to_string());
+        assert_eq!(
+            ctx.library.analysis_dir(id).unwrap().as_deref(),
+            Some(kept.to_str().unwrap())
+        );
+        assert_eq!(std::fs::read(kept.join("ANLZ0000.EXT")).unwrap(), b"EXT");
+        assert_eq!(
+            keep_analysis(&mut ctx, &stick).unwrap(),
+            0,
+            "once is enough"
+        );
     }
 
     #[test]

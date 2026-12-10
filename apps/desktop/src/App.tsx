@@ -595,6 +595,7 @@ export default function App() {
                   [home.tags_updated, "tag edit", "tag edits"],
                   [home.cues_updated, "cue edit", "cue edits"],
                   [home.history_plays, "play", "plays"],
+                  [home.analysis_kept, "track's analysis kept on this Mac", "tracks' analysis kept on this Mac"],
                 ] as const;
                 const said = parts.filter(([n]) => n > 0).map(([n, one, many]) => `${n} ${n === 1 ? one : many}`);
                 if (said.length === 0) return;

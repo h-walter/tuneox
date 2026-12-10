@@ -749,6 +749,27 @@ impl Library {
             .optional()?
             .flatten())
     }
+
+    /// Collection tracks whose analysis files are under `folder` (a stick):
+    /// they'd lose their waveforms, grid and cues when it's unplugged.
+    pub fn analysis_under(&self, folder: &str) -> Result<Vec<(TrackId, String)>> {
+        let prefix = format!("{}/", folder.trim_end_matches('/'));
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT id, analysis_dir FROM track WHERE {IN_COLLECTION}
+             AND substr(analysis_dir, 1, length(?1)) = ?1"
+        ))?;
+        let rows = stmt.query_map([prefix], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Points a track at the folder now holding its analysis files.
+    pub fn set_analysis_dir(&self, track: TrackId, dir: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE track SET analysis_dir = ?2 WHERE id = ?1",
+            params![track, dir],
+        )?;
+        Ok(())
+    }
 }
 
 /// An import in progress. See [`Library::import`].
