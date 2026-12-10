@@ -97,6 +97,9 @@ export function ExportDialog({
                 First brought home {report.history_plays} plays from the stick's history; they're under History.
               </p>
             )}
+            {report.warnings.map((w) => (
+              <p key={w} className="dialog-warning">{w}</p>
+            ))}
             {report.missing.length > 0 && (
               <p className="dialog-warning">
                 {report.missing.length} tracks were left out because their audio file is missing.

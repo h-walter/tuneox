@@ -177,6 +177,7 @@ mod tests {
                     playlist_ids: None,
                     replace_existing: false,
                     newer_players: Some(true),
+                    dry_run: false,
                 },
             )
             .unwrap()

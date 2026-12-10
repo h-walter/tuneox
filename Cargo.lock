@@ -4755,6 +4755,7 @@ dependencies = [
  "base64 0.22.1",
  "dirs 6.0.0",
  "image",
+ "libc",
  "lofty",
  "rusqlite",
  "schemars 1.2.2",

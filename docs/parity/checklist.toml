@@ -1244,7 +1244,7 @@ rekordbox = "isEnoughDeviceAvailSize; Sync Manager"
 priority = "P1"
 commands = ["export_usb", "sync_usb_sticks"]
 tests = ["export_is_incremental", "audio_already_on_a_stick_is_used_not_copied_again", "export_dry_run_writes_nothing"]
-notes = "Incremental audio copy and cleanup are built (stick.json lists what each export wrote): unchanged audio isn't copied again, a changed file is even at the same size, and files only an earlier export needed are removed. Audio already on the stick is reused: kept in place when the artist or album changes, not copied again when only its tags or cover changed, and found on a rekordbox stick by its audio. Analysis files are only rewritten when they changed; the databases each time. sync_usb_sticks re-exports what the last export chose; the app runs it a few seconds after edits. No dry run, cancel, space check or unplug recovery yet."
+notes = "Incremental audio copy and cleanup are built (stick.json lists what each export wrote): unchanged audio isn't copied again, a changed file is even at the same size, and files only an earlier export needed are removed. Audio already on the stick is reused: kept in place when the artist or album changes, not copied again when only its tags or cover changed, and found on a rekordbox stick by its audio. Analysis files are only rewritten when they changed; the databases each time. sync_usb_sticks re-exports what the last export chose; the app runs it a few seconds after edits. Dry run (`dry_run`: what would be copied and how much, with nothing written or brought home) and a free-space check before anything is written are built. No cancel or unplug recovery yet."
 
 [[item]]
 id = "U06"
@@ -1304,7 +1304,8 @@ area = "USB"
 feature = "Stick limits: 10,000 tracks/playlist, 1,000 lists/folders, 999 histories; trims with a warning; path-length and invalid-character checks"
 rekordbox = "7.3 export warning strings (research/rekordbox-7.3-usb-unification.md, Stick limits)"
 priority = "P1"
-tests = ["export_trims_playlists_over_ten_thousand_tracks", "export_caps_lists_and_histories", "export_rejects_invalid_path_characters"]
+tests = ["export_trims_playlists_over_ten_thousand_tracks", "export_caps_lists_and_histories", "stick_paths_are_fat32_safe"]
+notes = "Built: playlists past 10,000 tracks and lists past 1,000 are cut with a warning in the export report; a new stick library has no history (it comes home first). Path parts are made FAT-safe (no <>:\"/\\|?*, no trailing dots) and short enough that a path stays under 255 characters."
 
 [[item]]
 id = "U13"
@@ -1313,6 +1314,7 @@ feature = "Filesystems: FAT32/FAT16/exFAT/HFS+ sticks detected; free-space check
 rekordbox = "Filesystem names in export code; isEnoughDeviceAvailSize; brokenDBIndicatorFileExists"
 priority = "P1"
 tests = ["export_checks_free_space_first", "export_refuses_a_stick_marked_broken"]
+notes = "Free space is checked before anything is written (audio to copy plus 32 MB for databases and analysis). The broken-DB marker isn't respected yet: rekordbox 7.3 checks for it (brokenDBIndicatorFileExists), but the file's name hasn't been found."
 manual = ["Export to a FAT32 stick and an exFAT stick; both load on a CDJ-3000"]
 
 # ───────────────────────── Network ─────────────────────────
