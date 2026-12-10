@@ -3,6 +3,7 @@
 // launch; localStorage keeps a copy so the first frame already has them.
 
 import { DEFAULT_JUMP, DEFAULT_LOOP_BEATS, JUMP_SIZES, LOOP_SIZES, type JumpSizeId } from "./grid";
+import type { KeyRemap } from "./keymap";
 import type { WaveformStyle } from "./types";
 import { run } from "../api";
 
@@ -41,6 +42,8 @@ export interface Settings {
   /** rekordbox's Smart Cue (off by default). */
   smartCue: boolean;
   keyFormat: KeyFormat;
+  /** Deck keys the user moved (keymap.ts resolveKey). */
+  keys: KeyRemap;
 }
 
 const STORAGE_KEY = "tuneox.decks.v1";
@@ -58,6 +61,7 @@ const PERSISTED: (keyof Settings)[] = [
   "masterTempo",
   "smartCue",
   "keyFormat",
+  "keys",
 ];
 
 const defaults: Settings = {
@@ -77,6 +81,7 @@ const defaults: Settings = {
   masterTempo: [false, false],
   smartCue: false,
   keyFormat: "camelot",
+  keys: {},
 };
 
 function valid(s: Settings): Settings {
@@ -99,6 +104,8 @@ function valid(s: Settings): Settings {
     masterTempo: pair(s.masterTempo, (v) => typeof v === "boolean", defaults.masterTempo),
     smartCue: s.smartCue === true,
     keyFormat: s.keyFormat === "classic" ? "classic" : "camelot",
+    keys:
+      s.keys && typeof s.keys === "object" && Object.values(s.keys).every((v) => typeof v === "string") ? s.keys : {},
   };
 }
 

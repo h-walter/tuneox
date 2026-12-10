@@ -40,6 +40,12 @@ export const SpeakerIcon = () => (
   </svg>
 );
 
+export const KeyboardIcon = () => (
+  <svg {...props}>
+    <path d="M3 7h18v10H3zM7 10h.01M11 10h.01M15 10h.01M8 14h8" />
+  </svg>
+);
+
 export const ImportIcon = () => (
   <svg {...props}>
     <path d="M12 4v11M7 10l5 5 5-5M5 15v4h14v-4" />

@@ -79,7 +79,7 @@ export function useDeckKeys(): void {
         return;
       }
       if (isTextEntry(e.target)) return;
-      const binding = bindKey(e.code, e);
+      const binding = bindKey(e.code, e, settings.get().keys);
       if (!binding) return;
       e.preventDefault();
       // OS auto-repeat is ignored; tempo −/+ repeats on its own timer.

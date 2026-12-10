@@ -100,12 +100,82 @@ function action(code: string): [KeyAction, boolean] | null {
   }
 }
 
+/** The user's assignments: an EXPORT key (its function) → the key that now does it. */
+export type KeyRemap = Record<string, string>;
+
+/**
+ * The EXPORT key whose function a pressed key does: the one moved onto it,
+ * else itself, unless its own function was moved elsewhere ("" = none).
+ */
+export function resolveKey(code: string, keys: KeyRemap): string {
+  for (const [from, to] of Object.entries(keys)) if (to === code) return from;
+  return code in keys ? "" : code;
+}
+
+/**
+ * `keys` with function `fn` moved to `code`. Whatever did `code` before is
+ * left without a key; moving a function back to its own key drops the entry.
+ */
+export function assignKey(keys: KeyRemap, fn: string, code: string): KeyRemap {
+  const next = { ...keys };
+  const owner = resolveKey(code, keys);
+  if (owner && owner !== fn) next[owner] = "";
+  if (code === fn) delete next[fn];
+  else next[fn] = code;
+  // A function whose own key is free again gets it back.
+  for (const [from, to] of Object.entries(next)) if (to === "" && !Object.values(next).includes(from)) delete next[from];
+  return next;
+}
+
+/** Every remappable function, by its EXPORT key, in the order the Keyboard dialog lists them. */
+export const KEY_FUNCTIONS: [string, string][] = [
+  ["Space", "Play / pause"],
+  ["KeyC", "Cue"],
+  ["ArrowLeft", "Beat jump back"],
+  ["ArrowRight", "Beat jump forward"],
+  ["Digit1", "Hot cue A"],
+  ["Digit2", "Hot cue B"],
+  ["Digit3", "Hot cue C"],
+  ["KeyI", "Loop in"],
+  ["KeyO", "Loop out"],
+  ["KeyR", "Reloop / exit"],
+  ["Slash", "Halve loop"],
+  ...[1, 2, 4, 8, 16, 32].map((b, i): [string, string] => [`Digit${i + 4}`, `${b}-beat loop`]),
+  ["KeyM", "Set memory cue"],
+  ["KeyX", "Delete memory cue"],
+  ["KeyN", "Next memory cue"],
+  ["KeyB", "Previous memory cue"],
+  ...MEMORY_CUES.map((c, i): [string, string] => [c, `Memory cue ${i + 1}`]),
+  ["KeyQ", "Quantize"],
+  ["KeyT", "Time mode"],
+  ["F1", "Sync"],
+  ["F3", "Tempo reset"],
+  ["F4", "Pitch bend −"],
+  ["F5", "Pitch bend +"],
+  ["F6", "Tempo −"],
+  ["F7", "Tempo +"],
+  ["Equal", "Zoom in (⇧ resets)"],
+  ["Minus", "Zoom out"],
+];
+
+/** A key code as printed on the key. */
+export function keyLabel(code: string): string {
+  if (!code) return "—";
+  const named: Record<string, string> = {
+    Space: "Space", ArrowLeft: "←", ArrowRight: "→", ArrowUp: "↑", ArrowDown: "↓", Slash: "/", Semicolon: ";",
+    Equal: "=", Minus: "-", Comma: ",", Period: ".", Quote: "'", BracketLeft: "[", BracketRight: "]", Backslash: "\\",
+    Backquote: "`", Enter: "Return", Tab: "Tab",
+  };
+  return named[code] ?? code.replace(/^(Key|Digit|Numpad)/, (m) => (m === "Numpad" ? "Num " : ""));
+}
+
 /**
  * The deck action for a key, or null. ⌘1–3 (Ctrl on other systems; ⇧ for
  * deck B) clear hot cues A–C; other ⌘/Ctrl/⌥ combinations are left to the
- * app (⌘F etc.).
+ * app (⌘F etc.). `keys` are the user's own assignments (resolveKey).
  */
-export function bindKey(code: string, mods: Modifiers): KeyBinding | null {
+export function bindKey(code: string, mods: Modifiers, keys: KeyRemap = {}): KeyBinding | null {
+  code = resolveKey(code, keys);
   const command = mods.metaKey !== mods.ctrlKey;
   if (command && !mods.altKey && code in HOT_CUES) {
     return { deck: mods.shiftKey ? 2 : 1, action: { kind: "hotCueDelete", slot: HOT_CUES[code] }, held: false };
