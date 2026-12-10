@@ -55,10 +55,13 @@ const WRITE_STICKS: [&str; 2] = ["export_usb", "sync_usb_sticks"];
 
 /// Edits that change nothing a stick holds, so they don't sync sticks: the
 /// window runs some of them on its own (at launch, when a stick appears).
-const NO_SYNC: [&str; 3] = [
+const NO_SYNC: [&str; 4] = [
     "analyze_tracks",
     "import_usb_history",
     "check_audio_quality",
+    // Opening a stick mirrors its tracks into the library. Syncing after it
+    // rewrote the stick, which reopened it: an endless loop.
+    "import_usb_tracks",
 ];
 
 /// How long after the last edit sticks are synced: edits made together

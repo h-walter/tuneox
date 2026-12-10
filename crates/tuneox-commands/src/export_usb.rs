@@ -469,6 +469,7 @@ impl Command for ExportUsb {
                 .unwrap_or_else(|| uuid::Uuid::now_v7().to_string()),
             files,
             playlists: written_playlists,
+            from_library: playlist_ids.iter().map(|(&l, &s)| (s, l)).collect(),
             tags,
             sync: Some(stick_manifest::Selection {
                 library: library_id(ctx),
@@ -1668,6 +1669,20 @@ pub(crate) mod tests {
             .map(|t| t.title)
             .collect();
         assert_eq!(titles[0], "Renamed");
+        // A track added to the synced playlist on the stick stays after the
+        // next sync: it went into the library's playlist too.
+        let on_stick = pdb::read(stick.join("PIONEER/rekordbox/export.pdb")).unwrap();
+        let set = on_stick.playlists.iter().find(|p| p.name == "Set").unwrap();
+        let before = set.track_ids.len();
+        run(
+            &mut ctx,
+            "add_to_device_playlist",
+            json!({ "path": stick, "id": set.id, "track_ids": [ids[0]] }),
+        );
+        run(&mut ctx, "sync_usb_sticks", json!({ "path": stick }));
+        let on_stick = pdb::read(stick.join("PIONEER/rekordbox/export.pdb")).unwrap();
+        let set = on_stick.playlists.iter().find(|p| p.name == "Set").unwrap();
+        assert_eq!(set.track_ids.len(), before + 1);
         let blank = tmp.path().join("BLANK");
         std::fs::create_dir_all(&blank).unwrap();
         let skipped = run(&mut ctx, "sync_usb_sticks", json!({ "path": blank }));

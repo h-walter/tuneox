@@ -40,6 +40,11 @@ pub(crate) struct Manifest {
     /// in TuneOx.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub tags: BTreeMap<String, u64>,
+    /// The library playlist each stick playlist was written from, by its ID
+    /// on the stick: tracks added to one on the stick go into the library's
+    /// too, or the next sync would take them off again.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub from_library: BTreeMap<u32, PlaylistId>,
     /// What was exported, so `sync_usb_sticks` can export it again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sync: Option<Selection>,

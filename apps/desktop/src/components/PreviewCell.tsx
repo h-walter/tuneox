@@ -52,13 +52,14 @@ export const PreviewCell = memo(function PreviewCell({ trackId, durationSecs }: 
   };
 
   return (
-    <div className="preview-cell" onMouseDown={stop} onDoubleClick={stop} onContextMenu={stop}>
+    <div className="preview-cell" onDoubleClick={stop} onContextMenu={stop}>
       <button
         type="button"
         tabIndex={-1}
         className={`preview-btn${playing ? " on" : ""}`}
         title={playing ? "Stop the preview" : "Preview this track (pauses the decks)"}
         aria-label={playing ? "Stop preview" : "Preview"}
+        onMouseDown={stop}
         onClick={() => previewToggle(trackId, durationUs())}
       >
         {playing ? (
