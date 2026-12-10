@@ -77,7 +77,7 @@ impl Command for AddFolder {
     }
 }
 
-fn add(ctx: &mut Context, paths: Vec<PathBuf>) -> Result<AddFilesOutput> {
+pub(crate) fn add(ctx: &mut Context, paths: Vec<PathBuf>) -> Result<AddFilesOutput> {
     let mut out = AddFilesOutput::default();
     let mut files = Vec::new();
     for path in paths {

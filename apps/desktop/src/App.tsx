@@ -942,6 +942,36 @@ export default function App() {
       toast,
     );
   };
+  const playlistFile = async (action: { importInto: number | null } | { export: Playlist }) => {
+    if ("export" in action) {
+      const path = await saveDialog({
+        title: `Export "${action.export.name}"`,
+        defaultPath: `${action.export.name.replace(/[/:]/g, "-")}.m3u8`,
+        filters: [
+          { name: "Playlist (m3u8)", extensions: ["m3u8"] },
+          { name: "Track list (tab-separated text)", extensions: ["txt"] },
+        ],
+      });
+      if (!path) return;
+      api.exportPlaylistFile(action.export.id, path).then(
+        (r) => toast(`Exported ${r.tracks.toLocaleString()} tracks to ${path.split("/").pop()}`),
+        toast,
+      );
+      return;
+    }
+    const picked = await openDialog({
+      title: "Import a playlist file",
+      filters: [{ name: "Playlist", extensions: ["m3u", "m3u8"] }],
+    });
+    if (typeof picked !== "string") return;
+    const r = await attempt(api.importM3u(picked, action.importInto));
+    if (!r) return;
+    await load();
+    setView({ kind: "playlist", id: r.playlist_id });
+    pushUndo(`Imported "${r.name}"`, () => api.deletePlaylist(r.playlist_id));
+    const gone = r.missing.length ? ` · ${r.missing.length} not found` : "";
+    toast(`"${r.name}": ${r.tracks} tracks${r.added ? `, ${r.added} new to the collection` : ""}${gone}`);
+  };
   /** A backup picked to restore, waiting for the user to confirm. */
   const [restoring, setRestoring] = useState<string | null>(null);
   // One automatic backup a day, kept for a week.
@@ -1455,6 +1485,7 @@ export default function App() {
           edits={edits}
           deviceEdits={deviceEdits}
           onSmart={setSmart}
+          onPlaylistFile={playlistFile}
           footer={
             <>
               <button

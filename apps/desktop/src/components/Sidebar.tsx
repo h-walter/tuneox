@@ -61,6 +61,8 @@ interface Props {
   footer: React.ReactNode;
   /** Create a smart playlist in `parent`, or edit one. */
   onSmart: (target: { parent: number | null } | { playlist: Playlist }) => void;
+  /** Import an .m3u/.m3u8 into a folder (or the top level), or export a playlist to a file. */
+  onPlaylistFile: (action: { importInto: number | null } | { export: Playlist }) => void;
 }
 
 const DRAG_THRESHOLD_PX = 5;
@@ -82,6 +84,7 @@ export function Sidebar({
   deviceEdits,
   footer,
   onSmart,
+  onPlaylistFile,
 }: Props) {
   const children = useMemo(() => {
     const map = new Map<number | null, Playlist[]>();
@@ -274,6 +277,7 @@ export function Sidebar({
       { label: "New playlist", onSelect: () => create(parent, false) },
       { label: "New folder", onSelect: () => create(parent, true) },
       { label: "New smart playlist…", onSelect: () => onSmart({ parent }) },
+      { label: "Import playlist file…", onSelect: () => onPlaylistFile({ importInto: parent }) },
     ];
     if (!p) return items;
     const ids = pickedIds();
@@ -282,6 +286,7 @@ export function Sidebar({
       items.push({ label: "Rename", onSelect: () => setEditing(p.id) });
       if (p.kind === "playlist") items.push({ label: "Duplicate", onSelect: () => duplicate(p) });
       if (p.kind === "smart") items.push({ label: "Edit rules…", onSelect: () => onSmart({ playlist: p }) });
+      if (p.kind !== "folder") items.push({ label: "Export to file…", onSelect: () => onPlaylistFile({ export: p }) });
     } else if (chosen.every((c) => c.kind === "playlist")) {
       items.push({ label: `Merge ${chosen.length} playlists…`, onSelect: () => setAsk({ kind: "merge", ids }) });
     }
@@ -508,6 +513,7 @@ export function Sidebar({
             { label: "New playlist", onSelect: () => create(newMenu.parent, false) },
             { label: "New folder", onSelect: () => create(newMenu.parent, true) },
             { label: "New smart playlist…", onSelect: () => onSmart({ parent: newMenu.parent }) },
+            { label: "Import playlist file…", onSelect: () => onPlaylistFile({ importInto: newMenu.parent }) },
           ]}
         />
       )}

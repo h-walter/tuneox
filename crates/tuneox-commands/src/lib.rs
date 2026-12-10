@@ -30,6 +30,7 @@ mod library;
 mod missing;
 mod my_tags;
 mod player_settings;
+mod playlist_files;
 mod playlists;
 mod quality;
 mod related;
@@ -134,6 +135,10 @@ pub use my_tags::{
     TagTracksInput, TrackMyTag, TracksMyTagsInput, TracksMyTagsOutput, UntagTracks,
 };
 pub use player_settings::{GetPlayerSettings, SetPlayerSettings};
+pub use playlist_files::{
+    ExportPlaylistFile, ExportPlaylistFileInput, ExportPlaylistFileOutput, ImportM3u,
+    ImportM3uInput, ImportM3uOutput, PlaylistFileFormat,
+};
 pub use playlists::{
     AddToPlaylist, AddToPlaylistInput, CreatePlaylist, CreatePlaylistInput, CreateSmartPlaylist,
     DeletePlaylist, DeletePlaylistInput, DeletePlaylistOutput, GetSmartPlaylist, MergePlaylists,
@@ -447,6 +452,8 @@ registry![
     ReorderPlaylist,
     MergePlaylists,
     SetPlaylistTracks,
+    ImportM3u,
+    ExportPlaylistFile,
     SearchTracks,
     ListTracks,
     GetTrack,
