@@ -389,11 +389,6 @@ export function onBusy(handler: (busy: Busy | null) => void): Promise<UnlistenFn
   return listen<Busy | null>("tuneox://busy", (event) => handler(event.payload));
 }
 
-/** The app brought a stick up to date with the library after an edit. */
-export function onStickSynced(handler: (path: string) => void): Promise<UnlistenFn> {
-  return listen<{ path: string }>("tuneox://stick-synced", (event) => handler(event.payload.path));
-}
-
 /** A command from the CLI or an MCP client changed the library. */
 export function onLibraryChanged(handler: (command: string) => void): Promise<UnlistenFn> {
   return listen<{ command: string }>("tuneox://library-changed", (event) => handler(event.payload.command));

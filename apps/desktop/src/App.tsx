@@ -3,7 +3,6 @@ import {
   api,
   loadAllTracks,
   onLibraryChanged,
-  onStickSynced,
   onProgress,
   run,
   type Device,
@@ -123,13 +122,6 @@ export default function App() {
   // Bumped after an export so an open stick is read again.
   const [stickVersion, setStickVersion] = useState(0);
   const busy = useBusy();
-  // The app updated a stick after an edit: show the stick as it is now.
-  useEffect(() => {
-    const off = onStickSynced(() => setStickVersion((v) => v + 1));
-    return () => {
-      off.then((f) => f());
-    };
-  }, []);
   const decks = useSettings();
   useDeckEngine();
   useDeckKeys();

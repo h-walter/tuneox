@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use tuneox_core::{PlaylistKind, TrackId};
+use tuneox_core::TrackId;
 use tuneox_pioneer::pdb::{DeviceLibrary, PdbPlaylist};
 use tuneox_pioneer::{onelibrary, pdb, pdb_patch};
 
@@ -22,19 +22,7 @@ use crate::export_usb::{
     REKORDBOX_DIR, copy_analysis, copy_if_changed, on_stick, own_analysis, pdb_track,
     remove_apple_double, stick_path, write_atomic,
 };
-use crate::stick_manifest::{self, Manifest};
 use crate::{Command, Context, Effect, Error, Result};
-
-/// The stick's manifest when this library syncs it. Its playlists are
-/// rewritten from the library at each sync, so an edit to one of them is
-/// made to the library's playlist too, or the sync would undo it.
-fn synced(ctx: &Context, path: &str) -> Option<Manifest> {
-    stick_manifest::read(Path::new(path)).filter(|m| {
-        m.sync
-            .as_ref()
-            .is_some_and(|s| s.library == crate::export_usb::library_id(ctx))
-    })
-}
 
 /// Reads the stick's library, lets `f` change it, patches `export.pdb` in
 /// place (tables the edit didn't touch keep their bytes) and writes it back.
@@ -193,9 +181,8 @@ impl Command for CreateDevicePlaylist {
     type Input = CreateDevicePlaylistInput;
     type Output = DevicePlaylistCreated;
 
-    fn run(ctx: &mut Context, i: Self::Input) -> Result<Self::Output> {
-        let (name, folder, parent) = (i.name.clone(), i.folder, i.parent_id);
-        let out = edit(&i.path, |_, lib| {
+    fn run(_: &mut Context, i: Self::Input) -> Result<Self::Output> {
+        edit(&i.path, |_, lib| {
             let id = lib.playlists.iter().map(|p| p.id).max().unwrap_or(0) + 1;
             lib.playlists.push(PdbPlaylist {
                 id,
@@ -207,24 +194,7 @@ impl Command for CreateDevicePlaylist {
             });
             place(lib, id, i.parent_id.unwrap_or(0), None)?;
             Ok(DevicePlaylistCreated { id })
-        })?;
-        if let Some(mut m) = synced(ctx, &i.path) {
-            let parent = parent.and_then(|p| m.from_library.get(&p).copied());
-            let kind = if folder {
-                PlaylistKind::Folder
-            } else {
-                PlaylistKind::Playlist
-            };
-            let made = ctx.library.create_playlist(parent, &name, kind)?;
-            m.from_library.insert(out.id, made);
-            if let Some(s) = m.sync.as_mut()
-                && let Some(ids) = s.playlist_ids.as_mut()
-            {
-                ids.push(made);
-            }
-            stick_manifest::write(Path::new(&i.path), &m)?;
-        }
-        Ok(out)
+        })
     }
 }
 
@@ -246,15 +216,11 @@ impl Command for RenameDevicePlaylist {
     type Input = RenameDevicePlaylistInput;
     type Output = ();
 
-    fn run(ctx: &mut Context, i: Self::Input) -> Result<()> {
+    fn run(_: &mut Context, i: Self::Input) -> Result<()> {
         edit(&i.path, |_, lib| {
-            find(lib, i.id)?.name = i.name.clone();
+            find(lib, i.id)?.name = i.name;
             Ok(())
-        })?;
-        if let Some(pid) = synced(ctx, &i.path).and_then(|m| m.from_library.get(&i.id).copied()) {
-            ctx.library.rename_playlist(pid, &i.name)?;
-        }
-        Ok(())
+        })
     }
 }
 
@@ -305,8 +271,8 @@ impl Command for DeleteDevicePlaylist {
     type Input = DeleteDevicePlaylistInput;
     type Output = ();
 
-    fn run(ctx: &mut Context, i: Self::Input) -> Result<()> {
-        let gone = edit(&i.path, |_, lib| {
+    fn run(_: &mut Context, i: Self::Input) -> Result<()> {
+        edit(&i.path, |_, lib| {
             find(lib, i.id)?;
             let mut gone = HashSet::from([i.id]);
             // Children can be listed before parents, so repeat until stable.
@@ -318,24 +284,8 @@ impl Command for DeleteDevicePlaylist {
                 gone.insert(p.id);
             }
             lib.playlists.retain(|p| !gone.contains(&p.id));
-            Ok(gone)
-        })?;
-        // The library keeps its playlist; the stick's sync leaves it off.
-        if let Some(mut m) = synced(ctx, &i.path) {
-            let off: Vec<_> = gone
-                .iter()
-                .filter_map(|id| m.from_library.get(id).copied())
-                .collect();
-            if let Some(s) = m.sync.as_mut() {
-                // Chosen by the sync itself would bring them back.
-                if let Some(ids) = s.playlist_ids.as_mut() {
-                    ids.retain(|id| !off.contains(id));
-                }
-                s.excluded.extend(off);
-            }
-            stick_manifest::write(Path::new(&i.path), &m)?;
-        }
-        Ok(())
+            Ok(())
+        })
     }
 }
 
@@ -371,8 +321,7 @@ impl Command for AddToDevicePlaylist {
     type Output = AddToDevicePlaylistOutput;
 
     fn run(ctx: &mut Context, i: Self::Input) -> Result<Self::Output> {
-        let mut added = Vec::new();
-        let out = edit(&i.path, |root, lib| {
+        edit(&i.path, |root, lib| {
             if find(lib, i.id)?.is_folder {
                 return Err(Error::InvalidInput("can't add tracks to a folder".into()));
             }
@@ -403,7 +352,6 @@ impl Command for AddToDevicePlaylist {
                         && std::fs::metadata(on_stick(root, &t.path)).is_ok_and(|m| m.len() == size)
                 }) {
                     ids.push(t.id);
-                    added.push(*id);
                     continue;
                 }
                 let dest = stick_path(&track, &mut used);
@@ -431,7 +379,6 @@ impl Command for AddToDevicePlaylist {
                 }
                 lib.tracks.push(pdb_track(stick_id, &track, dest, analysis));
                 ids.push(stick_id);
-                added.push(*id);
             }
             out.added = ids.len();
             let p = find(lib, i.id)?;
@@ -440,15 +387,7 @@ impl Command for AddToDevicePlaylist {
                 .map_or(p.track_ids.len(), |n| n.min(p.track_ids.len()));
             p.track_ids.splice(at..at, ids);
             Ok(out)
-        })?;
-        // A playlist this library syncs to the stick gets them too, or the
-        // next sync would take them off the stick again.
-        if let Some(pid) = synced(ctx, &i.path).and_then(|m| m.from_library.get(&i.id).copied()) {
-            let mut tracks = ctx.library.playlist_tracks(pid)?;
-            tracks.extend(added);
-            ctx.library.set_playlist_tracks(pid, &tracks)?;
-        }
-        Ok(out)
+        })
     }
 }
 
@@ -470,22 +409,9 @@ impl Command for RemoveFromDevicePlaylist {
     type Input = RemoveFromDevicePlaylistInput;
     type Output = ();
 
-    fn run(ctx: &mut Context, i: Self::Input) -> Result<()> {
-        let removed = edit(&i.path, |_, lib| {
-            let drop: HashSet<usize> = i.positions.iter().copied().collect();
-            let p = find(lib, i.id)?;
-            // Each removed entry as (its audio on the stick, which time
-            // that track appears in the playlist), to find it in the library's.
-            let mut removed = Vec::new();
-            for (n, &t) in p
-                .track_ids
-                .iter()
-                .enumerate()
-                .filter(|(n, _)| drop.contains(n))
-            {
-                let nth = p.track_ids[..n].iter().filter(|&&o| o == t).count();
-                removed.push((t, nth));
-            }
+    fn run(_: &mut Context, i: Self::Input) -> Result<()> {
+        edit(&i.path, |_, lib| {
+            let drop: HashSet<usize> = i.positions.into_iter().collect();
             let p = find(lib, i.id)?;
             p.track_ids = std::mem::take(&mut p.track_ids)
                 .into_iter()
@@ -493,51 +419,8 @@ impl Command for RemoveFromDevicePlaylist {
                 .filter(|(n, _)| !drop.contains(n))
                 .map(|(_, t)| t)
                 .collect();
-            let path = |t: u32| {
-                lib.tracks
-                    .iter()
-                    .find(|x| x.id == t)
-                    .map(|x| x.path.clone())
-            };
-            Ok(removed
-                .into_iter()
-                .filter_map(|(t, nth)| Some((path(t)?, nth)))
-                .collect::<Vec<_>>())
-        })?;
-        let Some(m) = synced(ctx, &i.path) else {
-            return Ok(());
-        };
-        let Some(&pid) = m.from_library.get(&i.id) else {
-            return Ok(());
-        };
-        // ponytail: tracks added on the stick since the last sync aren't in
-        // stick.json yet, so removing one before the sync leaves it in the library.
-        let mut tracks = ctx.library.playlist_tracks(pid)?;
-        let mut at = Vec::new();
-        for (path, nth) in removed {
-            let source = m.files.get(&path).and_then(|w| w.from.as_ref());
-            let Some(id) = source
-                .map(|s| ctx.library.track_by_path(&s.path))
-                .transpose()?
-                .flatten()
-            else {
-                continue;
-            };
-            at.extend(
-                tracks
-                    .iter()
-                    .enumerate()
-                    .filter(|&(_, &t)| t == id)
-                    .nth(nth)
-                    .map(|(n, _)| n),
-            );
-        }
-        at.sort_unstable();
-        for n in at.into_iter().rev() {
-            tracks.remove(n);
-        }
-        ctx.library.set_playlist_tracks(pid, &tracks)?;
-        Ok(())
+            Ok(())
+        })
     }
 }
 

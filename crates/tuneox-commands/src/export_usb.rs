@@ -186,29 +186,6 @@ impl Command for ExportUsb {
                 set
             }
         };
-        // Playlists deleted from the stick in TuneOx stay off it, and so does
-        // everything inside them, unless this export chooses one again.
-        let excluded: Vec<PlaylistId> = before
-            .as_ref()
-            .and_then(|m| m.sync.as_ref())
-            .filter(|s| s.library == library_id(ctx))
-            .map(|s| s.excluded.clone())
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|id| {
-                !input
-                    .playlist_ids
-                    .as_ref()
-                    .is_some_and(|ids| ids.contains(id))
-            })
-            .collect();
-        let mut gone: HashSet<PlaylistId> = excluded.iter().copied().collect();
-        for p in &all {
-            if p.parent_id.is_some_and(|parent| gone.contains(&parent)) {
-                gone.insert(p.id);
-            }
-        }
-        let chosen: HashSet<PlaylistId> = chosen.difference(&gone).copied().collect();
         if let Some(ids) = &input.playlist_ids
             && let Some(id) = ids.iter().find(|id| !all.iter().any(|p| p.id == **id))
         {
@@ -492,12 +469,10 @@ impl Command for ExportUsb {
                 .unwrap_or_else(|| uuid::Uuid::now_v7().to_string()),
             files,
             playlists: written_playlists,
-            from_library: playlist_ids.iter().map(|(&l, &s)| (s, l)).collect(),
             tags,
             sync: Some(stick_manifest::Selection {
                 library: library_id(ctx),
                 playlist_ids: input.playlist_ids.clone(),
-                excluded,
                 newer_players: newer,
             }),
         };
@@ -1693,68 +1668,6 @@ pub(crate) mod tests {
             .map(|t| t.title)
             .collect();
         assert_eq!(titles[0], "Renamed");
-        // A track added to the synced playlist on the stick stays after the
-        // next sync: it went into the library's playlist too.
-        let on_stick = pdb::read(stick.join("PIONEER/rekordbox/export.pdb")).unwrap();
-        let set = on_stick.playlists.iter().find(|p| p.name == "Set").unwrap();
-        let before = set.track_ids.len();
-        run(
-            &mut ctx,
-            "add_to_device_playlist",
-            json!({ "path": stick, "id": set.id, "track_ids": [ids[0]] }),
-        );
-        run(&mut ctx, "sync_usb_sticks", json!({ "path": stick }));
-        let on_stick = pdb::read(stick.join("PIONEER/rekordbox/export.pdb")).unwrap();
-        let set = on_stick.playlists.iter().find(|p| p.name == "Set").unwrap();
-        assert_eq!(set.track_ids.len(), before + 1);
-        // So do a rename, a removal, a new playlist, and a deletion.
-        let stick_lists = |stick: &Path| {
-            pdb::read(stick.join("PIONEER/rekordbox/export.pdb"))
-                .unwrap()
-                .playlists
-        };
-        run(
-            &mut ctx,
-            "rename_device_playlist",
-            json!({ "path": stick, "id": set.id, "name": "Friday" }),
-        );
-        run(
-            &mut ctx,
-            "remove_from_device_playlist",
-            json!({ "path": stick, "id": set.id, "positions": [before] }),
-        );
-        let made = run(
-            &mut ctx,
-            "create_device_playlist",
-            json!({ "path": stick, "name": "Saturday" }),
-        )["id"]
-            .clone();
-        run(
-            &mut ctx,
-            "add_to_device_playlist",
-            json!({ "path": stick, "id": made, "track_ids": [ids[1]] }),
-        );
-        run(&mut ctx, "sync_usb_sticks", json!({ "path": stick }));
-        let lists = stick_lists(&stick);
-        let names: Vec<_> = lists
-            .iter()
-            .map(|p| (p.name.as_str(), p.track_ids.len()))
-            .collect();
-        assert_eq!(names, [("Friday", before), ("Saturday", 1)]);
-        let friday = lists.iter().find(|p| p.name == "Friday").unwrap().id;
-        run(
-            &mut ctx,
-            "delete_device_playlist",
-            json!({ "path": stick, "id": friday }),
-        );
-        run(&mut ctx, "sync_usb_sticks", json!({ "path": stick }));
-        let names: Vec<_> = stick_lists(&stick).into_iter().map(|p| p.name).collect();
-        assert_eq!(names, ["Saturday"]);
-        assert_eq!(
-            ctx.library.playlists().unwrap().len(),
-            2,
-            "the library keeps Friday"
-        );
         let blank = tmp.path().join("BLANK");
         std::fs::create_dir_all(&blank).unwrap();
         let skipped = run(&mut ctx, "sync_usb_sticks", json!({ "path": blank }));
