@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { bindKey, type Modifiers } from "./keymap";
+import { assignKey, bindKey, type Modifiers } from "./keymap";
 
 const plain: Modifiers = { shiftKey: false, metaKey: false, ctrlKey: false, altKey: false };
 const shift: Modifiers = { ...plain, shiftKey: true };
@@ -62,5 +62,30 @@ describe("EXPORT key map", () => {
     expect(bindKey("Equal", plain)?.action).toEqual({ kind: "zoom", direction: 1 });
     expect(bindKey("Minus", plain)?.action).toEqual({ kind: "zoom", direction: -1 });
     expect(bindKey("Equal", shift)?.action).toEqual({ kind: "zoom", direction: 0 });
+  });
+});
+
+describe("remapped keys", () => {
+  test("a moved function follows its new key; its old key and the displaced one go quiet", () => {
+    const keys = assignKey({}, "F1", "KeyC");
+    expect(keys).toEqual({ F1: "KeyC", KeyC: "" });
+    expect(bindKey("KeyC", shift, keys)).toEqual({ deck: 2, action: { kind: "sync" }, held: false });
+    expect(bindKey("F1", plain, keys)).toBeNull();
+    expect(bindKey("Space", plain, keys)?.action.kind).toBe("playPause");
+  });
+
+  test("moving a function back restores the key it had displaced", () => {
+    let keys = assignKey({}, "F1", "KeyC");
+    keys = assignKey(keys, "KeyC", "KeyZ");
+    expect(bindKey("KeyZ", plain, keys)?.action.kind).toBe("cue");
+    keys = assignKey(keys, "F1", "F1");
+    keys = assignKey(keys, "KeyC", "KeyC");
+    expect(keys).toEqual({});
+    expect(bindKey("KeyC", plain, keys)?.action.kind).toBe("cue");
+  });
+
+  test("⌘ hot cue delete follows the hot cue's key", () => {
+    const keys = assignKey({}, "Digit1", "KeyZ");
+    expect(bindKey("KeyZ", { ...plain, metaKey: true }, keys)?.action).toEqual({ kind: "hotCueDelete", slot: 0 });
   });
 });

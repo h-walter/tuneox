@@ -1662,3 +1662,16 @@ body.dragging-track .tree-drop-new.drop-hover {
   margin-top: 10px;
   font-size: 12px;
 }
+
+.keyboard-list {
+  max-height: 55vh;
+  overflow-y: auto;
+  margin: 8px 0;
+}
+.keyboard-row {
+  display: grid;
+  grid-template-columns: 1fr 110px 48px;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+}

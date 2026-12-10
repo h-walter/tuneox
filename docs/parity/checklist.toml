@@ -923,8 +923,10 @@ area = "Decks"
 feature = "Keyboard control map (rekordbox EXPORT keys) and customizable shortcuts"
 rekordbox = "Preferences > Keyboard"
 priority = "P1"
-bun_tests = ["plain keys act on deck A", "transport, cues and loops"]
-commands = ["set_keyboard_mapping"]
+bun_tests = ["plain keys act on deck A", "transport, cues and loops", "a moved function follows its new key", "moving a function back restores the key", "hot cue delete follows the hot cue's key"]
+commands = ["set_settings"]
+ui = ["Keyboard: change the deck keys"]
+notes = "rekordbox's EXPORT keys are built in (plain = deck A, ⇧ = deck B). The Keyboard button in the library footer moves any deck function to another key; the key it lands on loses its old function until that is moved back. Assignments are saved as `keys` in settings.json next to the library (no separate set_keyboard_mapping command); ⇧ still picks deck B and ⌘ + a hot cue's key still deletes it. Modifier combinations can't be assigned."
 
 # ───────────────────────── Mixer and audio ─────────────────────────
 
