@@ -357,11 +357,12 @@ impl Command for AddToDevicePlaylist {
                 let dest = stick_path(&track, &mut used);
                 out.audio_copied +=
                     copy_if_changed(source, &on_stick(root, &dest))?.is_some() as usize;
+                let cues = ctx.library.cues(*id)?;
                 let analysis = ctx
                     .library
                     .analysis_dir(*id)?
                     .and_then(|dir| {
-                        copy_analysis(Path::new(&dir), root, &dest, None, None, &mut Vec::new())
+                        copy_analysis(Path::new(&dir), root, &dest, &cues, None, &mut Vec::new())
                             .transpose()
                     })
                     .transpose()?;

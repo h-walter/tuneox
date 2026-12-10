@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use tuneox_core::{Playlist, PlaylistId, PlaylistKind, Track, TrackColor, TrackId};
+use tuneox_core::{Cue, Playlist, PlaylistId, PlaylistKind, Track, TrackColor, TrackId};
 use tuneox_pioneer::anlz::AnlzFile;
 use tuneox_pioneer::pdb::{DeviceLibrary, PdbPlaylist, PdbTrack};
 use tuneox_pioneer::{onelibrary, pdb_write};
@@ -344,24 +344,14 @@ impl Command for ExportUsb {
                     }
                     let mut written = Vec::new();
                     let analysis = match ctx.library.analysis_dir(id)? {
-                        Some(dir) => {
-                            // Cues set on a player and brought home differ
-                            // from the analysis files: the stick's are kept.
-                            let cues = ctx.library.cues(id)?;
-                            let copied =
-                                crate::devices::cues_at(&Path::new(&dir).join("ANLZ0000.DAT"));
-                            let keep = (crate::stick_home::cue_key(&cues)
-                                != crate::stick_home::cue_key(&copied))
-                            .then_some(cues);
-                            copy_analysis(
-                                Path::new(&dir),
-                                &root,
-                                &dest,
-                                before.as_ref(),
-                                keep.as_deref(),
-                                &mut written,
-                            )?
-                        }
+                        Some(dir) => copy_analysis(
+                            Path::new(&dir),
+                            &root,
+                            &dest,
+                            &ctx.library.cues(id)?,
+                            before.as_ref(),
+                            &mut written,
+                        )?,
                         None => None,
                     };
                     out.analysed += analysis.is_some() as usize;
@@ -699,38 +689,21 @@ pub(crate) fn copy_if_changed(from: &Path, to: &Path) -> Result<Option<u64>> {
 }
 
 /// Copies a track's analysis files to the stick with their audio path
-/// rewritten, returning the `.DAT` path as stored on the stick. `None` when
+/// rewritten and the library's `cues` in place of rekordbox's, returning the `.DAT` path as stored on the stick. `None` when
 /// the track has no readable `.DAT`. Files the last export (`before`) wrote
 /// with the same bytes are left alone; each file's record goes in `written`.
 pub(crate) fn copy_analysis(
     dir: &Path,
     root: &Path,
     audio: &str,
+    cues: &[Cue],
     before: Option<&stick_manifest::Manifest>,
-    keep: Option<&[tuneox_core::Cue]>,
     written: &mut Vec<(String, stick_manifest::Written)>,
 ) -> Result<Option<String>> {
     let stored_dir = analysis_dir(audio);
     let stored_dat = format!("{stored_dir}/ANLZ0000.DAT");
-    // The stick already has these cues (set on a player): keep its files.
-    if let Some(cues) = keep
-        && on_stick(root, &stored_dat).is_file()
-        && crate::stick_home::cue_key(&crate::devices::cues_at(&on_stick(root, &stored_dat)))
-            == crate::stick_home::cue_key(cues)
-    {
-        for ext in ["DAT", "EXT", "2EX"] {
-            let stored = format!("{stored_dir}/ANLZ0000.{ext}");
-            if let Ok(bytes) = std::fs::read(on_stick(root, &stored)) {
-                let w = stick_manifest::Written {
-                    size: bytes.len() as u64,
-                    from: None,
-                    hash: Some(stick_manifest::fnv(&bytes)),
-                };
-                written.push((stored, w));
-            }
-        }
-        return Ok(Some(stored_dat));
-    }
+    // The library's cues, not rekordbox's: they're the ones the DJ edits.
+    let cues: Vec<_> = cues.iter().filter_map(crate::devices::anlz_cue).collect();
     let dat = dir.join("ANLZ0000.DAT");
     let Ok(bytes) = std::fs::read(&dat) else {
         return Ok(None);
@@ -740,7 +713,12 @@ pub(crate) fn copy_analysis(
     };
     let mut put = |ext: &str, f: &AnlzFile| -> Result<()> {
         let stored = format!("{stored_dir}/ANLZ0000.{ext}");
-        let w = stick_manifest::write_small(root, &stored, &f.with_path(audio), before)?;
+        let bytes = if ext == "2EX" {
+            f.with_path(audio)
+        } else {
+            f.with_path_and_cues(audio, &cues)
+        };
+        let w = stick_manifest::write_small(root, &stored, &bytes, before)?;
         written.push((stored, w));
         Ok(())
     };
@@ -975,7 +953,20 @@ pub(crate) mod tests {
         dat.extend((16 + ppth.len() as u32).to_be_bytes());
         dat.extend((ppth.len() as u32).to_be_bytes());
         dat.extend(&ppth);
-        std::fs::write(anlz.join("ANLZ0000.DAT"), dat).unwrap();
+        std::fs::write(anlz.join("ANLZ0000.DAT"), &dat).unwrap();
+        // An .EXT with empty hot cue and memory cue lists, as rekordbox
+        // writes for a track without cues.
+        let mut ext = dat;
+        for kind in [1u32, 0] {
+            ext.extend(b"PCO2");
+            ext.extend(20u32.to_be_bytes());
+            ext.extend(20u32.to_be_bytes());
+            ext.extend(kind.to_be_bytes());
+            ext.extend([0; 4]);
+        }
+        let total = ext.len() as u32;
+        ext[8..12].copy_from_slice(&total.to_be_bytes());
+        std::fs::write(anlz.join("ANLZ0000.EXT"), ext).unwrap();
         for (name, body) in [("a.mp3", "aaaa"), ("b:c.mp3", "bbbbbb")] {
             std::fs::write(music.join(name), body).unwrap();
         }
@@ -1253,7 +1244,7 @@ pub(crate) mod tests {
         // a file TuneOx didn't write stays.
         std::fs::write(stick.join("Contents/Art_ist/mine.txt"), "x").unwrap();
         let only_b = run(&mut ctx, Some(vec![saturday]));
-        assert_eq!(only_b.removed, 2, "a.mp3 and its .DAT");
+        assert_eq!(only_b.removed, 3, "a.mp3 and its .DAT and .EXT");
         assert!(!stick.join("Contents/Art_ist/UnknownAlbum").exists());
         assert!(stick.join("Contents/Art_ist/mine.txt").exists());
         assert!(!stick.join(&analysis_dir(a)[1..]).exists());

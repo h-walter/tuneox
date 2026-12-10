@@ -773,23 +773,24 @@ button {
   color: var(--muted);
 }
 
+/* "Playlists", one step in under All tracks; its playlists a step further. */
 .sidebar-subheading {
   display: flex;
   align-items: center;
   height: 28px;
-  margin-top: 6px;
-  padding: 0 8px 0 32px;
-  color: var(--muted);
-  font-size: 12px;
+  padding: 0 8px 0 26px;
+}
+
+.sidebar-subheading:hover {
+  background: var(--panel-raised);
 }
 
 .subheading-toggle {
   display: flex;
   flex: 1;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   height: 100%;
-  margin-left: -20px;
   padding: 0;
   border: none;
   background: none;
@@ -1046,8 +1047,11 @@ body.dragging-track .tree-drop-new:hover {
 
 .sidebar-footer {
   display: flex;
-  justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 10px 8px;
+  border-top: none;
 }
 
 /* Edit info */
@@ -1094,8 +1098,39 @@ body.dragging-track .tree-drop-new:hover {
   margin: 2px 0 0 8px;
 }
 
-.tree-item.trash {
-  margin-top: 4px;
+.sidebar-pinned {
+  padding: 4px 0;
+  border-top: 1px solid var(--border);
+}
+
+.icon-button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: none;
+  color: var(--muted);
+}
+
+.icon-button:hover:not(:disabled) {
+  background: var(--panel-raised);
+  color: var(--text, #fff);
+}
+
+.icon-button:disabled {
+  color: var(--faint);
+}
+
+/* At the bottom of the window, tips open upwards. */
+.sidebar-footer [data-tip]:hover::after {
+  top: auto;
+  right: auto;
+  bottom: calc(100% + 6px);
+  left: 0;
 }
 
 .link-button.danger-link {

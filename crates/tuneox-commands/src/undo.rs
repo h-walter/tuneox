@@ -19,6 +19,10 @@ pub(crate) const UNRECORDED: &[&str] = &[
     crate::StageChanges::NAME,
     crate::DiscardChangeSet::NAME,
     crate::ApplyChangeSet::NAME,
+    // Opening a stick mirrors its tracks so they play; the app does it on
+    // every visit and stick change, and undoing it would pull them out from
+    // under the open stick.
+    crate::ImportUsbTracks::NAME,
 ];
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]

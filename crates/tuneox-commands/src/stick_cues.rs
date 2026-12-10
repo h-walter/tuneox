@@ -248,6 +248,12 @@ mod tests {
         // Export brings nothing new home and records the stick as it is now.
         assert_eq!(export(&mut ctx).cue_changes, 0);
         assert_eq!(ImportUsbCues::run(&mut ctx, input()).unwrap().replaced, 0);
+
+        // And the stick has the library's cues, so players show them.
+        let place = |c: &Cue| (c.hot_cue, c.start_us);
+        let mut on_stick: Vec<_> = cues_at(&on_stick(&stick, &dat)).iter().map(place).collect();
+        on_stick.sort_by_key(|p| p.1);
+        assert_eq!(on_stick, cues.iter().map(place).collect::<Vec<_>>());
     }
 
     #[test]

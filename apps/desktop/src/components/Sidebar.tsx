@@ -400,25 +400,13 @@ export function Sidebar({
             {closedSections.has("playlists") ? null : playlists.length === 0 ? (
               <p className="sidebar-empty">No playlists yet. Press + New to make one.</p>
             ) : (
-              <ul className="tree">{renderLevel(null, 0)}</ul>
+              <ul className="tree">{renderLevel(null, 1)}</ul>
             )}
             {!closedSections.has("playlists") && (
               <div className="tree-drop-new" data-track-drop="new">
                 Drop tracks here for a new playlist
               </div>
             )}
-            <button
-              className={`tree-item trash${view.kind === "trash" ? " selected" : ""}`}
-              data-track-drop="trash"
-              title="Tracks removed from the collection. Drop tracks here to remove them."
-              onClick={() => onSelect({ kind: "trash" })}
-            >
-              <span className="tree-icon" aria-hidden>
-                ⌫
-              </span>
-              <span className="tree-name">Trash</span>
-              {trashCount > 0 && <span className="tree-count">{trashCount.toLocaleString()}</span>}
-            </button>
             {histories.length > 0 && <HistoryTree histories={histories} view={view} onSelect={onSelect} />}
           </>
         )}
@@ -479,6 +467,21 @@ export function Sidebar({
               })}
             </ul>
           ))}
+      </div>
+      {/* Always in the same place, however long the tree gets. */}
+      <div className="sidebar-pinned">
+        <button
+          className={`tree-item trash${view.kind === "trash" ? " selected" : ""}`}
+          data-track-drop="trash"
+          title="Tracks removed from the collection. Drop tracks here to remove them."
+          onClick={() => onSelect({ kind: "trash" })}
+        >
+          <span className="tree-icon" aria-hidden>
+            ⌫
+          </span>
+          <span className="tree-name">Trash</span>
+          {trashCount > 0 && <span className="tree-count">{trashCount.toLocaleString()}</span>}
+        </button>
       </div>
       <div className="sidebar-footer">{footer}</div>
       {menu && (
@@ -620,6 +623,7 @@ function HistoryTree({
       <li>
         <button
           className="tree-item"
+          style={{ paddingLeft: 26 }}
           title="What was played from your sticks, brought home when they're plugged in"
           onClick={() => setOpen(!open)}
         >
@@ -634,7 +638,7 @@ function HistoryTree({
               <li key={h.id}>
                 <button
                   className={`tree-item${view.kind === "history" && view.id === h.id ? " selected" : ""}`}
-                  style={{ paddingLeft: 26 }}
+                  style={{ paddingLeft: 40 }}
                   title={`${h.name} on ${h.source}`}
                   onClick={() => onSelect({ kind: "history", id: h.id })}
                 >

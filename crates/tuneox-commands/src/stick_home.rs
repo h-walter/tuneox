@@ -10,7 +10,7 @@ use std::time::UNIX_EPOCH;
 
 use schemars::JsonSchema;
 use serde::Serialize;
-use tuneox_core::{Cue, PlaylistId, PlaylistKind, TrackId};
+use tuneox_core::{PlaylistId, PlaylistKind, TrackId};
 use tuneox_library::TrackEdit;
 use tuneox_pioneer::pdb::{DeviceLibrary, PdbTrack};
 
@@ -303,16 +303,6 @@ fn find_or_make(
     Ok(id)
 }
 
-/// Cues as players see them: slot and times to the millisecond.
-pub(crate) fn cue_key(cues: &[Cue]) -> Vec<(Option<u8>, i64, Option<i64>)> {
-    let mut key: Vec<_> = cues
-        .iter()
-        .map(|c| (c.hot_cue, c.start_us / 1000, c.end_us.map(|e| e / 1000)))
-        .collect();
-    key.sort();
-    key
-}
-
 fn inside(all: &[tuneox_core::Playlist], mut id: PlaylistId, folder: PlaylistId) -> bool {
     while let Some(p) = all.iter().find(|p| p.id == id) {
         if p.id == folder {
@@ -349,6 +339,16 @@ impl Command for ImportUsbChanges {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Cues as players see them: slot and times to the millisecond.
+    fn cue_key(cues: &[tuneox_core::Cue]) -> Vec<(Option<u8>, i64, Option<i64>)> {
+        let mut key: Vec<_> = cues
+            .iter()
+            .map(|c| (c.hot_cue, c.start_us / 1000, c.end_us.map(|e| e / 1000)))
+            .collect();
+        key.sort();
+        key
+    }
     use crate::devices::cues_at;
     use crate::export_usb::on_stick;
     use crate::export_usb::tests::setup;
