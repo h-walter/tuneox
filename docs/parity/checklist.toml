@@ -228,6 +228,9 @@ feature = "Import a library from a USB stick (Device Library or OneLibrary) into
 rekordbox = "DatabaseMediator::preProcessForMergingDB: needs export.pdb + exportExt.pdb, merges on a thread"
 priority = "P2"
 commands = ["import_usb_library"]
+ui = ["Import into the collection"]
+tests = ["a_sticks_playlists_come_into_the_collection"]
+notes = "import_usb_library reads both stick libraries (Device Library and OneLibrary, merged), brings home what import_usb_changes does (songs not in the collection copied to this Mac with grids, cues and analysis; plays; tag and cue edits), including songs TuneOx exported from tracks since removed or from another library, and rebuilds the stick's playlist tree inside a top-level folder named after the stick (replaced on re-import). Songs in its playlists come back from the trash. Stick tracks are now keyed by their file path on the stick, not the track ID every export renumbers (an old ID could match another song). In the app: right-click a stick > Import into the collection. 2026-12-11 on a copy of TUNEOXTEST into a copy of the real library: both playlists match the stick song for song (4 songs copied, 1 matched one already here); a second import added nothing."
 
 # ───────────────────────── Collection management ─────────────────────────
 

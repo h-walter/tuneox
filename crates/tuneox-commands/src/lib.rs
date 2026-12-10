@@ -154,7 +154,7 @@ pub use quality::{
 pub use related::{RelatedTracks, SaveRelatedTracksRule};
 pub use saves::{Save, SaveFailure, Saver};
 pub use stick_cues::{ImportUsbCues, ImportUsbCuesOutput};
-pub use stick_home::{Home, ImportUsbChanges};
+pub use stick_home::{Home, ImportUsbChanges, ImportUsbLibrary, ImportUsbLibraryOutput};
 pub use trash::{
     CountOutput, EmptyTrash, EmptyTrashInput, ListTrash, ListTrashOutput, RemoveTracks,
     RestoreFromTrash, TrackIdsInput, TrashedTrack,
@@ -486,6 +486,7 @@ registry![
     ExportUsb,
     SyncUsbSticks,
     ImportUsbChanges,
+    ImportUsbLibrary,
     GetPlayerSettings,
     SetPlayerSettings,
     GetSettings,

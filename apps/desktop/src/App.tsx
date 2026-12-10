@@ -484,6 +484,16 @@ export default function App() {
       stickStep(path, `Deleted "${name}" from the stick`, api.deleteDevicePlaylist(path, id));
       setView((v) => (v.kind === "device" && v.path === path && !v.history && v.playlist === id ? { ...v, playlist: null } : v));
     },
+    importAll: async (path) => {
+      const name = path.split("/").pop();
+      toast(`Importing ${name}…`);
+      const r = await attempt(api.importUsbLibrary(path));
+      if (!r) return;
+      await load();
+      const songs = r.home.tracks_added ? `, ${r.home.tracks_added} new songs copied to this Mac` : "";
+      const skipped = r.skipped_entries ? ` · ${r.skipped_entries} entries skipped` : "";
+      toast(`${name}: ${r.playlists} playlists in ${r.folders + 1} folders${songs}${skipped}`);
+    },
   };
   const addToStick = useCallback(
     async (path: string, id: number, trackIds: number[]) => {
