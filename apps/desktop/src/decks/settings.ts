@@ -42,6 +42,8 @@ export interface Settings {
   /** rekordbox's Smart Cue (off by default). */
   smartCue: boolean;
   keyFormat: KeyFormat;
+  /** Cue markers on the browser's preview thumbnails. */
+  previewCues: boolean;
   /** Deck keys the user moved (keymap.ts resolveKey). */
   keys: KeyRemap;
 }
@@ -62,6 +64,7 @@ const PERSISTED: (keyof Settings)[] = [
   "smartCue",
   "keyFormat",
   "keys",
+  "previewCues",
 ];
 
 const defaults: Settings = {
@@ -82,6 +85,7 @@ const defaults: Settings = {
   smartCue: false,
   keyFormat: "camelot",
   keys: {},
+  previewCues: true,
 };
 
 function valid(s: Settings): Settings {
@@ -104,6 +108,7 @@ function valid(s: Settings): Settings {
     masterTempo: pair(s.masterTempo, (v) => typeof v === "boolean", defaults.masterTempo),
     smartCue: s.smartCue === true,
     keyFormat: s.keyFormat === "classic" ? "classic" : "camelot",
+    previewCues: s.previewCues !== false,
     keys:
       s.keys && typeof s.keys === "object" && Object.values(s.keys).every((v) => typeof v === "string") ? s.keys : {},
   };

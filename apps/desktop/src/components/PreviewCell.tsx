@@ -7,20 +7,26 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { useSettings } from "../decks/hooks";
 import { attachPlayhead, preview, previewPlay, previewToggle } from "../decks/preview";
-import { thumbnailData, thumbnailImage, watchThumbnail } from "../decks/thumbnails";
+import { snapToMark, type PreviewMark } from "../decks/cues";
+import { thumbnailData, thumbnailImage, thumbnailMarks, watchThumbnail } from "../decks/thumbnails";
 import type { WaveformStyle } from "../decks/types";
 
+const NO_MARKS: PreviewMark[] = [];
 const stop = (e: React.SyntheticEvent) => e.stopPropagation();
 
 function useThumbnail(trackId: number, style: WaveformStyle) {
   const subscribe = useCallback((onChange: () => void) => watchThumbnail(trackId, style, onChange), [trackId, style]);
-  return useSyncExternalStore(subscribe, () => thumbnailData(trackId, style));
+  return [
+    useSyncExternalStore(subscribe, () => thumbnailData(trackId, style)),
+    useSyncExternalStore(subscribe, () => thumbnailMarks(trackId)),
+  ] as const;
 }
 
 export const PreviewCell = memo(function PreviewCell({ trackId, durationSecs }: { trackId: number; durationSecs: number | null }) {
-  const { style } = useSettings();
+  const { style, previewCues } = useSettings();
   const view = useSyncExternalStore(preview.subscribe, () => preview.view);
-  const thumb = useThumbnail(trackId, style);
+  const [thumb, allMarks] = useThumbnail(trackId, style);
+  const marks = (previewCues && allMarks) || NO_MARKS;
   const canvas = useRef<HTMLCanvasElement>(null);
   const playhead = useRef<HTMLDivElement>(null);
   const active = view.trackId === trackId;
@@ -37,9 +43,24 @@ export const PreviewCell = memo(function PreviewCell({ trackId, durationSecs }: 
     if (element.height !== height) element.height = height;
     const ctx = element.getContext("2d");
     if (!ctx) return;
-    if (thumb) ctx.putImageData(thumbnailImage(trackId, thumb, width, height), 0, 0);
-    else ctx.clearRect(0, 0, width, height);
-  }, [thumb, trackId]);
+    if (!thumb) return ctx.clearRect(0, 0, width, height);
+    ctx.putImageData(thumbnailImage(trackId, thumb, width, height), 0, 0);
+    // rekordbox's [Display Cue Markers on Preview]: hot cues as triangles along
+    // the top, memory cues along the bottom.
+    const duration = durationUs();
+    if (duration <= 0) return;
+    const size = 4 * dpr;
+    for (const m of marks) {
+      const x = Math.round((m.start_us / duration) * width);
+      const y = m.hot ? 0 : height;
+      ctx.fillStyle = m.color;
+      ctx.beginPath();
+      ctx.moveTo(x - size, y);
+      ctx.lineTo(x + size, y);
+      ctx.lineTo(x, m.hot ? y + size : y - size);
+      ctx.fill();
+    }
+  }, [thumb, trackId, marks, durationSecs]);
 
   useEffect(() => {
     if (!active || !playhead.current) return;
@@ -79,7 +100,7 @@ export const PreviewCell = memo(function PreviewCell({ trackId, durationSecs }: 
           const rect = e.currentTarget.getBoundingClientRect();
           const fraction = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
           const duration = durationUs();
-          previewPlay(trackId, fraction * duration, duration);
+          previewPlay(trackId, snapToMark(fraction * duration, duration, rect.width, marks), duration);
         }}
       >
         <canvas ref={canvas} />

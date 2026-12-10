@@ -81,7 +81,7 @@ export function TrackTable({
   issues,
   onToggleIssues,
 }: Props) {
-  const { keyFormat } = useSettings();
+  const { keyFormat, previewCues } = useSettings();
   const [tip, setTip] = useState<{
     x: number;
     y: number;
@@ -190,6 +190,10 @@ export function TrackTable({
     {
       label: keyFormat === "camelot" ? "Show keys as Am, C#…" : "Show keys as 8A, 3B…",
       onSelect: () => settings.update({ keyFormat: keyFormat === "camelot" ? "classic" : "camelot" }),
+    },
+    {
+      label: previewCues ? "Hide cue markers on preview" : "Show cue markers on preview",
+      onSelect: () => settings.update({ previewCues: !previewCues }),
     },
     { label: "Reset columns", onSelect: () => setLayout(DEFAULT_LAYOUT) },
   ];
