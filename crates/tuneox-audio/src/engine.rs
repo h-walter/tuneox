@@ -635,6 +635,11 @@ impl Engine {
         Ok(shared.deck_state(&shared.snapshot(), index))
     }
 
+    /// Peak meters and the master limiter's gain reduction.
+    pub fn levels(&self) -> crate::mixer::Levels {
+        self.inner.shared.snapshot().levels
+    }
+
     pub fn mixer(&self) -> MixerState {
         mixer_state(&self.inner.shared.snapshot().mixer)
     }

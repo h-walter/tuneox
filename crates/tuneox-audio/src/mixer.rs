@@ -22,6 +22,35 @@ pub const EQ_MAX_DB: f32 = 6.0;
 pub const AUTO_GAIN_MIN_DB: f32 = -24.0;
 pub const AUTO_GAIN_MAX_DB: f32 = 24.0;
 
+/// The master limiter's ceiling: −0.3 dBFS.
+pub(crate) const LIMIT: f32 = 0.966;
+/// How fast the limiter lets go, in seconds to recover most of the way.
+const LIMITER_RELEASE_S: f32 = 0.15;
+/// Meter fall-back, in dB per second.
+const METER_FALL_DB_S: f32 = 20.0;
+
+/// Peak levels (linear, 1 = full scale), falling back at 20 dB/s, and how
+/// much the master limiter is turning the mix down.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+)]
+pub struct Levels {
+    /// Each deck's channel after its fader and the crossfader (may pass 1:
+    /// the limiter catches it).
+    pub channels: [f32; 2],
+    /// Master left and right, after the limiter.
+    pub master: [f32; 2],
+    /// The limiter's gain reduction in dB (0 when it isn't working).
+    pub limiter_db: f32,
+}
+
 /// Samples over which gain changes are ramped, to avoid zipper noise.
 pub(crate) const RAMP: usize = 64;
 
@@ -217,6 +246,10 @@ pub(crate) struct Mixer {
     pub settings: MixerSettings,
     channels: [Channel; 2],
     master: f32,
+    sample_rate: f32,
+    /// The limiter's current gain (1 = not limiting).
+    limiter: f32,
+    pub levels: Levels,
 }
 
 impl Mixer {
@@ -226,6 +259,9 @@ impl Mixer {
             settings,
             channels: [Channel::new(sample_rate), Channel::new(sample_rate)],
             master: settings.master_volume,
+            sample_rate: sample_rate as f32,
+            limiter: 1.0,
+            levels: Levels::default(),
         };
         let xf = crossfader_gains(settings.crossfader);
         for (channel, xf) in mixer.channels.iter_mut().zip(xf) {
@@ -235,6 +271,7 @@ impl Mixer {
     }
 
     pub(crate) fn set_sample_rate(&mut self, sample_rate: f64) {
+        self.sample_rate = sample_rate as f32;
         for channel in &mut self.channels {
             channel.filters = [Isolator::new(sample_rate); 2];
         }
@@ -252,6 +289,9 @@ impl Mixer {
     ) {
         let frames = out.len() / 2;
         out.fill(0.0);
+        let fall = 10f32.powf(-METER_FALL_DB_S * frames as f32 / self.sample_rate / 20.0);
+        let floor = |x: f32| if x < 1e-4 { 0.0 } else { x };
+        let mut peaks = [0f32; 2];
         let xf = crossfader_gains(self.settings.crossfader);
         for (d, (left, right)) in decks.into_iter().enumerate() {
             let settings = self.settings.channels[d];
@@ -290,6 +330,7 @@ impl Mixer {
                 }
                 out[2 * i] += yl * gain;
                 out[2 * i + 1] += yr * gain;
+                peaks[d] = peaks[d].max((yl * gain).abs()).max((yr * gain).abs());
             }
             let done = frames >= RAMP;
             let reach = |a: f32, b: f32| {
@@ -305,16 +346,35 @@ impl Mixer {
             channel.gain = reach(start_gain, target_gain);
             channel.wet = reach(start_wet, target_wet);
         }
+        for (level, peak) in self.levels.channels.iter_mut().zip(peaks) {
+            *level = floor(peak.max(*level * fall));
+        }
         let target_master = self.settings.master_volume.clamp(0.0, 1.0);
         let start_master = self.master;
         let (bus_left, bus_right) = bus;
+        let release = (-1.0 / (LIMITER_RELEASE_S * self.sample_rate)).exp();
+        let (mut master_peak, mut least_gain) = ([0f32; 2], 1f32);
         for (i, frame) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
             let t = ((i + 1) as f32 / RAMP as f32).min(1.0);
             let g = start_master + (target_master - start_master) * t;
             let (bl, br) = (bus_left[i], bus_right[i]);
-            frame[0] = ((frame[0] + bl) * g).clamp(-1.0, 1.0);
-            frame[1] = ((frame[1] + br) * g).clamp(-1.0, 1.0);
+            let (l, r) = ((frame[0] + bl) * g, (frame[1] + br) * g);
+            // Stereo-linked peak limiter: down at once to keep the louder
+            // side at the ceiling, back up smoothly.
+            let peak = l.abs().max(r.abs());
+            let needed = if peak > LIMIT { LIMIT / peak } else { 1.0 };
+            self.limiter = needed.min(1.0 - (1.0 - self.limiter) * release);
+            least_gain = least_gain.min(self.limiter);
+            frame[0] = (l * self.limiter).clamp(-1.0, 1.0);
+            frame[1] = (r * self.limiter).clamp(-1.0, 1.0);
+            master_peak[0] = master_peak[0].max(frame[0].abs());
+            master_peak[1] = master_peak[1].max(frame[1].abs());
         }
+        for (level, peak) in self.levels.master.iter_mut().zip(master_peak) {
+            *level = floor(peak.max(*level * fall));
+        }
+        let reduction = 20.0 * least_gain.log10();
+        self.levels.limiter_db = if reduction > -0.01 { 0.0 } else { reduction };
         self.master = if frames >= RAMP {
             target_master
         } else {
@@ -326,6 +386,42 @@ impl Mixer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_limiter_keeps_the_master_under_full_scale_and_meters_show_it() {
+        let mut mixer = Mixer::new(48_000.0);
+        // Both decks at full scale, in phase: +6 dB over before the limiter.
+        let n = 2048;
+        let tone: Vec<f32> = (0..n).map(|i| (i as f32 * 0.05).sin()).collect();
+        let silence = vec![0.0; n];
+        let mut out = vec![0.0; 2 * n];
+        mixer.settings.crossfader = 0.0;
+        mixer.process(
+            [(&tone, &tone), (&tone, &tone)],
+            (&silence, &silence),
+            &mut out,
+        );
+        let peak = out.iter().fold(0f32, |m, x| m.max(x.abs()));
+        assert!(peak <= LIMIT + 1e-6, "{peak}");
+        assert!(peak > 0.9, "{peak}");
+        let levels = mixer.levels;
+        assert!(
+            levels.channels[0] > 0.6 && levels.channels[1] > 0.6,
+            "{levels:?}"
+        );
+        assert!(levels.limiter_db < -2.0, "{levels:?}");
+        assert!((levels.master[0] - peak).abs() < 1e-6);
+        // Quiet again: no limiting, meters fall back.
+        for _ in 0..50 {
+            mixer.process(
+                [(&silence, &silence), (&silence, &silence)],
+                (&silence, &silence),
+                &mut out,
+            );
+        }
+        assert_eq!(mixer.levels.limiter_db, 0.0);
+        assert!(mixer.levels.master[0] < 0.1, "{:?}", mixer.levels);
+    }
 
     #[test]
     fn crossfader_curve() {

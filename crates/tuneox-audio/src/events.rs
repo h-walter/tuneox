@@ -12,6 +12,7 @@ pub(crate) struct EventPump {
     decks: [Option<Sent<DeckState>>; 2],
     mixer: Option<MixerState>,
     preview: Option<Sent<PreviewState>>,
+    levels: Option<(crate::mixer::Levels, f64)>,
 }
 
 struct Sent<T> {
@@ -96,6 +97,20 @@ impl EventPump {
         if self.mixer != Some(mixer) {
             self.mixer = Some(mixer);
             events.push(EngineEvent::Mixer(mixer));
+        }
+        // Levels move all the time: sent at the clock's pace, and once more
+        // when they reach silence.
+        let levels = snapshot.levels;
+        let due = match self.levels {
+            None => levels != Default::default(),
+            Some((sent, at)) => {
+                sent != levels
+                    && (now_ms - at >= PLAYING_INTERVAL_MS || levels == Default::default())
+            }
+        };
+        if due {
+            self.levels = Some((levels, now_ms));
+            events.push(EngineEvent::Levels(levels));
         }
         let key = preview_key(&preview);
         let due = match &self.preview {

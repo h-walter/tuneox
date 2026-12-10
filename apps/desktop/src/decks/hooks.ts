@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { applyEngineMixer, applyPlayerSettings } from "./actions";
-import { commands, onDeckEvent, onMixerEvent, onPreviewEvent, onSaveFailed } from "./commands";
+import { commands, onDeckEvent, onLevelsEvent, onMixerEvent, onPreviewEvent, onSaveFailed, type Levels } from "./commands";
 import { saveFailedMessage } from "./errors";
 import { preview } from "./preview";
 import { settings, type Settings } from "./settings";
@@ -20,6 +20,30 @@ export function useDeck(deck: DeckId): DeckView {
 const subscribeMixer = (listener: () => void) => store.subscribeMixer(listener);
 export function useMixer(): MixerState {
   return useSyncExternalStore(subscribeMixer, () => store.mixer);
+}
+
+const SILENT: Levels = { channels: [0, 0], master: [0, 0], limiter_db: 0 };
+let levels = SILENT;
+const levelListeners = new Set<() => void>();
+let stopLevels: Promise<() => void> | null = null;
+/** Meter levels from the engine, listened for while a meter is on screen. */
+function subscribeLevels(listener: () => void) {
+  levelListeners.add(listener);
+  stopLevels ??= onLevelsEvent((l) => {
+    levels = l;
+    for (const f of levelListeners) f();
+  });
+  return () => {
+    levelListeners.delete(listener);
+    if (levelListeners.size === 0 && stopLevels) {
+      stopLevels.then((stop) => stop());
+      stopLevels = null;
+      levels = SILENT;
+    }
+  };
+}
+export function useLevels(): Levels {
+  return useSyncExternalStore(subscribeLevels, () => levels);
 }
 
 const subscribeSettings = (listener: () => void) => settings.subscribe(listener);

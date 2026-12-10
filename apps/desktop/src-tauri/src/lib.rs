@@ -227,6 +227,7 @@ fn forward_events(app: &AppHandle, engine: &Engine) {
             EngineEvent::Deck(deck) => app.emit("tuneox://deck", deck),
             EngineEvent::Mixer(mixer) => app.emit("tuneox://mixer", mixer),
             EngineEvent::Preview(preview) => app.emit("tuneox://preview", preview),
+            EngineEvent::Levels(levels) => app.emit("tuneox://levels", levels),
         };
     });
 }

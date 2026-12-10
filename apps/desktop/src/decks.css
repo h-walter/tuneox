@@ -510,6 +510,44 @@
   border-bottom: 1px solid var(--d-line);
 }
 
+.meter {
+  position: relative;
+  align-self: stretch;
+  width: 5px;
+  background: linear-gradient(to top, #3c3 0%, #3c3 70%, #ec3 85%, #e33 100%);
+  border-radius: 1px;
+  overflow: hidden;
+}
+
+/* Covers the unlit part of the meter, from the top. */
+.meter-mask {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  background: #111;
+}
+
+.meter.hot {
+  box-shadow: 0 0 0 1px #e33;
+}
+
+.master-meters {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 28px;
+}
+
+.master-meters .limit {
+  font-size: 9px;
+  color: var(--d-dim, #666);
+}
+
+.master-meters .limit.on {
+  color: #e33;
+}
+
 /* Deck header: info row, overview, function row */
 
 .deck-head {

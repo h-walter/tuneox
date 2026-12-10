@@ -126,6 +126,17 @@ export function onMixerEvent(handler: (mixer: MixerState) => void): Promise<Unli
   return listen<MixerState>("tuneox://mixer", (event) => handler(event.payload));
 }
 
+/** Peak meters (linear, 1 = full scale) and the master limiter's gain reduction in dB. */
+export interface Levels {
+  channels: [number, number];
+  master: [number, number];
+  limiter_db: number;
+}
+
+export function onLevelsEvent(handler: (levels: Levels) => void): Promise<UnlistenFn> {
+  return listen<Levels>("tuneox://levels", (event) => handler(event.payload));
+}
+
 export function onSaveFailed(handler: (failure: SaveFailure) => void): Promise<UnlistenFn> {
   return listen<SaveFailure>("tuneox://save-failed", (event) => handler(event.payload));
 }
