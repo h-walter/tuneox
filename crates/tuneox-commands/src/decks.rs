@@ -2957,7 +2957,9 @@ mod tests {
                 "link_", "dvs_",
             ]
             .iter()
-            .any(|prefix| info.name.starts_with(prefix));
+            .any(|prefix| info.name.starts_with(prefix))
+                // LINK EXPORT serves players over the network; it isn't Ableton Link.
+                && !info.name.starts_with("link_export_");
             assert_eq!(info.player, player, "{}", info.name);
         }
         for name in [
