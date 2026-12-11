@@ -141,6 +141,7 @@ function Overview({ deck }: { deck: DeckId }) {
 
 /** Loop roll pad sizes, as rekordbox's roll pads. */
 const ROLL_BEATS = [0.25, 0.5, 1, 2];
+const ROLL_LABELS: Record<number, string> = { 0.25: "¼", 0.5: "½" };
 
 function FunctionRow({ deck, state, onGrid }: { deck: DeckId; state: DeckState; onGrid: () => void }) {
   const settings = useSettings();
@@ -248,6 +249,17 @@ function FunctionRow({ deck, state, onGrid }: { deck: DeckId; state: DeckState; 
           ▶▶
         </HoldButton>
       </div>
+      <DeckButton className="txt" disabled={!loaded} title="Tempo reset (F3)" onClick={() => act.tempoReset(deck)}>
+        RST
+      </DeckButton>
+      <DeckButton
+        className="txt q"
+        active={state.quantize}
+        title={`Quantize (Q): snaps to ${settings.quantizeBeats === 1 ? "the beat" : `1/${1 / settings.quantizeBeats} beat`}`}
+        onClick={() => act.toggleQuantize(deck)}
+      >
+        Q
+      </DeckButton>
       <div className="group slip">
         <DeckButton
           className="txt"
@@ -275,21 +287,10 @@ function FunctionRow({ deck, state, onGrid }: { deck: DeckId; state: DeckState; 
             onPress={() => act.loopRoll(deck, beats, "press")}
             onRelease={() => act.loopRoll(deck, beats, "release")}
           >
-            {formatBeats(beats)}
+            {ROLL_LABELS[beats] ?? beats}
           </HoldButton>
         ))}
       </div>
-      <DeckButton className="txt" disabled={!loaded} title="Tempo reset (F3)" onClick={() => act.tempoReset(deck)}>
-        RST
-      </DeckButton>
-      <DeckButton
-        className="txt q"
-        active={state.quantize}
-        title={`Quantize (Q): snaps to ${settings.quantizeBeats === 1 ? "the beat" : `1/${1 / settings.quantizeBeats} beat`}`}
-        onClick={() => act.toggleQuantize(deck)}
-      >
-        Q
-      </DeckButton>
     </div>
   );
 }

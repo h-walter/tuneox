@@ -266,8 +266,10 @@ export class DetailView {
 
     // SLIP: a ghost playhead where the track running underneath has got to.
     if (lane.slip != null && inView(lane.slip, lane.slip)) {
-      ctx.fillStyle = "rgba(255,255,255,0.55)";
-      ctx.fillRect(xAt(lane.slip), top, lw, g.lane);
+      ctx.fillStyle = UI.accent;
+      ctx.globalAlpha = 0.8;
+      ctx.fillRect(xAt(lane.slip) - lw, top, 2 * lw, g.lane);
+      ctx.globalAlpha = 1;
     }
 
     // Current cue: orange triangle on the baseline.

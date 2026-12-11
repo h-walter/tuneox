@@ -5,6 +5,7 @@
 import { api, type TrackDetails } from "../api";
 import { commands } from "./commands";
 import { toBeatGrid, type BeatGrid } from "./grid";
+import type { PhraseData } from "./phrases";
 import type { Beat, WaveformResolution, WaveformStyle } from "./types";
 import { overviewSource, toWaveform, type Waveform } from "./waveform";
 
@@ -12,6 +13,8 @@ export interface TrackData {
   trackId: number;
   details: TrackDetails | null;
   grid: BeatGrid | null;
+  /** rekordbox's phrase analysis; null until loaded or without one. */
+  phrases: PhraseData | null;
   /** `${style}/${resolution}` → waveform, or null when the track has none. */
   waveforms: ReadonlyMap<string, Waveform | null>;
   pending: ReadonlySet<string>;
@@ -64,6 +67,7 @@ class TrackDataCache {
       trackId,
       details: null,
       grid: null,
+      phrases: null,
       waveforms: new Map(),
       pending: new Set(["details", "grid"]),
       error: null,
@@ -78,6 +82,10 @@ class TrackDataCache {
       .beatGrid(trackId)
       .then((r) => this.change(trackId, (e) => ({ grid: r.beats.length ? toBeatGrid(r.beats) : null, pending: without(e.pending, "grid") })))
       .catch(() => this.change(trackId, (e) => ({ pending: without(e.pending, "grid") })));
+    commands
+      .phrases(trackId)
+      .then((phrases) => this.change(trackId, () => ({ phrases: phrases.phrases.length ? phrases : null })))
+      .catch(() => {});
     this.emit();
     return entry;
   }

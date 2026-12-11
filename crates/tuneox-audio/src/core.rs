@@ -347,9 +347,8 @@ impl Core {
             }
             let rate = self.device_rate;
             let (voices, preview) = self.voice_buffers.split_at_mut(2 * DECKS);
-            for (deck, pair) in self.decks.iter_mut().zip(voices.chunks_exact_mut(2)) {
-                let (l, r) = pair.split_at_mut(1);
-                deck.render(&mut l[0][..n], &mut r[0][..n], rate);
+            for (deck, [l, r]) in self.decks.iter_mut().zip(voices.as_chunks_mut::<2>().0) {
+                deck.render(&mut l[..n], &mut r[..n], rate);
             }
             let (lp, rp) = preview.split_at_mut(1);
             let (lp, rp) = (&mut lp[0][..n], &mut rp[0][..n]);

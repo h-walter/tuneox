@@ -6,6 +6,8 @@ import { positionAt, tempoFactor } from "../clock";
 import { hotCues, memoryCues, type ShownCue } from "../cues";
 import { settings, ZOOM_SPANS } from "../settings";
 import { store } from "../store";
+import type { BeatGrid } from "../grid";
+import { phraseSpans, type PhraseData, type PhraseSpan } from "../phrases";
 import { trackData } from "../trackData";
 import { DECKS, shownDecks, type DeckId, type DeckState } from "../types";
 import { DetailView, type LaneInput } from "./detail";
@@ -120,6 +122,19 @@ class Animator {
     if (!this.raf) this.raf = requestAnimationFrame(this.tick);
   }
 
+  /** Phrase spans per track, rebuilt when its phrases or grid change. */
+  private phraseCache = new Map<number, { phrases: PhraseData | null; grid: BeatGrid | null; spans: PhraseSpan[] }>();
+  private phrasesFor(trackId: number | null): PhraseSpan[] {
+    const entry = trackData.peek(trackId);
+    if (trackId == null || !entry) return [];
+    const cached = this.phraseCache.get(trackId);
+    if (cached && cached.phrases === entry.phrases && cached.grid === entry.grid) return cached.spans;
+    const spans = phraseSpans(entry.phrases, entry.grid);
+    if (this.phraseCache.size > 16) this.phraseCache.clear();
+    this.phraseCache.set(trackId, { phrases: entry.phrases, grid: entry.grid, spans });
+    return spans;
+  }
+
   private cuesFor(deck: DeckId): CueCache {
     const cache = this.cues[deck - 1];
     const state = store.view(deck).state;
@@ -201,6 +216,7 @@ class Animator {
             style: resolved?.style ?? s.style,
             hotCues: cues.hot,
             memoryCues: cues.memory,
+            phrases: this.phrasesFor(view.track_id),
           }) || drew;
       }
       const time = this.times[deck - 1];

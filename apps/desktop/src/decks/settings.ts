@@ -32,7 +32,7 @@ export interface Settings {
   jump: PerDeck<JumpSizeId>;
   loopBeats: PerDeck<number>;
   timeMode: PerDeck<TimeMode>;
-  cueTab: PerDeck<"hot" | "memory">;
+  cueTab: PerDeck<"hot" | "memory" | "info">;
   /** rekordbox's 4-deck layout. */
   fourDecks: boolean;
   mixerOpen: boolean;
@@ -107,7 +107,7 @@ function valid(s: Settings): Settings {
     jump: pair(s.jump, (v) => jumpIds.includes(v as JumpSizeId), defaults.jump),
     loopBeats: pair(s.loopBeats, (v) => LOOP_SIZES.includes(v as number), defaults.loopBeats),
     timeMode: pair(s.timeMode, (v) => v === "remaining" || v === "elapsed", defaults.timeMode),
-    cueTab: pair(s.cueTab, (v) => v === "hot" || v === "memory", defaults.cueTab),
+    cueTab: pair(s.cueTab, (v) => v === "hot" || v === "memory" || v === "info", defaults.cueTab),
     mixerOpen: s.mixerOpen === true,
     decksVisible: s.decksVisible !== false,
     quantizeBeats: QUANTIZE_VALUES.includes(s.quantizeBeats) ? s.quantizeBeats : 1,

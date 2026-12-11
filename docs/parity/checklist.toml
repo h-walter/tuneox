@@ -827,6 +827,9 @@ feature = "Loop roll / slip loop"
 rekordbox = "Pad mode: Beat Loop / roll"
 priority = "P2"
 commands = ["deck_loop_roll"]
+ui = ["Loop roll: loops while held, then playback picks up where the track would have been"]
+tests = ["loop_roll_loops_while_held_then_picks_up_where_the_track_got_to"]
+notes = "deck_loop_roll press/release: a 1/64–512-beat loop from the beat just played (quantized) while the track runs on underneath; another size while held keeps the start; release picks up where the track would have been. Rolls slip whatever SLIP says and don't replace the RELOOP loop. With SLIP on, an ordinary beat loop slips too (exit picks up underneath). Deck header: roll pads ¼ ½ 1 2 (hold)."
 
 [[item]]
 id = "C12"
@@ -905,7 +908,11 @@ area = "Decks"
 feature = "Slip mode, reverse, brake/spin-back"
 rekordbox = "SLIP, REV"
 priority = "P2"
-commands = ["deck_slip", "deck_reverse"]
+commands = ["deck_slip", "deck_reverse", "deck_brake"]
+ui = ["SLIP: reverse, scratching, pausing and loops leave the track running underneath; playback picks up there", "REV: play backwards", "Brake to a stop, like a turntable switched off (⌥-click: spin back)"]
+tests = ["reverse_plays_backwards_and_slip_picks_up_where_the_track_got_to", "brake_and_spin_back_slow_the_deck_to_a_stop"]
+bun_tests = ["a reversed deck runs backwards, round its loop from loop-in to the end"]
+notes = "SLIP keeps a shadow playhead running under reverse, scratching (deck_scrub), pause and beat loops; when the move ends playback jumps to it (slip_position_us in the deck state; a blue ghost playhead on the waveform). REV plays backwards (stops at 0:00, loops wrap backwards; key lock is bypassed while reversed). deck_brake slows a playing deck to a stop over `seconds` (default 1) or spins it back at 3× (⌥-click BRAKE); PLAY during it carries on. The deck's reported rate is signed, so the UI extrapolates reverse too. Not done: slip hot cues (rekordbox's momentary hot cue under SLIP)."
 
 [[item]]
 id = "D08"
@@ -914,6 +921,8 @@ feature = "Four decks"
 rekordbox = "4-deck layouts"
 priority = "P2"
 tests = ["four_decks_play_independently"]
+ui = ["4 decks: decks C and D above and below A and B"]
+notes = "The engine runs four decks (DECKS = 4): own voices, channels (fader, EQ, kills, auto gain), sync across all four (master hands over to a playing deck), cues shared by every deck holding the track; decks 1 and 3 are on the crossfader's A side, 2 and 4 on B. Commands take deck 1–4; key sync matches the master, else a playing deck. Desktop: the 4D button switches to a 4-deck layout: lanes C, A, B, D stacked (A and B still face each other), compact headers, C and D's operation and mixer controls beside A and B's, four cue panels; drops and clicks find the right lane. Keyboard shortcuts still drive decks A and B only."
 
 [[item]]
 id = "D09"
@@ -922,6 +931,11 @@ feature = "Deck info: phrase bars, vocal marks, artwork, key/BPM display, INFO t
 rekordbox = "ViewLayoutPhrasesComponent, ViewLayoutVocalComponent, WidgetArtwork"
 priority = "P2"
 grep = [{ path = "apps/desktop/src", pattern = "(?i)phrase" }]
+commands = ["get_phrases"]
+ui = ["INFO"]
+tests = ["phrases_read_plain_and_masked"]
+bun_tests = ["phrase spans follow the beat grid, the last to the end beat"]
+notes = "get_phrases reads rekordbox's phrase analysis (PSSI in ANLZ0000.EXT; exported sticks' masked copies too) as phrases by beat with the mood (high/mid/low) naming them Intro/Up/Down/Chorus/Verse 1–6/Bridge/Outro. Overview: coloured phrase bars along the bottom. Cue panel INFO tab: artwork, BPM, key (with shift), album, genre, label, year, mood, and the phrase list (click to jump). Checked on the real library: 162 of 318 tracks have phrases; a TUNEOXTEST stick's masked copy decodes. Not done: vocal marks (rekordbox's vocal detection format isn't read); TuneOx's own analysis doesn't find phrases."
 
 [[item]]
 id = "D10"
