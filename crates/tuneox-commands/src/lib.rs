@@ -28,6 +28,7 @@ mod history;
 pub mod host;
 mod import_rekordbox;
 mod library;
+pub mod midi;
 mod missing;
 mod my_tags;
 mod player_settings;
@@ -134,6 +135,7 @@ pub use library::{
     LibrarySummaryOutput, ListPlaylists, ListPlaylistsOutput, ListTracks, ListTracksInput,
     ListTracksOutput, NoInput, SearchTracks, SearchTracksInput, SearchTracksOutput,
 };
+pub use midi::{ListMidiDevices, LoadControllerMapping, MidiLearn};
 pub use missing::{AutoRelocate, ListMissingFiles, RelocateTracks};
 pub use my_tags::{
     CreateMyTag, CreateMyTagInput, CreateMyTagOutput, DeleteMyTag, GetMyTagTracks,
@@ -518,6 +520,9 @@ registry![
     AutomixStart,
     AutomixStop,
     AutomixSet,
+    ListMidiDevices,
+    LoadControllerMapping,
+    MidiLearn,
     RelatedTracks,
     SaveRelatedTracksRule,
     ListMissingFiles,

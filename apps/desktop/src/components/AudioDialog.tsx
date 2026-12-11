@@ -3,7 +3,7 @@
 // default output until it's back.
 
 import { useCallback, useEffect, useState } from "react";
-import { api, type AudioDevices, type OutputChoice, type OutputRouting } from "../api";
+import { api, run, type AudioDevices, type OutputChoice, type OutputRouting } from "../api";
 
 const BUFFERS = [64, 128, 256, 512, 1024, 2048];
 const DEFAULT_ROUTING: OutputRouting = { mode: "internal", master: 1, phones: null, split_cue: false, booth: null };
@@ -101,6 +101,7 @@ export function AudioDialog({ onClose }: { onClose: () => void }) {
             />
           </>
         )}
+        <Midi />
         {problem && <p className="edit-problem">{problem}</p>}
         <div className="dialog-buttons">
           <button className="primary" onClick={onClose}>
@@ -167,6 +168,80 @@ function Routing({
           {pair("Booth", routing.booth, (booth) => set({ booth }), "None")}
         </>
       )}
+    </>
+  );
+}
+
+interface MidiDevices {
+  inputs: string[];
+  rekordbox_mappings: string[];
+  host: {
+    connected: string[];
+    mapping: string | null;
+    bindings: number;
+    learned: { function: string; deck: number }[];
+    learning: { function: string; deck: number } | null;
+  } | null;
+}
+
+const LEARNABLE = ["PlayPause", "Cue", "Sync", "HeadphoneCue", "LoopIn", "LoopOut", "ReloopExit", "ChannelFader", "TempoSlider", "EQHigh", "EQMid", "EQLow", "CrossFader", "MasterLevel"];
+
+/** MIDI controllers: which rekordbox mapping to use, and MIDI Learn. */
+function Midi() {
+  const [devices, setDevices] = useState<MidiDevices | null>(null);
+  const [learn, setLearn] = useState({ function: "PlayPause", deck: 1 });
+  const [problem, setProblem] = useState<string | null>(null);
+  const refresh = useCallback(() => run<MidiDevices>("list_midi_devices").then(setDevices, (e) => setProblem(String(e))), []);
+  useEffect(() => {
+    refresh();
+    const timer = setInterval(refresh, 1000);
+    return () => clearInterval(timer);
+  }, [refresh]);
+  const call = (name: string, input: object) => run(name, input).then(refresh, (e) => setProblem(String(e)));
+  if (!devices) return null;
+  const host = devices.host;
+  return (
+    <>
+      <h3>MIDI controllers</h3>
+      <p className="muted">{host?.connected.length ? `Connected: ${host.connected.join(", ")}` : "No MIDI controller connected."}</p>
+      <label className="dialog-field">
+        <span>Controller mapping</span>
+        <select
+          title="rekordbox MIDI mapping for the controller"
+          value={host?.mapping ?? ""}
+          onChange={(e) => e.target.value && call("load_controller_mapping", { mapping: e.target.value })}
+        >
+          <option value="">None</option>
+          {devices.rekordbox_mappings.map((m) => (
+            <option key={m} value={m}>
+              {m}
+            </option>
+          ))}
+        </select>
+      </label>
+      {devices.rekordbox_mappings.length === 0 && <p className="muted">Install rekordbox to use its controller mappings.</p>}
+      <div className="dialog-field">
+        <span>MIDI Learn</span>
+        <select value={learn.function} onChange={(e) => setLearn({ ...learn, function: e.target.value })}>
+          {LEARNABLE.map((f) => (
+            <option key={f}>{f}</option>
+          ))}
+        </select>
+        <select value={learn.deck} onChange={(e) => setLearn({ ...learn, deck: Number(e.target.value) })}>
+          <option value={1}>Deck 1</option>
+          <option value={2}>Deck 2</option>
+        </select>
+        <button
+          title="Learn: move a control on the controller next"
+          onClick={() => call("midi_learn", host?.learning ? {} : learn)}
+        >
+          {host?.learning ? "Waiting… (cancel)" : "Learn"}
+        </button>
+        {!!host?.learned.length && (
+          <button onClick={() => call("midi_learn", { clear: true })}>Forget {host.learned.length} learned</button>
+        )}
+      </div>
+      {problem && <p className="edit-problem">{problem}</p>}
     </>
   );
 }

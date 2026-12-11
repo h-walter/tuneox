@@ -2557,6 +2557,78 @@ mod tests {
     }
 
     #[test]
+    fn midi_controls_drive_the_decks_and_mixer() {
+        use crate::midi::{MidiHost, parse_rekordbox_csv};
+        let mut f = fixture();
+        let track = f.track;
+        let ctx = &mut f.ctx;
+        run(ctx, "deck_load", json!({ "deck": 1, "track_id": track }));
+        f.engine
+            .wait_until_loaded(1, Duration::from_secs(10))
+            .unwrap();
+        let ctx = &mut f.ctx;
+        let status = run(ctx, "player_status", json!({}));
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let log = sent.clone();
+        let host = MidiHost::offline(move |name, input| {
+            log.lock().unwrap().push((name.to_string(), input));
+            None
+        });
+        host.set_mapping(
+            parse_rekordbox_csv(
+                "PlayPause,PlayPause,Button,900B,0,1,,,900B,0,1,,,,\n\
+                 Sync,Sync,Button,9058,0,1,,,9058,0,1,,,,\n\
+                 TempoSlider,TempoSlider,KnobSliderHiRes,B000,0,1,,,,,,,,,\n\
+                 ChannelFader,ChannelFader,KnobSliderHiRes,B013,0,1,,,,,,,,,\n\
+                 EQLow,EQLow,KnobSliderHiRes,B00F,0,1,,,,,,,,,\n\
+                 PAD3_HotCue,PAD3_PadMode1,Pad,9002,7,9,,,9002,7,9,,,,\n\
+                 PAD4_BeatLoop,PAD4_PadMode4,Pad,9063,7,9,,,9063,7,9,,,,\n\
+                 HeadphoneCue,HeadphoneCue,Button,9054,0,1,,,9054,0,1,,,,\n\
+                 JogPitchBend,JogPitchBend,JogRotate,B021,0,1,,,,,,,,,\n",
+            ),
+            status,
+        );
+        for message in [
+            [0x90, 0x0B, 0x7F],
+            [0x90, 0x58, 0x7F],
+            [0xB0, 0x00, 0x60],
+            [0xB0, 0x13, 0x40],
+            [0xB0, 0x0F, 0x00],
+            [0x97, 0x02, 0x7F],
+            [0x97, 0x02, 0x00],
+            [0x97, 0x63, 0x7F],
+            [0x90, 0x54, 0x7F],
+            [0xB0, 0x21, 0x3E],
+        ] {
+            host.handle(&message);
+        }
+        let sent = sent.lock().unwrap().clone();
+        assert_eq!(sent.len(), 10, "{sent:?}");
+        // Every command a control makes is one the player runs.
+        let ctx = &mut f.ctx;
+        for (name, input) in sent {
+            run(ctx, &name, input);
+        }
+        let status = run(ctx, "player_status", json!({}));
+        let deck = &status["decks"][0];
+        assert_eq!(deck["playing"], true);
+        assert!(deck["tempo_percent"].as_f64().unwrap() > 0.0);
+        let slots: Vec<_> = deck["hot_cues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["slot"].as_u64())
+            .collect();
+        assert!(slots.contains(&Some(2)), "PAD3 set hot cue C: {slots:?}");
+        assert_eq!(deck["loop"]["beats"], 2.0);
+        assert_eq!(deck["pitch_bend"], "back");
+        let ch = &status["mixer"]["channels"][0];
+        assert_eq!(ch["cue"], true);
+        assert!((ch["volume"].as_f64().unwrap() - 0.504).abs() < 0.01);
+        assert!(ch["eq_low"].as_f64().unwrap() < -60.0);
+    }
+
+    #[test]
     fn deck_commands_are_playback_commands() {
         let catalog = catalog();
         let effect = |name: &str| catalog.iter().find(|c| c.name == name).unwrap().effect;

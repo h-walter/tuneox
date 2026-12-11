@@ -1214,6 +1214,9 @@ feature = "MIDI input/output with mappings; read rekordbox .midi.csv mappings fr
 rekordbox = "Resources/MidiMappings/*.midi.csv (71 devices)"
 priority = "P2"
 commands = ["list_midi_devices", "load_controller_mapping"]
+ui = ["rekordbox MIDI mapping for the controller"]
+tests = ["reads_rekordbox_mappings_one_binding_per_deck", "reads_an_installed_rekordbox_mapping", "controls_run_commands", "midi_controls_drive_the_decks_and_mixer"]
+notes = "A MIDI host (midir/CoreMIDI) in the app listens to every connected input, rescans every 2 s, and turns controls into the same player commands the window runs. rekordbox's .midi.csv mappings are read at runtime from an installed rekordbox (nothing of Pioneer's is shipped) or from any path; a known controller gets its mapping when plugged in, and the choice is kept in midi.json next to the library. Mapped: play/pause, cue, sync, master, loop in/out/reloop-exit/half/double/4-beat, jump to start, headphone cue, Beat FX on/level, Release FX (echo out), pads (hot cue set/delete with SHIFT, beat loop, beat jump, sampler), tempo (14-bit, per the deck's range), channel faders, crossfader, EQ (centre 0, −26 dB / kill, +6 dB), colour FX, headphone mix/level, master level, jog bend and search. LEDs for play, cue, sync, headphone cue and hot cue pads follow the decks. Not yet: scratching on the jog platter, 4-deck mappings, pad modes other than these, controller-side mixer modes, the mappings' option column (priorities, blink)."
 manual = ["DDJ-400 (or FLX4): pads, jogs, mixer and LEDs work for a full mix"]
 
 [[item]]
@@ -1223,6 +1226,10 @@ feature = "MIDI Learn and mapping editor"
 rekordbox = "MIDI Learn (paid)"
 priority = "P2"
 commands = ["midi_learn"]
+ui = ["Learn: move a control on the controller next"]
+tests = ["midi_learn_binds_the_next_control_moved"]
+notes = "midi_learn {function, deck} binds the next control moved on any controller to a rekordbox function name, winning over the mapping's binding; learned bindings are kept in midi.json; clear forgets them. In the app: MIDI Learn in the audio dialog. Not yet: a full mapping editor (list, edit and delete single bindings, 14-bit learn, SHIFT layers)."
+manual = ["Learn PlayPause on a spare button, press it: deck 1 plays; quit and relaunch: it still works"]
 
 [[item]]
 id = "H03"
