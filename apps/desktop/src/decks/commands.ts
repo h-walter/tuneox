@@ -1,7 +1,7 @@
 // Typed deck, mixer and waveform commands (spec part C) and the engine's
 // events. Everything goes through `run_command`, like the rest of the UI.
 
-import type { PhraseData } from "./phrases";
+import type { PhraseData, VocalRegion } from "./phrases";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { run } from "../api";
 import type { SaveFailure } from "./errors";
@@ -71,6 +71,10 @@ export const commands = {
   recordStart: () => run<Recording>("record_start", {}),
   recordStop: () => run<Recording>("record_stop"),
   recordStatus: () => run<Recording | null>("record_status"),
+  linkEnable: (on: boolean) => run<LinkStatus>("link_enable", { on }),
+  linkStatus: () => run<LinkStatus>("link_status"),
+  dvsEnable: (input: DvsEnableInput) => run<DvsCalibration>("dvs_enable", input),
+  dvsCalibrate: () => run<DvsCalibration>("dvs_calibrate"),
   fxRelease: (deck: DeckId, fx: "vinyl_brake" | "backspin" | "echo_out") => run<DeckState>("fx_release", { deck, fx }),
   load: (d: DeckId, trackId: number) => run<DeckState>("deck_load", { deck: d, track_id: trackId }),
   play: deck("deck_play"),
@@ -111,6 +115,7 @@ export const commands = {
   keyShift: (d: DeckId, semitones: number) => run<DeckState>("deck_key_shift", { deck: d, semitones }),
   keySync: (d: DeckId) => run<{ deck: DeckState }>("deck_key_sync", { deck: d }).then((r) => r.deck),
   phrases: (trackId: number) => run<PhraseData>("get_phrases", { track_id: trackId }),
+  vocals: (trackId: number) => run<{ regions: VocalRegion[] }>("get_vocal_regions", { track_id: trackId }),
   slip: (d: DeckId, on: boolean) => run<DeckState>("deck_slip", { deck: d, on }),
   reverse: (d: DeckId, on: boolean) => run<DeckState>("deck_reverse", { deck: d, on }),
   brake: (d: DeckId, spin_back: boolean) => run<DeckState>("deck_brake", { deck: d, spin_back }),
@@ -162,6 +167,45 @@ export interface Levels {
 }
 
 /** A recording of the master, finished or going. */
+/** Ableton Link: the session TuneOx's master tempo shares. */
+export interface LinkStatus {
+  enabled: boolean;
+  peers: number;
+  tempo_bpm: number | null;
+  beat: number | null;
+  phase: number | null;
+  quantum: number;
+  phase_error_beats: number | null;
+}
+
+export type DvsMode = "internal" | "relative" | "absolute";
+export type Timecode = "serato_2a" | "serato_2b" | "serato_cd" | "traktor_a" | "traktor_b" | "pioneer_a" | "pioneer_b";
+
+export interface DvsEnableInput {
+  deck: number;
+  mode: DvsMode;
+  timecode?: Timecode;
+  input?: number;
+  device?: string;
+}
+
+export interface DvsReading {
+  pitch: number;
+  position_secs: number | null;
+  level_db: number;
+  phase_degrees: number;
+  quality: number;
+}
+
+/** DVS routing, each deck's mode and timecode reading, and the audio inputs. */
+export interface DvsCalibration {
+  config: { device: string | null; decks: { deck: number; mode: DvsMode; timecode: Timecode; input: number }[] };
+  device: string | null;
+  sample_rate: number | null;
+  decks: { deck: number; mode: DvsMode; reading: DvsReading }[];
+  input_devices?: { name: string; inputs: number }[];
+}
+
 export interface Recording {
   path: string;
   seconds: number;

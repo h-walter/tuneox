@@ -3,7 +3,8 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { OutputInfo } from "./decks/types";
+import type { Beat, OutputInfo } from "./decks/types";
+import type { EditSegment } from "./edit/model";
 
 export type TrackColor =
   | "pink"
@@ -55,6 +56,17 @@ export interface Playlist {
   kind: PlaylistKind;
   position: number;
   track_count: number;
+  /** Icon colour, rekordbox's palette: 1 pink … 8 purple; absent for none. */
+  color?: number;
+}
+
+/** EDIT mode: a track's arrangement (`get_track_edit`). */
+export interface TrackEdit {
+  track_id: number;
+  edit: { segments: EditSegment[] };
+  saved: boolean;
+  beats: Beat[];
+  length_us: number;
 }
 
 /** A playlist after a change to its tracks. */
@@ -221,6 +233,20 @@ export interface UsbHistory {
 }
 
 /** A stick's tracks (ids are the stick's own, not library ids), playlists and histories. */
+/** A device library backup (`backup_usb`). */
+export interface UsbBackup {
+  path: string;
+  stick_name: string;
+  stick_id: string | null;
+  /** Seconds since 1970. */
+  created_at: number;
+  device_library: boolean;
+  onelibrary: boolean;
+  audio: boolean;
+  files: number;
+  bytes: number;
+}
+
 export interface UsbLibrary {
   name: string;
   tracks: Track[];
@@ -329,6 +355,23 @@ export const api = {
   /** Copies tracks into ~/Music/TuneOx/Collection and points them at the copies. */
   replaceTrackFile: (trackId: number, path: string) =>
     run<{ path: string }>("replace_track_file", { track_id: trackId, path }),
+  /** rekordbox's Convert File Format: new file beside the original, track repointed. */
+  convertFiles: (trackIds: number[], format: "wav" | "aiff" | "mp3" | "aac") =>
+    run<{ converted: { track_id: number; from: string; path: string }[]; failed: { track_id: number; error: string }[] }>(
+      "convert_files",
+      { track_ids: trackIds, format },
+    ),
+  trackEdit: (trackId: number) => run<TrackEdit>("get_track_edit", { track_id: trackId }),
+  setTrackEdit: (trackId: number, segments: EditSegment[]) =>
+    run<TrackEdit>("set_track_edit", { track_id: trackId, edit: { segments } }),
+  clearTrackEdit: (trackId: number) => run<TrackEdit>("clear_track_edit", { track_id: trackId }),
+  renderEdit: (trackId: number) =>
+    run<{ path: string; duration_secs: number; beats: number; track_id: number | null }>("render_edit", {
+      track_id: trackId,
+    }),
+  /** Split / normalize / import a finished recording, as its settings say. */
+  processRecording: (path: string) =>
+    run<{ files: string[]; track_ids: number[] }>("process_recording", { path }),
   consolidateTracks: (ids?: number[]) =>
     run<{ copied: number[]; already_inside: number; failed: { path: string; error: string }[]; failed_count: number }>(
       "consolidate_tracks",
@@ -340,6 +383,11 @@ export const api = {
   createPlaylist: (name: string, parentId: number | null, folder: boolean) =>
     run<Playlist>("create_playlist", { name, parent_id: parentId, folder }),
   renamePlaylist: (id: number, name: string) => run<Playlist>("rename_playlist", { id, name }),
+  setPlaylistColor: (id: number, color: number | null) => run<Playlist>("set_playlist_color", { id, color }),
+  playlistArtwork: (id: number) =>
+    run<{ track_id: number | null; media_type: string | null; data_base64: string | null }>("get_playlist_artwork", {
+      id,
+    }),
   createSmartPlaylist: (name: string, parentId: number | null, rules: SmartRules) =>
     run<Playlist>("create_smart_playlist", { name, parent_id: parentId, rules }),
   updateSmartPlaylist: (id: number, rules: SmartRules) => run<Playlist>("update_smart_playlist", { id, rules }),
@@ -378,6 +426,10 @@ export const api = {
   exportRekordboxXml: (path: string) =>
     run<{ tracks: number; playlists: number; cues: number; beat_grids: number }>("export_rekordbox_xml", { path }),
   devices: () => run<{ devices: Device[] }>("list_devices").then((r) => r.devices),
+  backupUsb: (path: string) => run<UsbBackup>("backup_usb", { path }),
+  usbBackups: () => run<{ backups: UsbBackup[] }>("list_usb_backups").then((r) => r.backups),
+  restoreUsb: (backup: string, path: string, force: boolean) =>
+    run<{ files: number; bytes: number }>("restore_usb", { backup, path, force }),
   usbLibrary: (path: string) => run<UsbLibrary>("read_usb_library", { path }),
   /** Adds stick tracks to the library (audio stays on the stick); returns library ids. */
   importUsbTracks: (path: string, trackIds: number[]) =>
@@ -434,6 +486,31 @@ export const api = {
       replace_existing: replaceExisting,
       newer_players: newerPlayers,
     }),
+};
+
+/** A device on the PRO DJ LINK network (`link_export_status`). */
+export interface LinkPlayer {
+  number: number;
+  name: string;
+  ip: string;
+  kind: "player" | "mixer" | "computer" | "other";
+}
+
+export interface LinkExportStatus {
+  running: boolean;
+  interface: string | null;
+  ip: string | null;
+  device_number: number | null;
+  players: LinkPlayer[];
+  interfaces: { name: string; ip: string }[];
+  warnings: string[];
+}
+
+export const linkExport = {
+  start: (iface: string | null) =>
+    run<LinkExportStatus>("link_export_start", iface ? { interface: iface } : {}),
+  stop: () => run<LinkExportStatus>("link_export_stop"),
+  status: () => run<LinkExportStatus>("link_export_status"),
 };
 
 export function onProgress(

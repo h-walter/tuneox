@@ -4,7 +4,9 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { api, run, type AudioDevices, type OutputChoice, type OutputRouting } from "../api";
+import { commands, type DvsCalibration, type DvsEnableInput, type DvsMode, type Timecode } from "../decks/commands";
 
+const TIMECODES: Timecode[] = ["serato_2a", "serato_2b", "serato_cd", "traktor_a", "traktor_b", "pioneer_a", "pioneer_b"];
 const BUFFERS = [64, 128, 256, 512, 1024, 2048];
 const DEFAULT_ROUTING: OutputRouting = { mode: "internal", master: 1, phones: null, split_cue: false, booth: null };
 /** Output pairs a device with `outputs` outputs has: 1–2, 3–4, … */
@@ -101,6 +103,7 @@ export function AudioDialog({ onClose }: { onClose: () => void }) {
             />
           </>
         )}
+        <Dvs />
         <Midi />
         {problem && <p className="edit-problem">{problem}</p>}
         <div className="dialog-buttons">
@@ -168,6 +171,82 @@ function Routing({
           {pair("Booth", routing.booth, (booth) => set({ booth }), "None")}
         </>
       )}
+    </>
+  );
+}
+
+/** DVS: per deck, the timecode input pair, timecode and mode, with the calibration readout. */
+function Dvs() {
+  const [dvs, setDvs] = useState<DvsCalibration | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const refresh = useCallback(() => commands.dvsCalibrate().then(setDvs, (e) => setProblem(String(e))), []);
+  useEffect(() => {
+    refresh();
+    const timer = setInterval(refresh, 500);
+    return () => clearInterval(timer);
+  }, [refresh]);
+  if (!dvs) return null;
+  const set = (input: DvsEnableInput) =>
+    commands.dvsEnable(input).then(
+      () => {
+        setProblem(null);
+        refresh();
+      },
+      (e) => setProblem(String(e)),
+    );
+  const inputs = dvs.input_devices ?? [];
+  const device = dvs.config.device;
+  const channels = inputs.find((d) => d.name === device)?.inputs ?? inputs[0]?.inputs ?? 2;
+  return (
+    <>
+      <h3>DVS (timecode vinyl and CDs)</h3>
+      <label className="dialog-field">
+        <span>Input device</span>
+        <select value={device ?? ""} onChange={(e) => set({ deck: 1, mode: dvs.decks[0]?.mode ?? "internal", device: e.target.value })}>
+          <option value="">System default</option>
+          {inputs.map((d) => (
+            <option key={d.name} value={d.name}>
+              {d.name} ({d.inputs} inputs)
+            </option>
+          ))}
+        </select>
+      </label>
+      {[1, 2, 3, 4].map((deck) => {
+        const config = dvs.config.decks.find((d) => d.deck === deck);
+        const state = dvs.decks.find((d) => d.deck === deck);
+        const mode = state?.mode ?? "internal";
+        const r = state?.reading;
+        return (
+          <div className="dialog-field" key={deck}>
+            <span>Deck {deck}</span>
+            <select value={mode} title="INT: the deck plays by itself. REL: speed from the record. ABS: speed and position." onChange={(e) => set({ deck, mode: e.target.value as DvsMode })}>
+              <option value="internal">INT</option>
+              <option value="relative">REL</option>
+              <option value="absolute">ABS</option>
+            </select>
+            <select value={config?.timecode ?? "serato_2a"} title="Timecode" onChange={(e) => set({ deck, mode, timecode: e.target.value as Timecode })}>
+              {TIMECODES.map((t) => (
+                <option key={t} value={t}>
+                  {t.replace("_", " ")}
+                </option>
+              ))}
+            </select>
+            <select value={config?.input ?? 2 * deck - 1} title="Input pair" onChange={(e) => set({ deck, mode, input: Number(e.target.value) })}>
+              {pairs(Math.max(channels, 2 * deck)).map((p) => (
+                <option key={p} value={p}>
+                  Inputs {p}–{p + 1}
+                </option>
+              ))}
+            </select>
+            {mode !== "internal" && r && (
+              <span className="muted" title="Level (about −20 to −6 dB is good) · phase between channels (90° is right) · bits read correctly · speed">
+                {r.level_db.toFixed(0)} dB · {r.phase_degrees.toFixed(0)}° · {r.quality.toFixed(0)}% · ×{r.pitch.toFixed(2)}
+              </span>
+            )}
+          </div>
+        );
+      })}
+      {problem && <p className="edit-problem">{problem}</p>}
     </>
   );
 }

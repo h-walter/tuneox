@@ -2,7 +2,7 @@
 //! loop) in some track, that a deck's pads can call up (rekordbox's Hot Cue
 //! Bank List).
 
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 use tuneox_core::TrackId;
 
 use crate::{Error, Library, Result};
@@ -119,9 +119,88 @@ impl Library {
         Ok(())
     }
 
+    /// Writes a bank list imported from rekordbox (`source_id` is its
+    /// `djmdHotCueBanklist.ID`): the one imported before is renamed and its
+    /// pads replaced, else a new one is made. Pads past P are dropped.
+    pub fn import_hot_cue_bank(
+        &self,
+        source_id: &str,
+        name: &str,
+        pads: &[BankCue],
+    ) -> Result<i64> {
+        let existing: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT id FROM hot_cue_bank WHERE source_id = ?1",
+                [source_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let id = match existing {
+            Some(id) => {
+                self.conn.execute(
+                    "UPDATE hot_cue_bank SET name = ?2 WHERE id = ?1",
+                    params![id, name],
+                )?;
+                self.conn
+                    .execute("DELETE FROM hot_cue_bank_cue WHERE bank_id = ?1", [id])?;
+                id
+            }
+            None => {
+                let id = self.create_hot_cue_bank(name)?;
+                self.conn.execute(
+                    "UPDATE hot_cue_bank SET source_id = ?2 WHERE id = ?1",
+                    params![id, source_id],
+                )?;
+                id
+            }
+        };
+        for pad in pads.iter().filter(|p| p.slot < BANK_PADS) {
+            self.set_hot_cue_bank_cue(id, Some(pad.slot), pad.clone())?;
+        }
+        Ok(id)
+    }
+
     pub fn delete_hot_cue_bank(&self, bank: i64) -> Result<()> {
         self.conn
             .execute("DELETE FROM hot_cue_bank WHERE id = ?1", [bank])?;
         Ok(())
+    }
+}
+
+impl Library {
+    /// Saves a sampler sequencer pattern (JSON) under `name`, replacing one
+    /// of that name. Returns its id.
+    pub fn save_sequencer_pattern(&self, name: &str, pattern: &str) -> Result<i64> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(Error::InvalidEdit("a pattern needs a name".into()));
+        }
+        Ok(self.conn.query_row(
+            "INSERT INTO sequencer_pattern (name, pattern) VALUES (?1, ?2)
+             ON CONFLICT (name) DO UPDATE SET pattern = excluded.pattern
+             RETURNING id",
+            params![name, pattern],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// Saved sequencer patterns: id, name and pattern (JSON), by name.
+    pub fn sequencer_patterns(&self) -> Result<Vec<(i64, String, String)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, name, pattern FROM sequencer_pattern ORDER BY name COLLATE NOCASE",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn delete_sequencer_pattern(&self, id: i64) -> Result<()> {
+        match self
+            .conn
+            .execute("DELETE FROM sequencer_pattern WHERE id = ?1", [id])?
+        {
+            0 => Err(Error::InvalidEdit(format!("no sequencer pattern {id}"))),
+            _ => Ok(()),
+        }
     }
 }

@@ -42,6 +42,7 @@ import {
   type View,
 } from "./components/Sidebar";
 import { TrackTable } from "./components/TrackTable";
+import { Explorer } from "./components/Explorer";
 import { TrackDetail } from "./components/TrackDetail";
 import { DualPlayer } from "./components/decks/DualPlayer";
 import { ExportDialog } from "./components/ExportDialog";
@@ -50,6 +51,7 @@ import { AiPanel } from "./components/AiPanel";
 import { ReviewDialog } from "./components/ReviewDialog";
 import { MissingFilesDialog } from "./components/MissingFilesDialog";
 import { DuplicatesDialog } from "./components/DuplicatesDialog";
+import { EditModeDialog } from "./components/EditModeDialog";
 import { SmartPlaylistDialog } from "./components/SmartPlaylistDialog";
 import { Splitter } from "./components/Splitter";
 import { ContextMenu, Dialog, Toasts, type MenuItem } from "./components/decks/Overlays";
@@ -57,7 +59,7 @@ import { toast } from "./decks/toast";
 import { onUndone, pushUndo, undoLast } from "./undo";
 import { forgetThumbnail, refreshThumbnailMarks } from "./decks/thumbnails";
 import { onTracksEdited, trackData, tracksEdited } from "./decks/trackData";
-import { forgetArtwork } from "./components/Artwork";
+import { forgetArtwork, PlaylistArtwork } from "./components/Artwork";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import {
@@ -124,6 +126,8 @@ export default function App() {
   const [lastImport, setLastImport] = useState<ImportReport | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  // EDIT mode open on a track.
+  const [editMode, setEditMode] = useState<{ id: number; title: string } | null>(null);
   /** For the open track menu: how many of the chosen tracks have each My Tag. */
   const [menuTags, setMenuTags] = useState<Map<number, number> | null>(null);
   const [ask, setAsk] = useState<
@@ -405,6 +409,14 @@ export default function App() {
         if (r && old !== undefined) pushUndo(`Renamed to "${name}"`, () => api.renamePlaylist(id, old));
       });
     },
+    setColor: async (ids, color) => {
+      const old = playlists.filter((p) => ids.includes(p.id)).map((p) => [p.id, p.color ?? null] as const);
+      for (const id of ids) if ((await attempt(api.setPlaylistColor(id, color))) === null) break;
+      await afterEdit();
+      pushUndo(color ? "Coloured playlist" : "Cleared playlist colour", async () => {
+        for (const [id, c] of old) await api.setPlaylistColor(id, c);
+      });
+    },
     move: async (ids, target) => {
       const before = playlists.filter((p) => ids.includes(p.id)).sort((x, y) => x.position - y.position);
       try {
@@ -542,6 +554,15 @@ export default function App() {
       const songs = r.home.tracks_added ? `, ${r.home.tracks_added} new songs copied to this Mac` : "";
       const skipped = r.skipped_entries ? ` · ${r.skipped_entries} entries skipped` : "";
       toast(`${name}: ${r.playlists} playlists in ${r.folders + 1} folders${songs}${skipped}`);
+    },
+    backup: async (path) => {
+      const r = await attempt(api.backupUsb(path));
+      if (r) toast(`Backed up ${r.stick_name}: ${r.files} files, ${(r.bytes / 1e6).toFixed(1)} MB`);
+    },
+    backups: () => api.usbBackups(),
+    restore: async (path, backup, force) => {
+      const r = await stickEdit(api.restoreUsb(backup.path, path, force));
+      if (r) toast(`Restored ${backup.stick_name}'s library: ${r.files} files`);
     },
   };
   const addToStick = useCallback(
@@ -1195,6 +1216,8 @@ export default function App() {
           ? "Trash"
           : view.kind === "tag_list"
             ? "Tag List"
+          : view.kind === "explorer"
+            ? "Explorer"
           : view.kind === "history"
             ? (() => {
                 const h = histories.find((x) => x.id === view.id);
@@ -1393,6 +1416,33 @@ export default function App() {
       { label: "Load to Deck B", onSelect: () => loadTrack(2, chosen[0]) },
     ];
     if (chosen.length === 1) items.push({ label: "Replace file…", onSelect: () => replaceFile(chosen[0]) });
+    if (!onDevice) {
+      const convert = async (format: "wav" | "aiff" | "mp3" | "aac") => {
+        toast(`Converting ${chosen.length} track${chosen.length > 1 ? "s" : ""}…`);
+        const r = await attempt(api.convertFiles(chosen, format));
+        if (!r) return;
+        await load();
+        const failed = r.failed.length ? ` · ${r.failed.length} failed: ${r.failed[0].error}` : "";
+        toast(`Converted ${r.converted.length} to ${format.toUpperCase()}; the originals are kept${failed}`, {
+          label: "Undo",
+          run: () => run("undo", {}).then(load, toast),
+        });
+      };
+      items.push({
+        label: `Convert file format${plural}`,
+        onSelect: () => {},
+        submenu: [
+          { label: "WAV", onSelect: () => convert("wav") },
+          { label: "AIFF", onSelect: () => convert("aiff") },
+          { label: "MP3 (320 kbps)", onSelect: () => convert("mp3") },
+          { label: "AAC (256 kbps)", onSelect: () => convert("aac") },
+        ],
+      });
+    }
+    if (chosen.length === 1 && !onDevice) {
+      const t = tracks.get(chosen[0]);
+      items.push({ label: "Edit mode…", onSelect: () => setEditMode({ id: chosen[0], title: t?.title ?? "" }) });
+    }
     if (!onDevice)
       items.push({
         label: "Suggest cues",
@@ -1763,6 +1813,9 @@ export default function App() {
           ) : (
             <>
               <div className="view-title">
+                {view.kind === "playlist" && (
+                  <PlaylistArtwork playlistId={view.id} trackCount={base.length} />
+                )}
                 <h1>{title}</h1>
                 {view.kind === "trash" && (
                   <>
@@ -1795,6 +1848,21 @@ export default function App() {
                   </span>
                 )}
               </div>
+              {view.kind === "explorer" ? (
+                <Explorer
+                  path={view.path}
+                  onOpen={(path) => setView({ kind: "explorer", path })}
+                  onAdd={async (paths) => {
+                    const r = await attempt(api.addFiles(paths));
+                    if (!r) return [];
+                    await load();
+                    toast(`Added ${r.added.length} ${r.added.length === 1 ? "track" : "tracks"}`);
+                    if (r.added.length) analyze();
+                    return r.track_ids;
+                  }}
+                  onLoad={loadToFreeDeck}
+                />
+              ) : (
               <TrackTable
                 items={items}
                 issues={issuesFor}
@@ -1824,6 +1892,7 @@ export default function App() {
                 onRowDoubleClick={loadToFreeDeck}
                 onRowContextMenu={(_trackId, x, y) => setMenu({ x, y })}
               />
+              )}
             </>
           )}
         </main>
@@ -1989,6 +2058,14 @@ export default function App() {
             else setView({ kind: "playlist", id });
           }}
           onClose={() => setSmart(null)}
+        />
+      )}
+      {editMode && (
+        <EditModeDialog
+          trackId={editMode.id}
+          title={editMode.title}
+          onRendered={load}
+          onClose={() => setEditMode(null)}
         />
       )}
       {deduping && (

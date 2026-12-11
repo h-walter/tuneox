@@ -27,6 +27,8 @@ pub struct Analysis {
     pub key: Option<DetectedKey>,
     /// The track's sound as numbers, for finding similar tracks.
     pub embedding: Option<Vec<f32>>,
+    /// Vocal scores per ~46 ms frame (crate::vocal).
+    pub vocal: crate::VocalFrames,
 }
 
 /// Decodes `path` on this thread and analyses it.
@@ -36,6 +38,22 @@ pub fn analyze_file(path: &Path) -> Result<Analysis, String> {
     let n = pcm.decoded_frames();
     let frames = (0..n as i64).map(|i| pcm.frame(i, n));
     Ok(analyze(frames, pcm.sample_rate() as f64))
+}
+
+/// Decodes `path` and scores it for vocals (what [`analyze_file`] also
+/// gives, without the rest).
+pub fn vocal_frames(path: &Path) -> Result<crate::VocalFrames, String> {
+    let pcm = TrackPcm::default();
+    crate::decode::decode(path, &pcm, None)?;
+    let n = pcm.decoded_frames();
+    let rate = pcm.sample_rate() as f64;
+    let mut key = KeyInput::new(rate);
+    for i in 0..n as i64 {
+        let (l, r) = pcm.frame(i, n);
+        key.push((l + r) * 0.5);
+    }
+    let (signal, rate) = key.signal();
+    Ok(crate::vocal::score(signal, rate))
 }
 
 /// Decodes `path` and gives the bass level (RMS below 150 Hz, dB) of each
@@ -111,6 +129,10 @@ pub fn analyze(frames: impl Iterator<Item = (f32, f32)>, rate: f64) -> Analysis 
         waveforms: waveforms(&columns),
         key: key.detect(),
         embedding: tempo::embedding(&envelope),
+        vocal: {
+            let (signal, rate) = key.signal();
+            crate::vocal::score(signal, rate)
+        },
     }
 }
 

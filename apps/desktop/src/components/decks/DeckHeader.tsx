@@ -11,6 +11,8 @@ import { deckLetter, type DeckId, type DeckState } from "../../decks/types";
 import { keyLabel, shiftKey } from "../../model";
 import { busyStickFor, useBusy } from "../../busy";
 import { DeckButton, HoldButton } from "./controls";
+import { commands, type DvsMode } from "../../decks/commands";
+import { toast } from "../../decks/toast";
 
 export function DeckHeader({ deck }: { deck: DeckId }) {
   const { state } = useDeck(deck);
@@ -93,8 +95,33 @@ function InfoRow({ deck, state }: { deck: DeckId; state: DeckState }) {
         <DeckButton className="master-btn" active={state.master} disabled={!loaded} title="Make this deck the sync master" onClick={() => act.setMaster(deck)}>
           MASTER
         </DeckButton>
+        <DvsModeButton deck={deck} />
       </div>
     </div>
+  );
+}
+
+const DVS_LABEL: Record<DvsMode, string> = { internal: "INT", relative: "REL", absolute: "ABS" };
+const DVS_NEXT: Record<DvsMode, DvsMode> = { internal: "relative", relative: "absolute", absolute: "internal" };
+
+/** DVS mode: INT (the deck's own transport), REL or ABS (timecode vinyl/CD). */
+function DvsModeButton({ deck }: { deck: DeckId }) {
+  const [mode, setMode] = useState<DvsMode>("internal");
+  useEffect(() => {
+    commands.dvsCalibrate().then((s) => setMode(s.decks.find((d) => d.deck === deck)?.mode ?? "internal"), () => {});
+  }, [deck]);
+  const next = DVS_NEXT[mode];
+  const choose = () =>
+    commands.dvsEnable({ deck, mode: next }).then((s) => setMode(s.decks.find((d) => d.deck === deck)?.mode ?? "internal"), toast);
+  return (
+    <DeckButton
+      className="dvs-btn"
+      active={mode !== "internal"}
+      title={`DVS: ${mode === "internal" ? "the deck plays by itself" : mode === "relative" ? "timecode sets speed and direction" : "timecode sets speed, direction and position"} · click for ${DVS_LABEL[next]} (inputs and timecode in Audio settings)`}
+      onClick={choose}
+    >
+      {DVS_LABEL[mode]}
+    </DeckButton>
   );
 }
 

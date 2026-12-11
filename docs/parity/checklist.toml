@@ -170,8 +170,9 @@ area = "Import"
 feature = "Import the other 7.3 tables: hot cue bank lists, censor regions, stem cues/sets, sampler slots, tag list, playlist icon colours, sort/category menus"
 rekordbox = "djmdHotCueBanklist/SongHotCueBanklist, djmdActiveCensor, djmdStemCue/StemSet/StemSource, djmdSampler/SongSampler, djmdSongTagList, djmdPlaylistIconColor, djmdSort/djmdCategory"
 priority = "P3"
-tests = ["imports_hot_cue_bank_lists", "imports_censor_regions"]
-notes = "Split from M03 on 2026-12-11: TuneOx has no feature that uses these yet (no hot cue banks, censoring, stems, sampler or tag list), so importing them now would store data nothing reads. The real library has no hot cue banks, censor regions or tag list entries; it has 7 sampler banks with 12 entries and the browser's sort/category menus. Import each with the feature that needs it."
+tests = ["imports_hot_cue_bank_lists", "imports_censor_regions", "imports_the_other_rekordbox_7_tables"]
+notes = "Built 2026-12-11. import_rekordbox now brings in: djmdActiveCensor → censor regions (C12; Info 0 taken as reverse, else mute, unconfirmed; TuneOx-made regions kept); djmdPlaylistIconColor → playlist colours (P04); djmdHotCueBanklist/SongHotCueBanklist → hot cue bank lists (P05's, re-imports update the same list by its rekordbox ID; list_hot_cue_bank_lists/deck_load_hot_cue_bank and the BANK tab use them); djmdSampler/SongSampler → playlists in a Sampler folder (sampler_load takes one; root, All Samples and Capture left out); djmdSongTagList → appended to the Tag List (B07); djmdStemCue → stem cues (S04, mute flags → 0/1 levels); djmdCategory/djmdSort → settings.json rekordboxBrowser (names in order with shown flags; TuneOx's browser has no category/sort menus to apply them to yet). djmdStemSet/StemSource are not imported: they describe rekordbox's own stem files, and TuneOx separates its own. The report counts each. Checked on a copy of this Mac's master.db: 2 sampler lists (12 samples) and both menus imported; it has no censor, bank, tag list, icon colour or stem rows, and no djmdPlaylistIconColor/djmdStem* tables at all (pre-7.3 schema), so those column names come from the 7.3 binary's strings and the importer checks for them (research/rekordbox-masterdb.md)."
+manual = ["Import a rekordbox 7.3 library that uses playlist colours, stem cues, Active Censor, hot cue banks and the Tag List: each shows up in TuneOx"]
 
 [[item]]
 id = "M04"
@@ -320,6 +321,10 @@ feature = "File format conversion (WAV/AIFF/MP3/AAC)"
 rekordbox = "Convert file format (context menu)"
 priority = "P3"
 commands = ["convert_files"]
+ui = ["convert_files"]
+tests = ["converted_tracks_keep_tags_cover_cues_and_playlists", "written_files_decode_back_in_time_and_at_level"]
+notes = "convert_files (track menu → Convert file format): WAV/AIFF 16/24-bit at the source rate, MP3 via LAME (mp3lame-encoder, LGPL, built from source; 320 kbps CBR default, 128–320), AAC via macOS afconvert from a temp WAV (256 kbps default; other OSes get a clear error). Tags and cover are copied with lofty; the new file goes beside the original (or into Collection) under a free name, never in place, and the track is repointed with replace_file so cues/grid/analysis/playlists stay; undo points it back. Encoder delay is dropped from the input (MP3 1105 frames, no Xing frame; AAC 2112), measured: a click decodes back at the same frame (±0) in all four formats, level within 5%. Not done: deleting the original (never offered), mono/multichannel output (always stereo)."
+manual = ["Convert an MP3 and a FLAC to AIFF and to MP3: rekordbox and a CDJ play the new files with cues in the same places", "AAC output plays in Music.app and on a CDJ-3000"]
 
 [[item]]
 id = "L09"
@@ -348,7 +353,11 @@ area = "Collection"
 feature = "Explorer pane: browse the file system and play/import from it"
 rekordbox = "Explorer node in the tree"
 priority = "P3"
-commands = ["list_directory"]
+commands = ["list_directory", "preview_file"]
+ui = ["list_directory", "preview_file"]
+tests = ["explorer_lists_folders_and_audio_and_previews_without_adding"]
+notes = "Built 2026-12-11. list_directory lists a folder's sub-folders and playable audio (MP3, M4A/AAC, FLAC, WAV, AIFF) with basic tags and the collection track if it's already in, skipping hidden files; without a path, the places to start: Music, home and mounted volumes (/Volumes; /media/$USER on Linux; drive letters on Windows). preview_file plays a file in the preview player without adding it. Sidebar: Explorer under the playlists; the main pane browses folders and lists files (▶ preview, Add, Add all, Load/double-click). Loading onto a deck adds the file first (add_files), because a deck's waveform, cues and grid come from the library; the list is its own small table rather than the track table (which works on library tracks)."
+manual = ["Explorer › Music › a folder: files listed with tags; ▶ previews without adding; Load puts it on a deck (and in the collection); Add all adds the folder"]
 
 # ───────────────────────── Metadata ─────────────────────────
 
@@ -530,7 +539,12 @@ area = "Playlists"
 feature = "Playlist icon colours / artwork"
 rekordbox = "djmdPlaylistIconColor; getPlaylistHasArtwork"
 priority = "P3"
-commands = ["set_playlist_color"]
+commands = ["set_playlist_color", "get_playlist_artwork"]
+ui = ["set_playlist_color", "get_playlist_artwork"]
+tests = ["playlist_colours_are_set_listed_and_undone", "imports_the_other_rekordbox_7_tables"]
+bun_tests = ["playlist colours are rekordbox's palette"]
+notes = "Built 2026-12-11. playlist.color (schema 27), rekordbox's 8 icon colours (1 pink … 8 purple, djmdColor's order); list_playlists returns it; set_playlist_color sets or clears it on playlists and folders (undoable; doesn't mark the playlist edited, so re-imports still update it). Sidebar: the icon takes the colour; right-click › Colour. Imported from djmdPlaylistIconColor (M10). Artwork: get_playlist_artwork gives the first of the playlist's first 20 tracks that has artwork (rekordbox shows a playlist's artwork from its tracks; a mosaic wasn't built); shown beside the playlist's title. Not exported to sticks: neither export.pdb's playlist tree nor OneLibrary's playlist table (playlist_id, sequenceNo, name, image_id, attribute, playlist_id_parent) has a colour; OneLibrary's image_id could carry artwork but isn't written."
+manual = ["Right-click a playlist › Colour › Blue: its icon turns blue, survives a restart, ⌘Z clears it", "Open a playlist whose tracks have artwork: the picture shows beside its title"]
 
 [[item]]
 id = "P05"
@@ -541,7 +555,7 @@ priority = "P2"
 commands = ["create_hot_cue_bank_list", "add_to_hot_cue_bank_list", "deck_load_hot_cue_bank"]
 ui = ["New hot cue bank list"]
 tests = ["hot_cue_bank_pads_load_their_track_at_the_cue"]
-notes = "Bank lists live in the library (schema 24): up to 16 pads, each a hot cue or memory cue/loop taken from a track with its colour and name. list_hot_cue_bank_lists, create_hot_cue_bank_list, add_to_hot_cue_bank_list (first free pad or a given one), remove_from_hot_cue_bank_list (a pad, or the list); deck_load_hot_cue_bank loads a pad's track onto a deck parked, paused, on the cue. In the app: the deck cue panel's BANK tab picks or makes a list, adds the loaded track's hot cues, and calls a pad onto that deck. Not exported to sticks or imported from rekordbox yet (M10)."
+notes = "Bank lists live in the library (schema 24): up to 16 pads, each a hot cue or memory cue/loop taken from a track with its colour and name. list_hot_cue_bank_lists, create_hot_cue_bank_list, add_to_hot_cue_bank_list (first free pad or a given one), remove_from_hot_cue_bank_list (a pad, or the list); deck_load_hot_cue_bank loads a pad's track onto a deck parked, paused, on the cue. In the app: the deck cue panel's BANK tab picks or makes a list, adds the loaded track's hot cues, and calls a pad onto that deck. Imported from rekordbox with the rest of its library (M10); not exported to sticks yet."
 
 # ───────────────────────── My Tag ─────────────────────────
 
@@ -650,7 +664,11 @@ area = "Analysis"
 feature = "Vocal position detection"
 rekordbox = "VocalDetectView, vd_param.pb, PVDI in .2EX"
 priority = "P3"
-commands = ["get_vocal_regions"]
+commands = ["get_vocal_regions", "detect_vocals"]
+ui = ["get_vocal_regions"]
+tests = ["finds_vocals_during_analysis_and_prefers_rekordbox_s", "finds_the_sung_bars_over_drums_and_a_held_synth", "reads_vocal_detection"]
+notes = "rekordbox's PVDI (.2EX) decoded: a 0–4 level per 1024 samples at 22,050 Hz (research/vocal-detection.md); get_vocal_regions uses it (level ≥ 1) when present, else TuneOx's own detector, which analysis runs for tracks without PVDI (pitched frames whose pitch keeps moving, per beat, bar-smoothed; ~85 ms per 7-minute track). Drawn as cyan marks along the top of the deck overview. NOT measured against rekordbox: only 2 of 2,058 rekordbox .2EX files have PVDI and their audio is gone. Baselines from those two (per beat, level ≥ 1): all-vocal F1 0.76 / 0.63, ~50 % agreement. Synthetic test: 56/64 beats, no false positives. Known misses: rap/spoken vocals; synth leads with vibrato count as vocals. No vocal marks on the scrolling detail waveform yet."
+manual = ["Run rekordbox's vocal analysis on ~20 tracks that are in the TuneOx library, then compare get_vocal_regions (rekordbox) with detect_vocals per beat", "Load a vocal track on a deck: cyan vocal marks sit over the sung parts of the overview"]
 
 [[item]]
 id = "A10"
@@ -873,7 +891,11 @@ area = "Cues"
 feature = "Censor regions (reverse/mute over a range)"
 rekordbox = "djmdActiveCensor; updateActiveCensor*"
 priority = "P3"
-commands = ["set_censor"]
+commands = ["list_censors", "add_censor", "remove_censor", "deck_censor"]
+ui = ["add_censor", "remove_censor", "deck_censor", "list_censors"]
+tests = ["censor_mutes_or_reverses_a_range_and_the_track_runs_on", "censor_regions_are_stored_and_reach_the_deck", "imports_censor_regions"]
+notes = "Built 2026-12-11. Regions live in the library (censor table, schema 27; undoable), no overlaps. The engine holds up to 32 per deck: while playing forwards through one, the deck plays the track mirrored backwards inside it (reverse) or silent (mute) while the read head runs on, so it comes out where it would have been, like rekordbox's Active Censor; edges crossfade over 5 ms. deck_censor switches it off/on per deck (rekordbox's Active Censor On/Off); DeckState carries censors and censor_off. Decks pick up region edits (and undo) at once via deck_views/push_deck_views. UI: the deck cue panel's CENSOR tab lists regions, adds the deck's loop as a reversed or muted region, removes one, and switches censoring off; regions are shaded on both waveforms (blue reversed, grey muted). Offline engine test checks silence, reversal and position. Not done: rekordbox's other censor FX (FX1–FX4 with parameters; only reverse and mute here), scrubbing/REV through a region play it as is, and a key-locked deck's reversed stretch follows the tempo's pitch."
+manual = ["Load a track, set a 4-beat loop, CENSOR › + Loop reversed, exit the loop and play through it: it plays backwards and comes out on time", "Same with + Loop muted: silence, no clicks at the edges", "CENSOR › Off: the region plays as is"]
 
 # ───────────────────────── Decks and transport ─────────────────────────
 
@@ -1135,7 +1157,11 @@ area = "Sampler"
 feature = "Sequencer: record, play, save patterns"
 rekordbox = "MidiSequencerAudioRecorderUnit (Sampler Sequencer save is paid)"
 priority = "P3"
-commands = ["sequencer_record", "sequencer_save"]
+commands = ["sequencer_set", "sequencer_status", "sequencer_save", "sequencer_load", "sequencer_list", "sequencer_delete"]
+ui = ["sequencer_set", "sequencer_save", "sequencer_load", "sequencer_delete"]
+tests = ["sequencer_records_pad_hits_and_plays_them_on_the_master_beat", "sequencer_runs_at_the_master_tempo_without_a_deck", "sequencer_patterns_are_recorded_saved_and_loaded_again", "render_path_does_not_allocate"]
+notes = "In the audio core (fixed-size, no allocation; covered by the render-path allocation test): REC records sampler pad presses quantized (off, 1/32–1/4) on the master deck's bar-aligned beat into a 1/2/4-bar pattern (up to 128 hits) that loops with that deck, or at 120 BPM/master tempo with no deck playing; each hit starts at its exact sample. A hit quantized forward isn't played twice. Per-slot mute and erase, erase all. Patterns save to the library with their slots' tracks (free; paid in rekordbox) and load back. UI: SEQ row under the sampler pads with a step lane. Offline tests: hits land within 0.5 ms of the deck's beats, follow a seek. Not done: per-step editing in the lane, rekordbox's pattern file format."
+manual = ["Load samples on pads, play a deck, REC and tap pads: the pattern loops in time with the deck by ear", "Save a pattern, restart the app, load it back"]
 
 [[item]]
 id = "S03"
@@ -1200,7 +1226,11 @@ area = "Automix"
 feature = "Ableton Link tempo sync"
 rekordbox = "rbxfrm::AbletonLinkUnit"
 priority = "P3"
-commands = ["link_enable"]
+commands = ["link_enable", "link_status"]
+ui = ["link_enable", "link_status"]
+tests = ["link_tempo_follows_the_session_both_ways", "link_status_without_an_engine_is_off"]
+notes = "Ableton's Link SDK via rusty_link (GPL-2.0+, builds with cmake). link_enable {on} joins the session on the local network; link_status gives peers, session tempo, beat, phase (quantum 4) and the master deck's phase error. While on, a session tempo change moves the sync master deck (past its fader range if need be) and a master tempo change goes to the session; the playing master deck's bars lock to the session phase (alone, the session follows the deck instead, so nothing jumps). The audio thread only uses Link's realtime-safe audio session state. Tested with two Link instances in one process on loopback: a peer's 128 BPM reaches the deck, the deck's +5 % (126 BPM) reaches the peer, and the phase error settles under 0.01 beat. In the app: LINK by REC in the mixer, showing the peer count. Not done: start/stop sync."
+manual = ["With Ableton Live (or another Link app) on the same network: LINK shows 1 peer; changing Live's tempo moves the master deck and vice versa", "Master deck downbeats land on Live's bar (listen to both with a metronome in Live)"]
 
 [[item]]
 id = "Y04"
@@ -1312,6 +1342,10 @@ feature = "DVS: timecode decode, calibration, relative/absolute modes"
 rekordbox = "rbxfrm::DVSSignalDecoder, DVSBehavior"
 priority = "P3"
 commands = ["dvs_enable", "dvs_calibrate"]
+ui = ["dvs_enable", "dvs_calibrate"]
+tests = ["dvs_decodes_pitch_and_position_of_every_timecode", "lfsr_steps_back_and_forth", "dvs_without_signal_has_no_position_and_stops", "dvs_deck_follows_the_record", "dvs_enable_sets_the_mode_and_keeps_the_routing"]
+notes = "Decoder ported from xwax's timecoder (GPL-2.0+, research/dvs-timecode.md): Serato 2nd edition A/B (taken to be CV02.5) and CD, Traktor Scratch MK1 A/B, rekordbox control vinyl A/B (xwax's pioneer_a/b). dvs_enable {deck, mode internal|relative|absolute, timecode?, input?, device?} opens a cpal input (pair per deck, saved in settings; decks start INT each launch); the input callback decodes and hands speed/position to the audio thread through atomics. REL: speed and direction; ABS: also position, needle drops (>0.1 s) jump, smaller drift is pulled in. dvs_calibrate: per-deck level, channel phase, bit quality, speed, position, plus the inputs. Measured on synthesized timecode (every code, speeds 0.5/1.0/1.08/-1.0): speed within 1 %, position within 5 ms, quality >90 %, phase 90±5°; the offline engine deck follows REL/ABS/backwards to within 30 ms. UI: INT/REL/ABS per deck by MASTER; DVS section in Audio settings with the readout. Not done: Traktor Scratch MK2 (different 110-bit code); no check against real records yet, so direction/offset conventions are xwax's."
+manual = ["Real turntables + DVS interface: each timecode's record plays forward at 1.0 in REL, direction right, scratching follows", "ABS: needle drop lands where the record says; position doesn't drift over a whole side", "Calibration readout shows about 90° and >90 % with a clean setup; swapping a channel shows it", "Serato CV02.5 decodes as serato_2a/2b", "macOS asks for microphone access the first time a deck goes REL/ABS in the bundled app"]
 
 [[item]]
 id = "H05"
@@ -1329,7 +1363,7 @@ feature = "Record the master to WAV/AIFF; levels; disk-full handling"
 rekordbox = "rbxfrm::AudioRecorderUnit (notifyOfShortageInStorageCapacity)"
 priority = "P2"
 commands = ["record_start", "record_stop"]
-ui = ["Record the master"]
+ui = ["record_start", "record_stop"]
 tests = ["records_the_master_to_wav_and_aiff_files"]
 notes = "record_start {path?} records the master after the master volume and limiter (what the meters show) to 24-bit stereo WAV, or AIFF for .aif/.aiff, at the device rate; default the next free 'Recording N.wav' in ~/Music/TuneOx/Recordings. The audio thread queues blocks in a 10 s lock-free ring and a writer thread drains it, so a slow disk never stalls the audio; frames lost to a ring overflow are counted. A write error (disk full) stops writing, the file is finished so what's in it plays, and record_stop reports why; a file stops at 4 GB (about 4 h). Quitting while recording finishes the file. record_status gives the length so far. In the app: REC by the master meters, showing the time. Not yet: a free-space warning before the disk fills."
 manual = ["Press REC, play a mix for a minute, press it again: the file in Music/TuneOx/Recordings plays back as heard"]
@@ -1340,7 +1374,11 @@ area = "Recording"
 feature = "Auto split on silence, auto normalize, auto import into the collection"
 rekordbox = "ControllerRecordingAutoSplitComponent, AutoNormalize, AutoImport"
 priority = "P3"
-commands = ["record_set"]
+commands = ["process_recording", "split_audio_file", "normalize_audio_file"]
+ui = ["process_recording"]
+tests = ["a_recording_is_split_on_silence_normalized_and_imported", "any_file_splits_and_normalizes_on_its_own"]
+notes = "Settings recordingAutoSplit/recordingSplitSilenceSecs (2)/recordingSplitThresholdDb (−50)/recordingAutoNormalize/recordingNormalizeDb (−0.3)/recordingAutoImport, toggled by right-clicking REC; the desktop runs process_recording after record_stop (record_stop itself stays a fast player command). Pieces are written beside the file as '<name> - 01.wav' (24-bit, AIFF for AIFF), silences dropped; normalizing alone writes '<name> (normalized).wav'; the recording is never changed. split_audio_file and normalize_audio_file work on any file (CLI/MCP; no browser UI). Tests use synthesized tone/silence: gaps ≥ N s split, a shorter gap doesn't, peaks land at −0.3 dBFS within 0.001. Not done: UI for the silence length/threshold (settings/CLI only); CLI/MCP record_stop doesn't post-process by itself."
+manual = ["Record a short set with two pauses of 3 s, right-click REC to turn all three on, stop: two files appear and are in the collection"]
 
 # ───────────────────────── USB export and devices ─────────────────────────
 
@@ -1466,7 +1504,11 @@ area = "USB"
 feature = "Device library backup to a folder / restore"
 rekordbox = "Device Library Backup (paid, cloud); BackupedDeviceLibDialog"
 priority = "P3"
-commands = ["backup_usb", "restore_usb"]
+commands = ["backup_usb", "restore_usb", "list_usb_backups"]
+ui = ["backup_usb", "restore_usb", "list_usb_backups"]
+tests = ["device_library_backs_up_and_restores_to_the_same_stick_only"]
+notes = "Built 2026-12-11 (free; rekordbox's is paid and cloud-only). backup_usb copies a stick's PIONEER folder (export.pdb, exportLibrary.db, USBANLZ, Artwork, player settings, TuneOx's stick.json), and with audio its Contents, into a new folder (default: Device Library Backups next to the library) with tuneox-backup.json (stick name, TuneOx stick ID, formats, counts). PIONEER/extracted (gcred.dat) and export backups (PIONEER/TuneOx/backup-*) are never read or copied. list_usb_backups lists them newest first. restore_usb (destructive) replaces the stick's PIONEER/rekordbox, USBANLZ and Artwork with the backup's, overwrites its settings and adds the backup's audio, leaving other audio; it refuses a stick holding another library (TuneOx stick ID, else volume name) unless force; an empty stick is fine. UI: a stick's right-click menu › Back up device library / Restore a backup (with a confirm saying what's replaced). Tested on fake sticks in a tempdir only."
+manual = ["Back up a real stick, restore it to a spare stick, and check a CDJ/XDJ reads it"]
 
 [[item]]
 id = "U12"
@@ -1495,7 +1537,12 @@ area = "Network"
 feature = "PRO DJ LINK: LINK EXPORT (players browse the computer library over Ethernet)"
 rekordbox = "LINK EXPORT; 7.2.20 security changes"
 priority = "P3"
-commands = ["link_export_start"]
+commands = ["link_export_start", "link_export_stop", "link_export_status"]
+ui = ["link_export_start", "link_export_stop", "link_export_status"]
+tests = ["messages_encode_as_players_expect", "players_browse_the_library", "players_get_metadata_cues_grid_and_waveforms", "players_read_audio_over_nfs", "keep_alives_and_media_answers", "commands_report_status_without_touching_the_network"]
+bun_tests = ["link export lists devices by role and number"]
+notes = "crates/tuneox-commands/src/link_export: keep-alives on UDP 50000 as a computer (device 0x11+, type 4, name TuneOx) and the devices seen; media answers on 50002; port discovery on TCP 12523; dbserver with root menu, playlist tree and tracks, genre/artist/album/key/BPM lists with drill-down, search, metadata, track info (path), artwork (embedded, 80/240 px), beat grid, classic and extended cue lists (colours, comments), waveform preview/detail and ANLZ tag sections (from rekordbox's ANLZ files, else ones built by the USB export's writer); portmapper + mount v1 + NFSv2 NULL/GETATTR/LOOKUP/READ over UDP serving only library tracks under /TuneOx/<id>.<ext>, read-only, bound to the chosen interface. Tests run everything on loopback with a client written in the test (port discovery, session, root menu, playlists, categories, search, metadata, cue lists, grid, waveforms, NFS mount/lookup/read, path escape refused). Not done: history/rating/colour/year menus, sort orders, key-distance step. Unknown until tried on hardware: exact 4001/4f02 framing players expect, mount path CDJs use, and whether firmware updated after rekordbox 7.2.20 refuses a computer without its new (unpublished) protection; see research/pro-dj-link.md. Port 111 must be free (status warns otherwise)."
+manual = ["CDJ-3000 on Ethernet with TuneOx's LINK EXPORT on: TuneOx appears as a computer and the player shows in TuneOx's list", "Browse PLAYLIST, ARTIST, KEY, BPM and SEARCH from the player", "Load and play a track: audio, hot cues (colours, comments), memory cues, beat grid and colour waveform shown", "Same on an XDJ (e.g. XDJ-XZ/RX3) and an older NXS2 player", "With player firmware released after Nov 2026: does it still load from TuneOx?"]
 
 [[item]]
 id = "N02"
@@ -1512,7 +1559,12 @@ area = "Specialist"
 feature = "EDIT mode: non-destructive edit and render to file"
 rekordbox = "editapp::ExportEditFileWindow (render is paid)"
 priority = "P3"
-commands = ["render_edit"]
+commands = ["get_track_edit", "set_track_edit", "clear_track_edit", "render_edit"]
+ui = ["render_edit", "set_track_edit"]
+tests = ["a_rendered_edit_plays_the_beats_in_the_edited_order"]
+bun_tests = ["edit blocks start on downbeats", "edit blocks delete, duplicate, move and paste"]
+notes = "An edit is an ordered list of source beat ranges on the grid with optional gain_db, stored per track (track_edit table, schema 27, undoable). render_edit writes WAV/AIFF at the source rate into Collection as '<name> (Edit).wav', tags it '<title> (Edit)' and imports it with a grid built from the edit (tempo and bar positions carried over). Desktop: track menu → Edit mode… shows bars as blocks over the overview waveform; select/shift-select, delete, duplicate, copy/paste, move, save, reset, render. Test: an 8-beat click track rendered as beats 5,6,1,2,3(−6 dB),7,7 decodes back with the clicks in that order, nothing between them, and the new track's grid at 0.5 s steps. Not done: preview through a deck, fades/crossfades at joins (hard cuts), drag-and-drop, beat-level (not bar) blocks in the UI."
+manual = ["Edit a real track (drop a breakdown, double the intro), render: the new track plays the edit with the grid on the beats and no audible clicks at the joins"]
 
 [[item]]
 id = "Z02"

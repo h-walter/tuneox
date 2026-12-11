@@ -69,6 +69,11 @@ impl KeyInput {
         }
     }
 
+    /// The decimated mono signal and its rate.
+    pub(crate) fn signal(&self) -> (&[f32], f64) {
+        (&self.samples, self.rate)
+    }
+
     pub(crate) fn detect(&self) -> Option<DetectedKey> {
         estimate(&chroma(&spectra(&self.samples, self.rate))?, &PROFILES)
     }

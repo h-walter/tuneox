@@ -76,8 +76,12 @@ pub(crate) enum Control {
         slot: Option<(usize, crate::SlotSettings)>,
         volume: Option<f32>,
     },
+    Sequencer(crate::sequencer::SequencerUpdate),
+    SequencerPattern(crate::sequencer::Pattern),
     /// Starts (Some) or stops recording the master.
     Record(Option<crate::record::Tap>),
+    /// Joins (Some) or leaves the Ableton Link session.
+    Link(Option<crate::link::LinkHandle>),
     Release {
         deck: usize,
         kind: crate::ReleaseFx,
@@ -112,6 +116,17 @@ pub(crate) enum Control {
     MemoryCueDelete {
         deck: usize,
         index: usize,
+    },
+    /// Replaces a deck's censor regions. Ignored if the deck has loaded
+    /// another track since.
+    SetCensors {
+        deck: usize,
+        load_id: u64,
+        censors: [Option<crate::deck::Censor>; crate::deck::CENSORS],
+    },
+    CensorOn {
+        deck: usize,
+        on: bool,
     },
     /// Replaces a deck's beat grid, e.g. after a grid edit. Ignored if the
     /// deck has loaded another track since.
@@ -248,6 +263,7 @@ pub(crate) enum Garbage {
     Track(Arc<TrackPcm>),
     Stems(Arc<crate::deck::Stems>),
     Grid(Box<Grid>),
+    Link(#[allow(dead_code, reason = "only dropped")] crate::link::LinkHandle),
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -305,12 +321,16 @@ pub(crate) struct Snapshot {
     pub mixer: MixerSettings,
     pub levels: crate::mixer::Levels,
     pub sampler: crate::sampler::SamplerSnapshot,
+    pub sequencer: crate::sequencer::SequencerSnapshot,
     pub hot_cue_gate: bool,
     pub smart_cue: bool,
     pub auto_cue: crate::AutoCue,
     pub hot_cue_auto_load: bool,
     pub quantize_beats: f64,
     pub sync_bars: bool,
+    /// The master deck's bar phase against the Link session's, in beats,
+    /// while Link is on and the master plays.
+    pub link_phase_error: Option<f64>,
     /// Sequence number of the last command applied.
     pub applied_seq: u64,
     /// Engine clock when `decks[_].position` is heard.
@@ -346,7 +366,14 @@ pub(crate) struct Core {
     pub(crate) routing: crate::OutputRouting,
     recorder: Option<crate::record::Tap>,
     sampler: crate::sampler::Sampler,
+    sequencer: crate::sequencer::Sequencer,
     frames_rendered: u64,
+    link: crate::link::LinkSync,
+    /// Timecode readings for decks in DVS mode.
+    pub(crate) dvs: Arc<crate::dvs::Bus>,
+    dvs_modes: [crate::dvs::DvsMode; DECKS],
+    /// Speed set by the record this block, for decks in DVS mode.
+    dvs_speed: [Option<f64>; DECKS],
 }
 
 impl Core {
@@ -378,7 +405,12 @@ impl Core {
             routing: crate::OutputRouting::default(),
             recorder: None,
             sampler: Default::default(),
+            sequencer: Default::default(),
             frames_rendered: 0,
+            link: Default::default(),
+            dvs: Default::default(),
+            dvs_modes: Default::default(),
+            dvs_speed: [None; DECKS],
         };
         core.publish(0.0);
         core
@@ -403,6 +435,12 @@ impl Core {
     /// Applies queued commands and publishes the resulting state.
     pub(crate) fn update(&mut self, at_ms: f64) {
         self.process_commands();
+        for deck in 0..DECKS {
+            let was = self.dvs_modes[deck];
+            self.dvs_speed[deck] = crate::dvs::drive(&self.dvs, deck, &mut self.decks[deck], was);
+            self.dvs_modes[deck] = self.dvs.mode(deck);
+        }
+        self.link.step(&mut self.decks, self.master, at_ms);
         self.update_rates();
         self.publish(at_ms);
     }
@@ -419,6 +457,8 @@ impl Core {
                 self.update_rates();
             }
             let rate = self.device_rate;
+            let clock = self.sequencer_clock();
+            let beat_from = clock.and_then(|d| bar_aligned_beat(&self.decks[d]));
             let (voices, preview) = self.voice_buffers.split_at_mut(2 * DECKS);
             for (deck, [l, r]) in self.decks.iter_mut().zip(voices.as_chunks_mut::<2>().0) {
                 deck.render(&mut l[..n], &mut r[..n], rate);
@@ -442,6 +482,9 @@ impl Core {
                 .master
                 .and_then(|m| bpm(&self.decks[m]))
                 .or_else(|| self.decks.iter().find_map(bpm));
+            let beats = beat_from.zip(clock.and_then(|d| bar_aligned_beat(&self.decks[d])));
+            self.sequencer
+                .advance(beats, master_bpm, n, rate, &mut self.sampler);
             self.sampler.render(lp, rp, rate, master_bpm);
             let mut bpms = [None; DECKS + 1];
             for (b, d) in bpms.iter_mut().zip(&self.decks) {
@@ -564,7 +607,14 @@ impl Core {
                     self.discard(Garbage::Track(old));
                 }
             }
-            Control::SamplerPlay { slot, play } => self.sampler.play(slot, play),
+            Control::SamplerPlay { slot, play } => {
+                self.sampler.play(slot, play);
+                if play && self.sampler.slots[slot].pcm.is_some() {
+                    self.sequencer.hit(slot);
+                }
+            }
+            Control::Sequencer(update) => self.sequencer.update(update),
+            Control::SequencerPattern(pattern) => self.sequencer.set_pattern(pattern),
             Control::SamplerSet { slot, volume } => {
                 if let Some((slot, settings)) = slot {
                     self.sampler.slots[slot].settings = settings;
@@ -575,6 +625,11 @@ impl Core {
             }
             // The old tap only lets go of the ring; the writer frees it.
             Control::Record(tap) => self.recorder = tap,
+            Control::Link(handle) => {
+                if let Some(old) = self.link.set(handle) {
+                    self.discard(Garbage::Link(old));
+                }
+            }
             Control::Release { deck, kind, beats } => {
                 let d = &mut self.decks[deck];
                 let bpm = d.original_bpm().filter(|b| *b > 0.0).unwrap_or(120.0) * d.nominal_rate;
@@ -615,6 +670,16 @@ impl Core {
                 }
             }
             Control::MemoryCueDelete { deck, index } => self.decks[deck].memory_cue_delete(index),
+            Control::SetCensors {
+                deck,
+                load_id,
+                censors,
+            } => {
+                if self.decks[deck].load_id == load_id {
+                    self.decks[deck].censors = censors;
+                }
+            }
+            Control::CensorOn { deck, on } => self.decks[deck].censor_on = on,
             Control::SetGrid {
                 deck,
                 load_id,
@@ -870,10 +935,14 @@ impl Core {
             let fader = self.decks[deck].fader_rate();
             let follow = self
                 .master
-                .filter(|_| self.following(deck))
+                .filter(|_| self.following(deck) && self.dvs_speed[deck].is_none())
                 .and_then(|m| self.sync_target(deck, m));
             let mut correction = 0.0;
             let nominal = match follow {
+                None if self.master == Some(deck) => {
+                    correction = self.link.correction;
+                    fader
+                }
                 None => fader,
                 Some(target) => {
                     if let Some(error_beats) = target.phase_error {
@@ -883,8 +952,10 @@ impl Core {
                 }
             };
             let d = &mut self.decks[deck];
-            let nominal = match d.original_bpm() {
-                Some(bpm) if bpm > 0.0 => nominal.clamp(MIN_BPM / bpm, MAX_BPM / bpm),
+            let nominal = match (self.dvs_speed[deck], d.original_bpm()) {
+                // The record's speed, down to a standstill.
+                (Some(speed), _) => speed,
+                (None, Some(bpm)) if bpm > 0.0 => nominal.clamp(MIN_BPM / bpm, MAX_BPM / bpm),
                 _ => nominal,
             };
             d.nominal_rate = nominal;
@@ -970,6 +1041,15 @@ impl Core {
         })
     }
 
+    /// The deck the sequencer follows: the sync master if it's playing,
+    /// else the first playing deck with a grid.
+    fn sequencer_clock(&self) -> Option<usize> {
+        let ok = |d: &Deck| d.moving() && d.grid.is_some();
+        self.master
+            .filter(|&m| ok(&self.decks[m]))
+            .or_else(|| self.decks.iter().position(ok))
+    }
+
     fn publish(&mut self, at_ms: f64) {
         let snapshot = Snapshot {
             decks: std::array::from_fn(|d| self.deck_snapshot(d)),
@@ -982,12 +1062,14 @@ impl Core {
             mixer: self.mixer.settings,
             levels: self.mixer.levels,
             sampler: self.sampler.snapshot(),
+            sequencer: self.sequencer.snapshot(),
             hot_cue_gate: self.hot_cue_gate,
             smart_cue: self.smart_cue,
             auto_cue: self.auto_cue,
             hot_cue_auto_load: self.hot_cue_auto_load,
             quantize_beats: self.decks[0].quantize_beats,
             sync_bars: self.sync_bars,
+            link_phase_error: self.link.phase_error,
             applied_seq: self.applied_seq,
             at_ms,
         };
@@ -1077,4 +1159,14 @@ struct SyncTarget {
     track_bpm: f64,
     /// Beats to move forward to be in phase, when phase locking applies.
     phase_error: Option<f64>,
+}
+
+/// The deck's beat counted so that whole multiples of 4 are downbeats.
+fn bar_aligned_beat(d: &Deck) -> Option<f64> {
+    let grid = d.grid.as_ref()?;
+    let beat = grid.beat_at(d.pos);
+    let shift = (grid.bar_beat_at(d.pos) - beat)
+        .round()
+        .rem_euclid(BEATS_PER_BAR);
+    Some(beat + shift)
 }

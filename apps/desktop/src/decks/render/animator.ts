@@ -12,6 +12,9 @@ import { trackData } from "../trackData";
 import { DECKS, shownDecks, type DeckId, type DeckState } from "../types";
 import { DetailView, type LaneInput } from "./detail";
 import { OverviewView } from "./overview";
+import type { VocalRegion } from "../phrases";
+
+const NO_VOCALS: VocalRegion[] = [];
 
 interface TimeDisplay {
   big: HTMLElement;
@@ -217,6 +220,7 @@ class Animator {
             hotCues: cues.hot,
             memoryCues: cues.memory,
             phrases: this.phrasesFor(view.track_id),
+            vocals: trackData.peek(view.track_id)?.vocals ?? NO_VOCALS,
           }) || drew;
       }
       const time = this.times[deck - 1];

@@ -28,6 +28,13 @@ Observed on rekordbox 7.2.9 (macOS), against a real library of 10,361 tracks. Re
 | `djmdArtist`, `djmdAlbum`, `djmdGenre`, `djmdLabel`, `djmdKey`, `djmdColor` | | Lookup tables referenced from `djmdContent` |
 | `djmdMyTag`, `djmdSongMyTag` | | My Tag definitions and assignments |
 | `djmdHistory`, `djmdSongHistory` | | Play history sessions |
+| `djmdActiveCensor` | 0 | Active Censor regions: `ContentID`, `InMsec`/`OutMsec`, `Info` (which effect; TuneOx reads 0 as reverse, anything else as mute: unconfirmed), `ParameterList` (FX parameters, not read). rekordbox's deck has an Active Censor On/Off and FX1–FX4 choices (MIDI command names in the binary). |
+| `djmdPlaylistIconColor` | absent before 7.3 | Playlist icon colour. Not in the sample library; the 7.3 binary names the table next to `ColorID` (values 1–8 as `djmdColor`: Pink, Red, Orange, Yellow, Green, Aqua, Blue, Purple). TuneOx reads `PlaylistID` if present, else `ID`, as the playlist. |
+| `djmdHotCueBanklist`, `djmdSongHotCueBanklist` | 0 | Bank lists (`Name`, `Seq`, `Attribute` 1 taken as a folder) and their pads (`TrackNo` = pad, 1 = A; `ContentID`, `InMsec`, `OutMsec`, `ColorTableIndex`, `Comment`). |
+| `djmdSampler`, `djmdSongSampler` | 7 / 12 | The sampler tree: the root (`ParentID` `root`, Attribute 3), All Samples (5), Capture (6), folders (3) and lists (2) of sample tracks (`SamplerID`, `ContentID`, `TrackNo`). The sample files are ordinary `djmdContent` rows. |
+| `djmdSongTagList` | 0 | The Tag List: `ContentID` in `TrackNo` order. |
+| `djmdStemCue`, `djmdStemSet`, `djmdStemSource` | absent before 7.3 | Stem cues (`MuteVocalFlag`, `MuteInstFlag`, `MuteBassFlag`, `MuteDrumsFlag`, `ActiveStemCue`) and rekordbox's separated stem files (`StemSetID`, `SourceType`, `FileName`, `FileSize`, `SampleRate`…). Column names from the 7.3 binary's strings; how a stem cue names its cue isn't known: TuneOx tries `CueID`, then `ContentID` + `Kind`. Stem sets aren't imported: TuneOx separates its own stems. |
+| `djmdCategory`, `djmdSort`, `djmdMenuItems` | 22 / 12 / 27 | The browser's category and sort menus: `MenuItemID` → `djmdMenuItems.Name` (GENRE, ARTIST…), `Seq`, `Disable` (0 shown). |
 
 ## Field encodings
 

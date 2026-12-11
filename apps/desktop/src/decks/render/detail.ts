@@ -185,6 +185,11 @@ export class DetailView {
       ctx.fillStyle = UI.storedLoop;
       ctx.fillRect(xAt(stored.start_us), top, Math.max(lw, xAt(stored.end_us) - xAt(stored.start_us)), g.lane);
     }
+    for (const c of state.censors ?? []) {
+      if (!inView(c.start_us, c.end_us)) continue;
+      ctx.fillStyle = c.reverse ? UI.censorReverse : UI.censorMute;
+      ctx.fillRect(xAt(c.start_us), top, Math.max(lw, xAt(c.end_us) - xAt(c.start_us)), g.lane);
+    }
     if (loop && inView(loop.start_us, loop.end_us)) {
       ctx.fillStyle = UI.loop;
       ctx.fillRect(xAt(loop.start_us), top, Math.max(lw, xAt(loop.end_us) - xAt(loop.start_us)), g.lane);
