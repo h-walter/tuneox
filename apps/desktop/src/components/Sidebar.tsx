@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { automixStore } from "../decks/automix";
+import { samplerStore } from "../decks/sampler";
 import type { Device, HistorySession, MyTag, Playlist, UsbLibrary, UsbPlaylist } from "../api";
 import { clickSelection } from "../model";
 import { ContextMenu, Dialog, type MenuItem } from "./decks/Overlays";
@@ -289,6 +291,10 @@ export function Sidebar({
       if (p.kind === "playlist") items.push({ label: "Duplicate", onSelect: () => duplicate(p) });
       if (p.kind === "smart") items.push({ label: "Edit rules…", onSelect: () => onSmart({ playlist: p }) });
       if (p.kind !== "folder") items.push({ label: "Export to file…", onSelect: () => onPlaylistFile({ export: p }) });
+      if (p.kind === "playlist") {
+        items.push({ label: "Automix", onSelect: () => automixStore.start(p.id) });
+        items.push({ label: "Load into the sampler", onSelect: () => samplerStore.loadPlaylist(p.id) });
+      }
     } else if (chosen.every((c) => c.kind === "playlist")) {
       items.push({ label: `Merge ${chosen.length} playlists…`, onSelect: () => setAsk({ kind: "merge", ids }) });
     }

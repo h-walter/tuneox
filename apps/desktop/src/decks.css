@@ -1356,3 +1356,15 @@ body.dragging-track * {
 .sampler .pad.selected {
   outline: 1px solid #aaa;
 }
+
+.automix {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-top: 1px solid var(--d-line);
+}
+
+.automix .strip-label.on {
+  color: #4fa3ff;
+}

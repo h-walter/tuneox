@@ -155,21 +155,26 @@ impl Command for DeckLoad {
         let id = input.track_id;
         // Cues set a moment ago may still be on their way to the library.
         ctx.flush_saves();
-        let (info, path) = track_file(ctx, id)?;
-        let request = LoadRequest {
-            track_id: Some(id),
-            source: Source::File(path),
-            beat_grid: ctx.library.beat_grid(id)?,
-            cues: ctx.library.cues(id)?,
-            bpm: info.bpm,
-            duration_secs: info.duration_secs,
-            auto_gain_db: match input.auto_gain_db {
-                Some(db) => Some(db),
-                None => track_gain_db(&ctx.library, id, &info)?,
-            },
-        };
+        let mut request = load_request(ctx, id)?;
+        if input.auto_gain_db.is_some() {
+            request.auto_gain_db = input.auto_gain_db;
+        }
         Ok(ctx.engine()?.load(deck, request)?)
     }
+}
+
+/// A library track with its grid, cues and auto gain, ready for a deck.
+pub(crate) fn load_request(ctx: &Context, id: TrackId) -> Result<LoadRequest> {
+    let (info, path) = track_file(ctx, id)?;
+    Ok(LoadRequest {
+        track_id: Some(id),
+        source: Source::File(path),
+        beat_grid: ctx.library.beat_grid(id)?,
+        cues: ctx.library.cues(id)?,
+        bpm: info.bpm,
+        duration_secs: info.duration_secs,
+        auto_gain_db: track_gain_db(&ctx.library, id, &info)?,
+    })
 }
 
 deck_command!(
@@ -2511,6 +2516,47 @@ mod tests {
     }
 
     #[test]
+    fn automix_plays_a_playlist_on_the_decks() {
+        let mut f = fixture();
+        let (track, no_grid) = (f.track, f.no_grid);
+        let ctx = &mut f.ctx;
+        let list = run(ctx, "create_playlist", json!({ "name": "Set" }));
+        let id = list["id"].as_i64().unwrap();
+        run(
+            ctx,
+            "add_to_playlist",
+            json!({ "id": id, "track_ids": [track, no_grid] }),
+        );
+        let state = run(
+            ctx,
+            "automix_start",
+            json!({ "playlist_id": id, "fade_secs": 2 }),
+        );
+        assert_eq!(state["on"], true);
+        assert_eq!(state["fade_secs"], 2.0);
+        // The files decode in the background; automix starts deck 1 once it can.
+        for _ in 0..200 {
+            render(&f.engine, 0.02);
+            if f.engine.deck(1).unwrap().playing {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let ctx = &mut f.ctx;
+        let status = run(ctx, "player_status", json!({}));
+        assert_eq!(status["decks"][0]["track_id"], track);
+        assert_eq!(status["decks"][0]["playing"], true);
+        assert_eq!(
+            status["decks"][1]["track_id"], no_grid,
+            "the next track waits"
+        );
+        let state = run(ctx, "automix_set", json!({ "sync": false }));
+        assert_eq!(state["sync"], false);
+        let state = run(ctx, "automix_stop", json!({}));
+        assert_eq!(state["on"], false);
+    }
+
+    #[test]
     fn deck_commands_are_playback_commands() {
         let catalog = catalog();
         let effect = |name: &str| catalog.iter().find(|c| c.name == name).unwrap().effect;
@@ -2527,7 +2573,7 @@ mod tests {
         // Every deck, mixer, preview and player command runs on the player.
         for info in &catalog {
             let player = [
-                "deck_", "mixer_", "player_", "preview_", "fx_", "record_", "sampler_",
+                "deck_", "mixer_", "player_", "preview_", "fx_", "record_", "sampler_", "automix_",
             ]
             .iter()
             .any(|prefix| info.name.starts_with(prefix));

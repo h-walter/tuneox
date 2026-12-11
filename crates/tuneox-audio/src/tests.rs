@@ -2994,3 +2994,79 @@ fn sampler_slots_play_one_shot_loop_gain_and_sync() {
     // Emptied.
     assert!(engine.sampler_load(1, None).unwrap().slots.is_empty());
 }
+
+// Automix ----------------------------------------------------------------------
+
+#[test]
+fn automix_plays_a_queue_through_with_beat_synced_crossfades() {
+    use crate::AutomixSettings;
+    let engine = Engine::offline(RATE);
+    let track = |id: i64, bpm: f64| {
+        let beats = (6.0 * bpm / 60.0) as usize;
+        LoadRequest {
+            track_id: Some(id),
+            ..samples(
+                RATE,
+                click_track(RATE, bpm, 0.0, 6.0),
+                Some(grid(0.0, bpm, beats)),
+                vec![],
+            )
+        }
+    };
+    let state = engine
+        .automix_start(
+            vec![track(1, 120.0), track(2, 126.0), track(3, 120.0)],
+            AutomixSettings {
+                fade_secs: 2.0,
+                sync: true,
+            },
+        )
+        .unwrap();
+    assert!(state.on);
+    // (seconds, deck 1 playing, deck 2 playing, crossfader, automix deck)
+    let mut log = Vec::new();
+    for step in 1..=400 {
+        render(&engine, 0.05);
+        let (d1, d2) = (engine.deck(1).unwrap(), engine.deck(2).unwrap());
+        log.push((
+            step as f64 * 0.05,
+            d1.playing,
+            d2.playing,
+            engine.mixer().crossfader,
+            engine.automix(),
+            d2.bpm,
+        ));
+    }
+    let at = |s: f64| log.iter().find(|l| (l.0 - s).abs() < 0.026).unwrap();
+    // Track 1 alone on deck 1, track 2 waiting on deck 2.
+    let early = at(1.0);
+    assert!(early.1 && !early.2 && early.3 == -1.0, "{early:?}");
+    assert_eq!(engine.automix().queued.len(), 0, "track 3 waits for deck 1");
+    // Two seconds before the end deck 2 comes in, synced to 120, and the
+    // crossfader moves across.
+    let mid = at(5.0);
+    assert!(mid.1 && mid.2 && mid.4.fading, "{mid:?}");
+    assert!(mid.3 > -0.2 && mid.3 < 0.2, "halfway: {}", mid.3);
+    assert!(
+        (mid.5.unwrap() - 120.0).abs() < 0.01,
+        "beat-synced to the playing track"
+    );
+    let swapped = at(6.5);
+    assert!(
+        !swapped.1 && swapped.2 && swapped.3 == 1.0 && swapped.4.deck == 2,
+        "{swapped:?}"
+    );
+    // Track 3 comes in on deck 1 the same way, then automix ends with the queue.
+    let third = log.iter().find(|l| l.0 > 7.0 && l.1).expect("deck 1 again");
+    // Deck 2 came in at 4 s playing its 126 BPM track at 120 (0.952×), so it
+    // lasts 6.3 s and the next fade is due 2 s before that: at 8.3 s.
+    let rate = 120.0 / 126.0;
+    let due = 4.0 + (6.0 - 2.0 * rate) / rate;
+    assert!(
+        (third.0 - due).abs() < 0.1,
+        "two seconds before deck 2's end: {} vs {due}",
+        third.0
+    );
+    let last = log.last().unwrap();
+    assert!(!last.1 && !last.2 && !last.4.on, "{last:?}");
+}

@@ -11,6 +11,7 @@ mod analysis;
 mod app_settings;
 mod artwork;
 mod audio_device;
+mod automix;
 mod backup;
 mod change_sets;
 mod cue_edit;
@@ -69,6 +70,7 @@ pub use artwork::{
     SetArtworkInput, SetArtworkOutput,
 };
 pub use audio_device::{ListAudioDevices, OutputRoutingOutput, SetAudioDevice, SetOutputRouting};
+pub use automix::{AutomixSet, AutomixSetInput, AutomixStart, AutomixStartInput, AutomixStop};
 pub use backup::{BackupLibrary, RestoreLibrary};
 pub use change_sets::{
     ApplyChangeSet, ApplyChangeSetInput, ApplyChangeSetOutput, ChangeSetIdInput, ChangeSetOutput,
@@ -513,6 +515,9 @@ registry![
     SamplerPlay,
     SamplerSet,
     SamplerStatus,
+    AutomixStart,
+    AutomixStop,
+    AutomixSet,
     RelatedTracks,
     SaveRelatedTracksRule,
     ListMissingFiles,

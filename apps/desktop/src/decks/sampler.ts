@@ -50,6 +50,8 @@ export const samplerStore = {
   },
   refresh: () => call("sampler_status"),
   load: (slot: number, trackId: number | null) => call("sampler_load", trackId === null ? { slot } : { slot, track_id: trackId }),
+  /** A sampler playlist: its tracks fill the pads from 1. */
+  loadPlaylist: (playlistId: number) => call("sampler_load", { slot: 1, playlist_id: playlistId }),
   play: (slot: number, play: boolean) => call("sampler_play", { slot, action: play ? "play" : "stop" }),
   set: (input: SamplerInput) => call("sampler_set", input),
 };

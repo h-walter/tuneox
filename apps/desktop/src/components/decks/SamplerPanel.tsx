@@ -3,8 +3,50 @@
 // sets the selected pad's mode, gain and sync, and the sampler volume.
 
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { automixStore } from "../../decks/automix";
 import { samplerStore, slotName } from "../../decks/sampler";
 import { DeckButton, Knob } from "./controls";
+
+const FADES = [0, 2, 4, 8, 16, 32];
+
+/** Automix: on while a playlist plays through; stop, fade length and sync. */
+export function AutomixStrip() {
+  const state = useSyncExternalStore(automixStore.subscribe, automixStore.get);
+  useEffect(() => {
+    automixStore.refresh();
+  }, []);
+  useEffect(() => {
+    if (!state.on) return;
+    const timer = setInterval(automixStore.refresh, 1000);
+    return () => clearInterval(timer);
+  }, [state.on]);
+  return (
+    <div className="automix" title="Automix: right-click a playlist and choose Automix">
+      <span className={`strip-label${state.on ? " on" : ""}`}>
+        AUTOMIX{state.on ? ` ▶ ${state.deck}${state.fading ? " ⇄" : ""} · ${state.queued.length} to go` : ""}
+      </span>
+      <select
+        value={state.fade_secs}
+        title="Automix crossfade length"
+        onChange={(e) => automixStore.set({ fade_secs: Number(e.target.value) })}
+      >
+        {FADES.map((s) => (
+          <option key={s} value={s}>
+            {s === 0 ? "CUT" : `${s} s`}
+          </option>
+        ))}
+      </select>
+      <DeckButton active={state.sync} title="Beat-sync each track to the one before" onClick={() => automixStore.set({ sync: !state.sync })}>
+        SYNC
+      </DeckButton>
+      {state.on && (
+        <DeckButton title="Stop automix (the decks keep playing)" onClick={automixStore.stop}>
+          STOP
+        </DeckButton>
+      )}
+    </div>
+  );
+}
 
 export function SamplerPanel() {
   const state = useSyncExternalStore(samplerStore.subscribe, samplerStore.get);

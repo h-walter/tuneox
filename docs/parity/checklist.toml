@@ -1117,6 +1117,10 @@ feature = "Automix from a playlist with transition settings"
 rekordbox = "djplay::AutoMixUnit, AutoMixTempoController, AutoMixCrossfader"
 priority = "P2"
 commands = ["automix_start", "automix_stop", "automix_set"]
+ui = ["Automix crossfade length"]
+tests = ["automix_plays_a_queue_through_with_beat_synced_crossfades", "automix_plays_a_playlist_on_the_decks"]
+notes = "automix_start {playlist_id, from?, fade_secs (default 8, 0 cuts), sync (default on)} plays a playlist through on the two decks: the next track waits on the idle deck; when the playing one has fade_secs left (at its playing speed) the next starts, beat-synced to it if both have grids, and the crossfader moves across; the old deck then pauses, the new one becomes sync master, and the old deck takes the track after. A deck already playing plays out first; missing files are skipped; it ends after the last track. It drives the engine's own commands from a 20 ms tick off the audio thread. automix_set changes fade and sync; automix_stop leaves the decks playing. In the app: Automix in a playlist's menu, and an AUTOMIX strip (fade, SYNC, STOP) under the mixer extras. Not yet: rekordbox's transition-at-phrase/cue-out options, skipping silence at track ends, tempo returning to each track's own BPM."
+manual = ["Right-click a playlist, Automix: three or four tracks play through with 8 s beat-matched blends, then it stops"]
 
 [[item]]
 id = "Y02"

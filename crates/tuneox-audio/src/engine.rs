@@ -27,6 +27,8 @@ use crate::state::{
 use crate::{Error, Result};
 
 /// Commands that can wait in the queue before the audio thread takes them.
+/// How often automix checks the decks.
+const AUTOMIX_TICK: Duration = Duration::from_millis(20);
 const QUEUE: usize = 256;
 /// How long a command waits for the audio thread to apply it.
 const COMMAND_TIMEOUT: Duration = Duration::from_millis(500);
@@ -103,14 +105,15 @@ pub enum ScrubAction {
 /// controls the same engine, which stops when the last one is dropped.
 #[derive(Clone)]
 pub struct Engine {
-    inner: Arc<Inner>,
+    pub(crate) inner: Arc<Inner>,
 }
 
-struct Inner {
+pub(crate) struct Inner {
     shared: Arc<Shared>,
     threads: Mutex<Vec<JoinHandle<()>>>,
     output: Option<Mutex<mpsc::Sender<OutputMessage>>>,
     recording: Mutex<Option<crate::record::Writer>>,
+    pub(crate) automix: Mutex<crate::automix::Automix>,
 }
 
 pub(crate) enum Clock {
@@ -513,14 +516,28 @@ impl Engine {
                 }
             })
             .map_err(|e| Error::Output(format!("couldn't start the event thread: {e}")))?;
-        Ok(Engine {
+        let engine = Engine {
             inner: Arc::new(Inner {
                 shared,
                 threads: Mutex::new(vec![output_thread, events]),
                 output: Some(Mutex::new(output)),
                 recording: Mutex::new(None),
+                automix: Mutex::default(),
             }),
-        })
+        };
+        // Automix's clock. Detached: it holds the engine only for a tick
+        // and ends once the engine's gone.
+        let weak = Arc::downgrade(&engine.inner);
+        std::thread::Builder::new()
+            .name("tuneox-automix".into())
+            .spawn(move || {
+                while let Some(inner) = weak.upgrade() {
+                    Engine { inner }.automix_tick();
+                    std::thread::sleep(AUTOMIX_TICK);
+                }
+            })
+            .map_err(|e| Error::Output(format!("couldn't start the automix thread: {e}")))?;
+        Ok(engine)
     }
 
     /// An engine without a device, for tests and offline rendering. Time
@@ -533,6 +550,7 @@ impl Engine {
                 threads: Mutex::new(Vec::new()),
                 output: None,
                 recording: Mutex::new(None),
+                automix: Mutex::default(),
             }),
         }
     }
@@ -554,6 +572,7 @@ impl Engine {
             core.update(now);
         }
         self.inner.shared.collect_garbage();
+        self.automix_tick();
     }
 
     #[cfg(test)]

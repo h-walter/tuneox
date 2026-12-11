@@ -12,7 +12,7 @@ import { DeckHeader } from "./DeckHeader";
 import { DetailWaveforms } from "./DetailWaveforms";
 import { ChannelStrip, Crossfader, MixerExtras } from "./MixerPanel";
 import { DualControl, OperationPanel } from "./OperationPanel";
-import { SamplerPanel } from "./SamplerPanel";
+import { AutomixStrip, SamplerPanel } from "./SamplerPanel";
 
 export const DualPlayer = memo(function DualPlayer() {
   const settings = useSettings();
@@ -33,6 +33,7 @@ export const DualPlayer = memo(function DualPlayer() {
       {settings.mixerOpen && (
         <div className="col extras-col">
           <MixerExtras />
+          <AutomixStrip />
           <SamplerPanel />
         </div>
       )}

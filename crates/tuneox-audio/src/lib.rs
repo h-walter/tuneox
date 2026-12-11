@@ -23,6 +23,7 @@
 //! caller's thread, with time advanced by [`Engine::render`], for tests.
 
 mod analyze;
+mod automix;
 mod core;
 mod deck;
 mod decode;
@@ -46,6 +47,7 @@ mod tempo;
 mod tests;
 
 pub use analyze::{Analysis, COLUMNS_PER_SECOND, analyze_file};
+pub use automix::{AutomixSettings, AutomixState};
 pub use core::BeatFxUpdate;
 pub use deck::{
     MAX_BPM, MAX_LOOP_BEATS, MAX_SAVED_MEMORY_CUES, MIN_BPM, MIN_LOOP_BEATS, PITCH_BEND,
