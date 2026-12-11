@@ -1675,3 +1675,48 @@ body.dragging-track .tree-drop-new.drop-hover {
   gap: 8px;
   padding: 2px 0;
 }
+
+/* EDIT mode: the track as bar blocks over its waveform. */
+.dialog.edit-mode {
+  width: min(900px, 92vw);
+}
+.edit-blocks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin: 10px 0;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+.edit-block {
+  position: relative;
+  flex-basis: 3%;
+  min-width: 28px;
+  height: 56px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--panel);
+  overflow: hidden;
+}
+.edit-block.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.edit-wave {
+  position: absolute;
+  inset: 4px 2px 14px;
+  display: flex;
+  align-items: center;
+}
+.edit-wave i {
+  flex: 1;
+  background: #3a7bd5;
+}
+.edit-label {
+  position: absolute;
+  bottom: 1px;
+  left: 3px;
+  font-size: 9px;
+  color: var(--text);
+}

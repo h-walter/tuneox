@@ -162,6 +162,32 @@ impl Library {
         Ok(())
     }
 
+    /// A track's EDIT mode arrangement (JSON), if it has one.
+    pub fn track_edit(&self, track: TrackId) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT edit FROM track_edit WHERE track_id = ?1",
+                [track],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Stores a track's arrangement (JSON), or with `None` clears it.
+    pub fn set_track_edit(&self, track: TrackId, edit: Option<&str>) -> Result<()> {
+        match edit {
+            Some(e) => self.conn.execute(
+                "INSERT OR REPLACE INTO track_edit (track_id, edit) VALUES (?1, ?2)",
+                params![track, e],
+            )?,
+            None => self
+                .conn
+                .execute("DELETE FROM track_edit WHERE track_id = ?1", [track])?,
+        };
+        Ok(())
+    }
+
     /// Every track's audio embedding.
     pub fn embeddings(&self) -> Result<Vec<(TrackId, Vec<f32>)>> {
         let mut stmt = self

@@ -65,6 +65,7 @@ _Last updated: 2026-12-11_
 - **Decks:** four decks, key lock, key shift/sync, slip, reverse, brake, loop roll, the deck INFO tab and phrase bars (D04–D09), keyboard mapping (D12), audio device selection (X02).
 - **Performance:** master meters and limiter (X05), headphone cue and output routing (X03–X04), Beat FX, Colour FX and Release FX (F01–F03), the sampler (S01), recording (Q01), automix (Y01) and MIX POINT LINK (Y02, `player_mix_point_link` and LINK on the automix strip), MIDI controllers with rekordbox's own mappings and MIDI Learn (H01–H02), stems via Demucs with per-deck mutes and Stem Cues on hot cues (S03–S04).
 - **AI:** the AI panel, change sets and backups of agent edits (AI01–AI04).
+- **File tools (2026-12-11):** convert files to WAV/AIFF/MP3/AAC keeping cues (L08), recordings split on silence / normalized / imported (Q02), EDIT mode arrangements rendered to new tracks (Z01).
 
 ## In progress
 
@@ -105,6 +106,7 @@ Shipping: [releasing.md](releasing.md) covers updating your installed app from t
 
 ## Decision log
 
+- **2026-12-11** MP3 encoding uses LAME through the LGPL `mp3lame-encoder` crate (built from bundled source); AAC uses macOS's encoder via `afconvert` (no AAC elsewhere). Converted and rendered files drop the encoder's delay from the input and MP3s get no Xing frame, so cues and grids stay on the same frames. Recording post-processing is a separate `process_recording` command the desktop runs after `record_stop`, so the player command stays fast. EDIT mode arrangements live in a `track_edit` table (schema 27).
 - **2026-12-09** Library connections start transactions with `BEGIN IMMEDIATE`. Under WAL, a deferred transaction on a connection that hadn't written yet failed at once with "database is locked" when another connection held the write lock, ignoring the lock wait. In the app, that meant a deck edit made while an import was running could fail, get reset off the deck, and be lost; found by checking I02 against the running app.
 - **2026-12-09** Added music is copied into one flat TuneOx folder, `~/Music/TuneOx/Collection`, and the library points at the copy, so deleting or moving the original loses nothing. Earlier tracks and rekordbox imports stay at their own paths unless consolidated (`consolidate_tracks`), which never deletes the originals; a consolidated track's path survives rekordbox re-imports (`track.path_edited`).
 - **2026-12-08** Established a versioned 7.3.0.0379 audit baseline, feature inventory and prioritized backlog. Preserve edits and command correctness before expanding preparation/export/performance scope; retain explicit runtime and hardware verification gates.

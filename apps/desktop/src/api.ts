@@ -3,7 +3,8 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { OutputInfo } from "./decks/types";
+import type { Beat, OutputInfo } from "./decks/types";
+import type { EditSegment } from "./edit/model";
 
 export type TrackColor =
   | "pink"
@@ -55,6 +56,15 @@ export interface Playlist {
   kind: PlaylistKind;
   position: number;
   track_count: number;
+}
+
+/** EDIT mode: a track's arrangement (`get_track_edit`). */
+export interface TrackEdit {
+  track_id: number;
+  edit: { segments: EditSegment[] };
+  saved: boolean;
+  beats: Beat[];
+  length_us: number;
 }
 
 /** A playlist after a change to its tracks. */
@@ -329,6 +339,23 @@ export const api = {
   /** Copies tracks into ~/Music/TuneOx/Collection and points them at the copies. */
   replaceTrackFile: (trackId: number, path: string) =>
     run<{ path: string }>("replace_track_file", { track_id: trackId, path }),
+  /** rekordbox's Convert File Format: new file beside the original, track repointed. */
+  convertFiles: (trackIds: number[], format: "wav" | "aiff" | "mp3" | "aac") =>
+    run<{ converted: { track_id: number; from: string; path: string }[]; failed: { track_id: number; error: string }[] }>(
+      "convert_files",
+      { track_ids: trackIds, format },
+    ),
+  trackEdit: (trackId: number) => run<TrackEdit>("get_track_edit", { track_id: trackId }),
+  setTrackEdit: (trackId: number, segments: EditSegment[]) =>
+    run<TrackEdit>("set_track_edit", { track_id: trackId, edit: { segments } }),
+  clearTrackEdit: (trackId: number) => run<TrackEdit>("clear_track_edit", { track_id: trackId }),
+  renderEdit: (trackId: number) =>
+    run<{ path: string; duration_secs: number; beats: number; track_id: number | null }>("render_edit", {
+      track_id: trackId,
+    }),
+  /** Split / normalize / import a finished recording, as its settings say. */
+  processRecording: (path: string) =>
+    run<{ files: string[]; track_ids: number[] }>("process_recording", { path }),
   consolidateTracks: (ids?: number[]) =>
     run<{ copied: number[]; already_inside: number; failed: { path: string; error: string }[]; failed_count: number }>(
       "consolidate_tracks",

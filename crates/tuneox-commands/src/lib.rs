@@ -50,6 +50,10 @@ mod suggest;
 mod trash;
 mod undo;
 mod waveform;
+// P3 file tools: format conversion (L08), split/normalize (Q02), EDIT mode (Z01).
+mod convert;
+mod edit_mode;
+mod split;
 
 use std::path::PathBuf;
 
@@ -88,6 +92,7 @@ pub use change_sets::{
     ChangeSetSummary, DiscardChangeSet, GetChangeSet, ListChangeSets, ListChangeSetsInput,
     ListChangeSetsOutput, NOT_STAGEABLE, Preview, StageChanges, StageChangesInput, Step,
 };
+pub use convert::{AudioFormat, ConvertFiles, ConvertFilesInput, ConvertFilesOutput, Destination};
 pub use cue_edit::{
     ConvertCues, ConvertCuesInput, ConvertCuesOutput, CopiedCues, CopyCues, CopyCuesInput,
     CopyCuesOutput, CueEditOutput, SetActiveLoop, SetActiveLoopInput, SetCueColor,
@@ -119,6 +124,10 @@ pub use devices::{
     UsbPlaylist,
 };
 pub use duplicates::{FindDuplicatePlaylists, FindDuplicateTracks, MergeDuplicateTracks};
+pub use edit_mode::{
+    ClearTrackEdit, EditSegment, GetTrackEdit, RenderEdit, RenderEditInput, RenderEditOutput,
+    SetTrackEdit, SetTrackEditInput, TrackEdit, TrackEditOutput,
+};
 pub use edit_tracks::{UpdateTracks, UpdateTracksInput, UpdateTracksOutput};
 pub use events::{SubscribeEvents, SubscribeEventsInput, SubscribeEventsOutput};
 pub use export_usb::{
@@ -188,6 +197,9 @@ pub use sampler::{
     SamplerSetInput, SamplerStatus,
 };
 pub use saves::{Save, SaveFailure, Saver};
+pub use split::{
+    NormalizeAudioFile, ProcessOptions, ProcessOutput, ProcessRecording, SplitAudioFile,
+};
 pub use stems::{DeckStemSet, SeparateStems, SetStemCue, SetStemCueInput, StemCue, StemsStatus};
 pub use stick_cues::{ImportUsbCues, ImportUsbCuesOutput};
 pub use stick_home::{Home, ImportUsbChanges, ImportUsbLibrary, ImportUsbLibraryOutput};
@@ -698,4 +710,12 @@ registry![
     PreviewPlay,
     PreviewStop,
     GetPlayerStatus,
+    ConvertFiles,
+    SplitAudioFile,
+    NormalizeAudioFile,
+    ProcessRecording,
+    GetTrackEdit,
+    SetTrackEdit,
+    ClearTrackEdit,
+    RenderEdit,
 ];

@@ -11,15 +11,17 @@ publish = false
 [dependencies]
 cpal.workspace = true
 lofty = "0.26.0"
+# LGPL-3.0 bindings to LAME (built from source): MP3 encoding for convert_files.
+mp3lame-encoder = "0.3"
 rtrb.workspace = true
 schemars.workspace = true
 serde.workspace = true
 signalsmith-stretch.workspace = true
 symphonia.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
 triple_buffer.workspace = true
 tuneox-core.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
-tempfile.workspace = true
