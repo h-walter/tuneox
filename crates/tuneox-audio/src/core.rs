@@ -78,6 +78,8 @@ pub(crate) enum Control {
     },
     /// Starts (Some) or stops recording the master.
     Record(Option<crate::record::Tap>),
+    /// Joins (Some) or leaves the Ableton Link session.
+    Link(Option<crate::link::LinkHandle>),
     Release {
         deck: usize,
         kind: crate::ReleaseFx,
@@ -248,6 +250,7 @@ pub(crate) enum Garbage {
     Track(Arc<TrackPcm>),
     Stems(Arc<crate::deck::Stems>),
     Grid(Box<Grid>),
+    Link(#[allow(dead_code, reason = "only dropped")] crate::link::LinkHandle),
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -311,6 +314,9 @@ pub(crate) struct Snapshot {
     pub hot_cue_auto_load: bool,
     pub quantize_beats: f64,
     pub sync_bars: bool,
+    /// The master deck's bar phase against the Link session's, in beats,
+    /// while Link is on and the master plays.
+    pub link_phase_error: Option<f64>,
     /// Sequence number of the last command applied.
     pub applied_seq: u64,
     /// Engine clock when `decks[_].position` is heard.
@@ -347,6 +353,12 @@ pub(crate) struct Core {
     recorder: Option<crate::record::Tap>,
     sampler: crate::sampler::Sampler,
     frames_rendered: u64,
+    link: crate::link::LinkSync,
+    /// Timecode readings for decks in DVS mode.
+    pub(crate) dvs: Arc<crate::dvs::Bus>,
+    dvs_modes: [crate::dvs::DvsMode; DECKS],
+    /// Speed set by the record this block, for decks in DVS mode.
+    dvs_speed: [Option<f64>; DECKS],
 }
 
 impl Core {
@@ -379,6 +391,10 @@ impl Core {
             recorder: None,
             sampler: Default::default(),
             frames_rendered: 0,
+            link: Default::default(),
+            dvs: Default::default(),
+            dvs_modes: Default::default(),
+            dvs_speed: [None; DECKS],
         };
         core.publish(0.0);
         core
@@ -403,6 +419,12 @@ impl Core {
     /// Applies queued commands and publishes the resulting state.
     pub(crate) fn update(&mut self, at_ms: f64) {
         self.process_commands();
+        for deck in 0..DECKS {
+            let was = self.dvs_modes[deck];
+            self.dvs_speed[deck] = crate::dvs::drive(&self.dvs, deck, &mut self.decks[deck], was);
+            self.dvs_modes[deck] = self.dvs.mode(deck);
+        }
+        self.link.step(&mut self.decks, self.master, at_ms);
         self.update_rates();
         self.publish(at_ms);
     }
@@ -575,6 +597,11 @@ impl Core {
             }
             // The old tap only lets go of the ring; the writer frees it.
             Control::Record(tap) => self.recorder = tap,
+            Control::Link(handle) => {
+                if let Some(old) = self.link.set(handle) {
+                    self.discard(Garbage::Link(old));
+                }
+            }
             Control::Release { deck, kind, beats } => {
                 let d = &mut self.decks[deck];
                 let bpm = d.original_bpm().filter(|b| *b > 0.0).unwrap_or(120.0) * d.nominal_rate;
@@ -870,10 +897,14 @@ impl Core {
             let fader = self.decks[deck].fader_rate();
             let follow = self
                 .master
-                .filter(|_| self.following(deck))
+                .filter(|_| self.following(deck) && self.dvs_speed[deck].is_none())
                 .and_then(|m| self.sync_target(deck, m));
             let mut correction = 0.0;
             let nominal = match follow {
+                None if self.master == Some(deck) => {
+                    correction = self.link.correction;
+                    fader
+                }
                 None => fader,
                 Some(target) => {
                     if let Some(error_beats) = target.phase_error {
@@ -883,8 +914,10 @@ impl Core {
                 }
             };
             let d = &mut self.decks[deck];
-            let nominal = match d.original_bpm() {
-                Some(bpm) if bpm > 0.0 => nominal.clamp(MIN_BPM / bpm, MAX_BPM / bpm),
+            let nominal = match (self.dvs_speed[deck], d.original_bpm()) {
+                // The record's speed, down to a standstill.
+                (Some(speed), _) => speed,
+                (None, Some(bpm)) if bpm > 0.0 => nominal.clamp(MIN_BPM / bpm, MAX_BPM / bpm),
                 _ => nominal,
             };
             d.nominal_rate = nominal;
@@ -988,6 +1021,7 @@ impl Core {
             hot_cue_auto_load: self.hot_cue_auto_load,
             quantize_beats: self.decks[0].quantize_beats,
             sync_bars: self.sync_bars,
+            link_phase_error: self.link.phase_error,
             applied_seq: self.applied_seq,
             at_ms,
         };

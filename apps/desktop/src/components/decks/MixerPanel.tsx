@@ -6,7 +6,7 @@
 import { useEffect, useState } from "react";
 import { applyEngineMixer, mixerSet } from "../../decks/actions";
 import { meterFill } from "../../decks/meter";
-import { commands, type BeatFxInput, type Recording } from "../../decks/commands";
+import { commands, type BeatFxInput, type LinkStatus, type Recording } from "../../decks/commands";
 import { api, run } from "../../api";
 import { ContextMenu } from "./Overlays";
 import { toast } from "../../decks/toast";
@@ -389,6 +389,35 @@ function RecordButton() {
   );
 }
 
+/** LINK: Ableton Link tempo sync for the master deck; shows the peers. */
+function LinkButton() {
+  const [link, setLink] = useState<LinkStatus | null>(null);
+  useEffect(() => {
+    commands.linkStatus().then(setLink, () => {});
+  }, []);
+  const on = link?.enabled ?? false;
+  useEffect(() => {
+    if (!on) return;
+    const timer = setInterval(() => commands.linkStatus().then(setLink, () => {}), 1000);
+    return () => clearInterval(timer);
+  }, [on]);
+  const toggle = () => commands.linkEnable(!on).then(setLink, toast);
+  return (
+    <DeckButton
+      className="link-btn"
+      active={on}
+      title={
+        on
+          ? `Ableton Link: ${link?.peers ?? 0} peer${link?.peers === 1 ? "" : "s"}, ${link?.tempo_bpm?.toFixed(2) ?? "–"} BPM. The master deck's tempo and bars follow the session · click to leave`
+          : "Ableton Link: share the master tempo and bars with apps on this network"
+      }
+      onClick={toggle}
+    >
+      {on ? `LINK ${link?.peers ?? 0}` : "LINK"}
+    </DeckButton>
+  );
+}
+
 export function MixerExtras() {
   const mixer = useMixer();
   const levels = useLevels();
@@ -419,6 +448,7 @@ export function MixerExtras() {
             LIMIT
           </span>
           <RecordButton />
+          <LinkButton />
         </div>
         <div className="phones">
           <Knob

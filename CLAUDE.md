@@ -40,6 +40,8 @@ Every change updates the docs it affects **in the same commit**:
 
 ## Commands
 
+Building needs cmake (`brew install cmake`): the Ableton Link SDK is compiled from source.
+
 ```bash
 cargo build                                   # whole workspace
 cargo test --workspace

@@ -109,11 +109,14 @@ pub struct Engine {
 }
 
 pub(crate) struct Inner {
-    shared: Arc<Shared>,
+    pub(crate) shared: Arc<Shared>,
     threads: Mutex<Vec<JoinHandle<()>>>,
     output: Option<Mutex<mpsc::Sender<OutputMessage>>>,
     recording: Mutex<Option<crate::record::Writer>>,
     pub(crate) automix: Mutex<crate::automix::Automix>,
+    /// The Ableton Link instance, once Link has been turned on.
+    pub(crate) link: Mutex<Option<std::sync::Arc<rusty_link::AblLink>>>,
+    pub(crate) dvs: Mutex<crate::dvs::EngineDvs>,
 }
 
 pub(crate) enum Clock {
@@ -192,6 +195,8 @@ pub(crate) struct Shared {
     pub device_rate: AtomicU32,
     /// The output to open (`set_output`).
     pub choice: Mutex<OutputChoice>,
+    /// Timecode readings for DVS decks (also held by the core).
+    pub dvs: Arc<crate::dvs::Bus>,
 }
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -205,8 +210,11 @@ impl Shared {
         // Room for everything the queued commands could replace.
         let (garbage_tx, garbage_rx) = rtrb::RingBuffer::new(QUEUE * 2 + 8);
         let (state_tx, state_rx) = triple_buffer::triple_buffer(&Snapshot::default());
+        let core = Core::new(device_rate, command_rx, garbage_tx, state_tx);
+        let dvs = core.dvs.clone();
         Arc::new(Self {
-            core: Mutex::new(Core::new(device_rate, command_rx, garbage_tx, state_tx)),
+            dvs,
+            core: Mutex::new(core),
             commands: Mutex::new((0, command_tx)),
             state: Mutex::new(state_rx),
             garbage: Mutex::new(garbage_rx),
@@ -232,7 +240,7 @@ impl Shared {
         }
     }
 
-    fn snapshot(&self) -> Snapshot {
+    pub(crate) fn snapshot(&self) -> Snapshot {
         *lock(&self.state).read()
     }
 
@@ -529,6 +537,8 @@ impl Engine {
                 output: Some(Mutex::new(output)),
                 recording: Mutex::new(None),
                 automix: Mutex::default(),
+                link: Mutex::default(),
+                dvs: Mutex::default(),
             }),
         };
         // Automix's clock. Detached: it holds the engine only for a tick
@@ -557,11 +567,13 @@ impl Engine {
                 output: None,
                 recording: Mutex::new(None),
                 automix: Mutex::default(),
+                link: Mutex::default(),
+                dvs: Mutex::default(),
             }),
         }
     }
 
-    fn is_offline(&self) -> bool {
+    pub(crate) fn is_offline(&self) -> bool {
         matches!(self.inner.shared.clock, Clock::Virtual)
     }
 
@@ -770,7 +782,7 @@ impl Engine {
     }
 
     /// Queues a command and waits until the audio thread has applied it.
-    fn send(&self, control: Control) -> Result<()> {
+    pub(crate) fn send(&self, control: Control) -> Result<()> {
         let shared = &self.inner.shared;
         let seq = {
             let mut commands = lock(&shared.commands);

@@ -20,6 +20,7 @@ mod decks;
 mod device_playlists;
 mod devices;
 mod duplicates;
+mod dvs;
 mod edit_tracks;
 pub mod events;
 mod export_usb;
@@ -30,6 +31,7 @@ pub mod host;
 mod hot_cue_banks;
 mod import_rekordbox;
 mod library;
+mod link;
 mod link_export;
 pub mod midi;
 mod missing;
@@ -125,6 +127,7 @@ pub use devices::{
     UsbPlaylist,
 };
 pub use duplicates::{FindDuplicatePlaylists, FindDuplicateTracks, MergeDuplicateTracks};
+pub use dvs::{DvsCalibrate, DvsCalibration, DvsEnable, DvsEnableInput, InputDevice};
 pub use edit_mode::{
     ClearTrackEdit, EditSegment, GetTrackEdit, RenderEdit, RenderEditInput, RenderEditOutput,
     SetTrackEdit, SetTrackEditInput, TrackEdit, TrackEditOutput,
@@ -165,6 +168,7 @@ pub use library::{
     ListTracksInput, ListTracksOutput, NoInput, SearchTracks, SearchTracksInput,
     SearchTracksOutput, SetTagList, SetTagListInput,
 };
+pub use link::{LinkEnable, LinkEnableInput, LinkStatusCommand};
 pub use link_export::{
     Interface, LinkExportStart, LinkExportStartInput, LinkExportStatus, LinkExportStatusOutput,
     LinkExportStop, Player,
@@ -581,6 +585,10 @@ registry![
     RecordStart,
     RecordStop,
     RecordStatus,
+    LinkEnable,
+    LinkStatusCommand,
+    DvsEnable,
+    DvsCalibrate,
     SamplerLoad,
     SamplerPlay,
     SamplerSet,
