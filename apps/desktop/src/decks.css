@@ -125,6 +125,66 @@
   min-width: 0;
 }
 
+/* 4 decks: taller, with C and D's controls beside A and B's. */
+.dual.four {
+  height: var(--decks-h4, clamp(600px, 78vh, 820px));
+}
+
+/* Compact headers so the four lanes keep some height. */
+.dual.four .deck-info {
+  height: 32px;
+}
+
+.dual.four .overview {
+  height: 28px;
+}
+
+.dual.four .deck-info .artist {
+  display: none;
+}
+
+.dual.four .op-col {
+  width: 128px;
+}
+
+.dual.four .mix-col {
+  width: 140px;
+}
+
+.deck-pair {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.deck-pair > * {
+  flex: 1;
+  min-width: 0;
+}
+
+.deck-pair > * + * {
+  border-left: 1px solid var(--d-line);
+}
+
+.op-toggles {
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+}
+
+.deck-head.deck-3 {
+  border-bottom: 1px solid var(--d-line);
+}
+
+.deck-head.deck-4 {
+  border-top: 1px solid var(--d-line);
+}
+
+.dual.four .cue-panel.deck-3,
+.dual.four .cue-panel.deck-2 {
+  border-bottom: 1px solid var(--d-line);
+}
+
 .sub-col {
   width: var(--cue-w, 212px);
   flex-shrink: 0;
@@ -687,9 +747,16 @@
 .deck-func {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   height: 30px;
-  overflow: hidden;
+  /* A narrow window scrolls the row sideways (trackpad) rather than cutting it off. */
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.deck-func::-webkit-scrollbar {
+  display: none;
 }
 
 .deck-func .group {
@@ -847,6 +914,99 @@ canvas.detail {
   margin-left: 5px;
   color: #6c6e76;
   font-weight: 600;
+}
+
+.deck-info-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  gap: 6px;
+  overflow: hidden;
+}
+
+.deck-info-panel.empty,
+.phrase-none {
+  color: #6c6e76;
+  font-size: 10px;
+}
+
+.info-top {
+  display: flex;
+  gap: 8px;
+  min-height: 0;
+}
+
+.info-art {
+  width: 64px;
+  height: 64px;
+  flex-shrink: 0;
+  border-radius: 3px;
+  object-fit: cover;
+  background: #1a1b1f;
+}
+
+.deck-info-panel dl {
+  margin: 0;
+  min-width: 0;
+  font-size: 10px;
+}
+
+.deck-info-panel dl > div {
+  display: flex;
+  gap: 6px;
+}
+
+.deck-info-panel dt {
+  width: 34px;
+  flex-shrink: 0;
+  color: #6c6e76;
+}
+
+.deck-info-panel dd {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.phrase-list {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+  font-size: 10.5px;
+}
+
+.phrase-list li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  border-radius: 2px;
+}
+
+.phrase-list li:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.phrase-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+.phrase-name {
+  flex: 1;
+}
+
+.phrase-time {
+  color: #8a8c94;
+  font-variant-numeric: tabular-nums;
 }
 
 .cue-list {
@@ -1097,13 +1257,17 @@ body.dragging-track * {
 }
 
 .dual.drop-1 [data-deck="1"],
-.dual.drop-2 [data-deck="2"] {
+.dual.drop-2 [data-deck="2"],
+.dual.drop-3 [data-deck="3"],
+.dual.drop-4 [data-deck="4"] {
   box-shadow: inset 0 0 0 2px var(--d-accent);
   background-color: rgba(20, 115, 235, 0.1);
 }
 
 .dual.drop-1 .detail-area::after,
-.dual.drop-2 .detail-area::after {
+.dual.drop-2 .detail-area::after,
+.dual.drop-3 .detail-area::after,
+.dual.drop-4 .detail-area::after {
   content: "";
   position: absolute;
   left: 30px;
@@ -1120,6 +1284,28 @@ body.dragging-track * {
 
 .dual.drop-2 .detail-area::after {
   bottom: 0;
+}
+
+/* 4 decks: lanes 3, 1, 2, 4 top to bottom. */
+.dual.four.drop-3 .detail-area::after {
+  top: 0;
+  height: 25%;
+}
+
+.dual.four.drop-1 .detail-area::after {
+  top: 25%;
+  height: 25%;
+}
+
+.dual.four.drop-2 .detail-area::after {
+  top: 50%;
+  bottom: auto;
+  height: 25%;
+}
+
+.dual.four.drop-4 .detail-area::after {
+  top: 75%;
+  height: 25%;
 }
 
 /* Overlays */

@@ -42,7 +42,7 @@ pub struct SetCueCommentInput {
 pub struct CueEditOutput {
     /// The cues edited, as they were before (for undo).
     pub previous: Vec<Cue>,
-    /// Decks (1 or 2) holding the track, which show the change.
+    /// Decks (1–4) holding the track, which show the change.
     pub decks: Vec<u8>,
 }
 

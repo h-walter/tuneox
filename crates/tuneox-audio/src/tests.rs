@@ -1172,9 +1172,94 @@ fn track_end_stops_the_deck() {
 }
 
 #[test]
+fn four_decks_play_independently() {
+    let engine = Engine::offline(RATE);
+    // A tone of its own on each deck.
+    let freqs = [220.0, 330.0, 495.0, 660.0];
+    for (d, &f) in freqs.iter().enumerate() {
+        let deck = d as u8 + 1;
+        engine
+            .load(
+                deck,
+                samples(
+                    RATE,
+                    tones(RATE, 6.0, &[(f, 0.25)]),
+                    Some(grid(0.0, 120.0 + 2.0 * d as f64, 12)),
+                    vec![],
+                ),
+            )
+            .unwrap();
+    }
+    // Decks 1 and 3 play; 3 runs 10% fast.
+    engine.set_tempo(3, 10.0).unwrap();
+    engine.play(1).unwrap();
+    engine.play(3).unwrap();
+    render(&engine, 0.2);
+    let out = left(&render(&engine, 1.0));
+    let level = |f| db(amplitude(&out, f, RATE) / 0.25);
+    assert!(
+        level(220.0) > -6.0 && level(495.0 * 1.1) > -6.0,
+        "decks 1 and 3 heard"
+    );
+    assert!(
+        level(330.0) < -40.0 && level(660.0) < -40.0,
+        "paused decks 2 and 4 silent"
+    );
+    let status = engine.status();
+    assert_eq!(status.decks.len(), 4);
+    assert_near(status.decks[0].position_us, 1_200_000, 1.0, "deck 1");
+    assert_near(
+        status.decks[2].position_us,
+        1_320_000,
+        1.0,
+        "deck 3 at +10%",
+    );
+    assert!(!status.decks[1].playing && !status.decks[3].playing);
+
+    // The crossfader: hard left keeps the A side (1 and 3), hard right only B.
+    engine.play(4).unwrap();
+    engine
+        .set_mixer(MixerSettingsUpdate {
+            crossfader: Some(1.0),
+            ..Default::default()
+        })
+        .unwrap();
+    render(&engine, 0.2);
+    let b_only = left(&render(&engine, 0.5));
+    let level = |f| db(amplitude(&b_only, f, RATE) / 0.25);
+    assert!(level(660.0) > -6.0, "deck 4 on B");
+    assert!(
+        level(220.0) < -40.0 && level(495.0 * 1.1) < -40.0,
+        "A side cut"
+    );
+    // Deck 4's channel fader is its own.
+    engine
+        .set_mixer(MixerSettingsUpdate {
+            deck: Some(4),
+            volume: Some(0.0),
+            ..Default::default()
+        })
+        .unwrap();
+    render(&engine, 0.2);
+    let muted = left(&render(&engine, 0.5));
+    assert!(db(amplitude(&muted, 660.0, RATE) / 0.25) < -40.0);
+
+    // Sync: deck 2 follows deck 3, the master, across the four.
+    engine.set_master(3).unwrap();
+    engine.sync(2, SyncMode::Bpm).unwrap();
+    let master_bpm = engine.deck(3).unwrap().bpm.unwrap();
+    assert!((master_bpm - 124.0 * 1.1).abs() < 0.01, "{master_bpm}");
+    assert!(
+        (engine.deck(2).unwrap().bpm.unwrap() - master_bpm).abs() < 0.01,
+        "deck 2 follows deck 3"
+    );
+}
+
+#[test]
 fn commands_check_their_deck() {
     let engine = Engine::offline(RATE);
-    assert!(matches!(engine.play(3), Err(Error::InvalidDeck(3))));
+    assert!(matches!(engine.play(5), Err(Error::InvalidDeck(5))));
+    assert!(matches!(engine.play(0), Err(Error::InvalidDeck(0))));
     assert!(matches!(engine.play(1), Err(Error::NoTrack(1))));
     engine
         .load(1, samples(RATE, noise(RATE, 1.0), None, vec![]))
@@ -1824,13 +1909,13 @@ fn event_handler_receives_events() {
     let sink = seen.clone();
     engine.on_event(move |e| sink.lock().unwrap().push(e.clone()));
     engine.poll_events();
-    // Two decks, the mixer and the preview player.
-    assert_eq!(seen.lock().unwrap().len(), 4);
+    // Four decks, the mixer and the preview player.
+    assert_eq!(seen.lock().unwrap().len(), 6);
     let json = serde_json::to_value(&seen.lock().unwrap()[0]).unwrap();
     assert_eq!(json["kind"], "deck");
     assert!(json["sent_at_ms"].is_number());
     assert!(json["position_us"].is_number());
-    let json = serde_json::to_value(&seen.lock().unwrap()[3]).unwrap();
+    let json = serde_json::to_value(&seen.lock().unwrap()[5]).unwrap();
     assert_eq!(json["kind"], "preview");
     assert_eq!(json["playing"], false);
 }
@@ -2735,6 +2820,138 @@ fn switches_output_device() {
         original,
         "back to the rate it had"
     );
+}
+
+// Slip, reverse, brake, loop roll ------------------------------------------------
+
+fn pos(engine: &Engine, deck: u8) -> i64 {
+    engine.deck(deck).unwrap().position_us
+}
+
+#[test]
+fn reverse_plays_backwards_and_slip_picks_up_where_the_track_got_to() {
+    let engine = Engine::offline(RATE);
+    click_deck(&engine, 1, 120.0, 0.0, vec![]);
+    engine.seek(1, 4_000_000).unwrap();
+    engine.play(1).unwrap();
+    render(&engine, 1.0);
+    assert_near(pos(&engine, 1), 5_000_000, 1.0, "played on");
+
+    // Without SLIP, REV just turns the record round.
+    engine.set_reverse(1, true).unwrap();
+    render(&engine, 1.0);
+    assert_near(pos(&engine, 1), 4_000_000, 1.0, "backwards");
+    assert!(engine.deck(1).unwrap().slip_position_us.is_none());
+    engine.set_reverse(1, false).unwrap();
+    render(&engine, 0.5);
+    assert_near(pos(&engine, 1), 4_500_000, 1.0, "forwards again from there");
+
+    // With SLIP the track runs on underneath and playback picks up there.
+    engine.set_slip(1, true).unwrap();
+    engine.set_reverse(1, true).unwrap();
+    render(&engine, 1.0);
+    let state = engine.deck(1).unwrap();
+    assert!(state.reverse && state.slip);
+    assert_near(state.position_us, 3_500_000, 1.0, "backwards");
+    assert_near(
+        state.slip_position_us.unwrap(),
+        5_500_000,
+        1.0,
+        "underneath",
+    );
+    engine.set_reverse(1, false).unwrap();
+    assert_near(pos(&engine, 1), 5_500_000, 1.0, "picked up");
+    assert!(engine.deck(1).unwrap().slip_position_us.is_none());
+
+    // A slip pause: the track runs on while paused.
+    engine.pause(1).unwrap();
+    render(&engine, 1.0);
+    assert_near(pos(&engine, 1), 5_500_000, 1.0, "paused");
+    engine.play(1).unwrap();
+    assert_near(pos(&engine, 1), 6_500_000, 1.0, "picked up after the pause");
+
+    // Backwards into the start: it stops there.
+    engine.set_slip(1, false).unwrap();
+    engine.seek(1, 300_000).unwrap();
+    engine.set_reverse(1, true).unwrap();
+    render(&engine, 0.5);
+    let state = engine.deck(1).unwrap();
+    assert_eq!(state.position_us, 0);
+    assert!(!state.playing);
+}
+
+#[test]
+fn brake_and_spin_back_slow_the_deck_to_a_stop() {
+    let engine = Engine::offline(RATE);
+    click_deck(&engine, 1, 120.0, 0.0, vec![]);
+    engine.seek(1, 4_000_000).unwrap();
+    engine.play(1).unwrap();
+    engine.brake(1, 1.0, false).unwrap();
+    render(&engine, 0.5);
+    assert!(engine.deck(1).unwrap().braking);
+    render(&engine, 0.7);
+    let state = engine.deck(1).unwrap();
+    assert!(!state.playing && !state.braking);
+    // Slowing evenly from full speed to 0 over 1 s covers half a second.
+    assert_near(state.position_us, 4_500_000, 2_000.0, "braked");
+
+    // Spin back: thrown backwards at 3× and slowing to a stop over 1 s.
+    engine.play(1).unwrap();
+    engine.brake(1, 1.0, true).unwrap();
+    render(&engine, 1.2);
+    let state = engine.deck(1).unwrap();
+    assert!(!state.playing);
+    assert_near(state.position_us, 3_000_000, 2_000.0, "spun back");
+
+    // PLAY during a brake carries on at full speed.
+    engine.play(1).unwrap();
+    engine.brake(1, 2.0, false).unwrap();
+    render(&engine, 0.1);
+    engine.play(1).unwrap();
+    render(&engine, 0.1);
+    let before = pos(&engine, 1);
+    render(&engine, 0.5);
+    assert_near(pos(&engine, 1) - before, 500_000, 1.0, "full speed");
+    assert!(!engine.deck(1).unwrap().braking);
+}
+
+#[test]
+fn loop_roll_loops_while_held_then_picks_up_where_the_track_got_to() {
+    let engine = Engine::offline(RATE);
+    click_deck(&engine, 1, 120.0, 0.0, vec![]);
+    engine.play(1).unwrap();
+    render(&engine, 1.25);
+    // Beat 2.5: a one-beat roll starts on the beat just played (1.0 s).
+    let state = engine.loop_roll(1, 1.0, true).unwrap();
+    assert!(state.loop_roll);
+    render(&engine, 1.0);
+    let state = engine.deck(1).unwrap();
+    let lp = state.active_loop.expect("rolling");
+    assert_eq!((lp.start_us, lp.end_us), (1_000_000, 1_500_000));
+    assert!((1_000_000..1_500_000).contains(&state.position_us));
+    assert_near(
+        state.slip_position_us.unwrap(),
+        2_250_000,
+        1.0,
+        "underneath",
+    );
+    // A smaller roll keeps the start.
+    engine.loop_roll(1, 0.5, true).unwrap();
+    let lp = engine.deck(1).unwrap().active_loop.unwrap();
+    assert_eq!((lp.start_us, lp.end_us), (1_000_000, 1_250_000));
+
+    let state = engine.loop_roll(1, 0.5, false).unwrap();
+    assert!(!state.loop_roll && state.active_loop.is_none() && state.playing);
+    assert_near(state.position_us, 2_250_000, 1.0, "picked up");
+    // The roll isn't what RELOOP brings back.
+    assert!(engine.reloop(1).unwrap().active_loop.is_none());
+
+    // With SLIP on, an ordinary beat loop slips too.
+    engine.set_slip(1, true).unwrap();
+    engine.beat_loop(1, 1.0).unwrap();
+    render(&engine, 1.0);
+    engine.loop_exit(1).unwrap();
+    assert_near(pos(&engine, 1), 3_250_000, 1.0, "slip loop picked up");
 }
 
 #[test]

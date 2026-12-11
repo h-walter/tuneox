@@ -7,6 +7,8 @@
 
 use std::f64::consts::PI;
 
+use crate::deck::DECKS;
+
 /// Low/mid crossover. A DJM-style isolator split; to be confirmed against
 /// rekordbox (research part A).
 const LOW_MID_HZ: f64 = 250.0;
@@ -63,8 +65,8 @@ impl ChannelSettings {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct MixerSettings {
-    pub channels: [ChannelSettings; 2],
-    /// −1 = only deck 1, 0 = both, 1 = only deck 2.
+    pub channels: [ChannelSettings; DECKS],
+    /// −1 = only the A side (decks 1 and 3), 0 = both, 1 = only B (2 and 4).
     pub crossfader: f32,
     pub master_volume: f32,
 }
@@ -72,7 +74,7 @@ pub(crate) struct MixerSettings {
 impl Default for MixerSettings {
     fn default() -> Self {
         Self {
-            channels: [ChannelSettings::default(); 2],
+            channels: [ChannelSettings::default(); DECKS],
             crossfader: 0.0,
             master_volume: 1.0,
         }
@@ -88,7 +90,13 @@ pub(crate) fn eq_gain(db: f32) -> f32 {
     }
 }
 
-/// Gains for decks 1 and 2 at crossfader position `x`: a constant-power
+/// The crossfader side a deck (0-based) is on: decks 1 and 3 on A (0),
+/// 2 and 4 on B (1), as rekordbox's 4-deck mixer assigns them by default.
+pub(crate) fn side(deck: usize) -> usize {
+    deck % 2
+}
+
+/// Gains for the A and B sides at crossfader position `x`: a constant-power
 /// curve, both at −3 dB in the middle.
 pub(crate) fn crossfader_gains(x: f32) -> [f32; 2] {
     let angle = (x.clamp(-1.0, 1.0) + 1.0) * std::f32::consts::FRAC_PI_4;
@@ -215,7 +223,7 @@ impl Channel {
 
 pub(crate) struct Mixer {
     pub settings: MixerSettings,
-    channels: [Channel; 2],
+    channels: [Channel; DECKS],
     master: f32,
 }
 
@@ -224,12 +232,12 @@ impl Mixer {
         let settings = MixerSettings::default();
         let mut mixer = Self {
             settings,
-            channels: [Channel::new(sample_rate), Channel::new(sample_rate)],
+            channels: std::array::from_fn(|_| Channel::new(sample_rate)),
             master: settings.master_volume,
         };
         let xf = crossfader_gains(settings.crossfader);
-        for (channel, xf) in mixer.channels.iter_mut().zip(xf) {
-            channel.gain = xf;
+        for (d, channel) in mixer.channels.iter_mut().enumerate() {
+            channel.gain = xf[side(d)];
         }
         mixer
     }
@@ -240,25 +248,25 @@ impl Mixer {
         }
     }
 
-    /// Mixes the two decks' stereo signals into `out` (interleaved stereo).
+    /// Mixes the decks' stereo signals into `out` (interleaved stereo).
     /// `decks[d]` is `(left, right)` for deck `d`, each `out.len() / 2` long.
     /// `bus` (the preview player, already at its own gain) joins after the
     /// channels, before the master volume.
     pub(crate) fn process(
         &mut self,
-        decks: [(&[f32], &[f32]); 2],
+        decks: &[(&[f32], &[f32]); DECKS],
         bus: (&[f32], &[f32]),
         out: &mut [f32],
     ) {
         let frames = out.len() / 2;
         out.fill(0.0);
         let xf = crossfader_gains(self.settings.crossfader);
-        for (d, (left, right)) in decks.into_iter().enumerate() {
+        for (d, &(left, right)) in decks.iter().enumerate() {
             let settings = self.settings.channels[d];
             let channel = &mut self.channels[d];
             let target_bands = settings.band_gains();
             let auto_gain = 10f32.powf(settings.auto_gain_db / 20.0);
-            let target_gain = settings.volume.clamp(0.0, 1.0) * xf[d] * auto_gain;
+            let target_gain = settings.volume.clamp(0.0, 1.0) * xf[side(d)] * auto_gain;
             let target_wet = if target_bands == [1.0; 3] { 0.0 } else { 1.0 };
             let start_bands = channel.bands;
             let start_gain = channel.gain;

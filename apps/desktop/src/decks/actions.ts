@@ -12,7 +12,7 @@ import { store } from "./store";
 import { toast } from "./toast";
 import { trackData } from "./trackData";
 import { pushUndo } from "../undo";
-import type { AutoCue, BendDirection, DeckId, DeckState, MixerState } from "./types";
+import { deckLetter, shownDecks, type AutoCue, type BendDirection, type ButtonAction, type DeckId, type DeckState, type MixerState } from "./types";
 
 const engineNow = () => store.clock.engineNow(performance.now());
 
@@ -27,10 +27,10 @@ export function deckState(deck: DeckId): DeckState {
 
 const loaded = (deck: DeckId) => store.deck(deck).track_id != null;
 
-/** The decks a transport action goes to: both with DUAL CONTROL on. */
+/** The decks a transport action goes to: every shown deck with DUAL CONTROL on. */
 function targets(deck: DeckId): DeckId[] {
   if (!settings.get().dualControl) return [deck];
-  return ([1, 2] as DeckId[]).filter((d) => d === deck || loaded(d));
+  return shownDecks(settings.get().fourDecks).filter((d) => d === deck || loaded(d));
 }
 
 function send(deck: DeckId, request: Promise<DeckState>, patch?: Partial<DeckState>): Promise<void> {
@@ -148,8 +148,7 @@ export function memoryCueDeleteHere(deck: DeckId): void {
   if (state.track_id == null) return;
   const index = memoryCueAt(state, currentPosition(deck));
   if (index == null) {
-    const letter = deck === 1 ? "A" : "B";
-    toast(`Deck ${letter} isn't on a memory cue. Call one first (A–; or N/B), then X deletes it.`);
+    toast(`Deck ${deckLetter(deck)} isn't on a memory cue. Call one first (A–; or N/B), then X deletes it.`);
     return;
   }
   memoryCueDelete(deck, index);
@@ -575,6 +574,26 @@ export function keySync(deck: DeckId): void {
   if (loaded(deck)) send(deck, commands.keySync(deck));
 }
 
+export function slip(deck: DeckId): void {
+  const on = !store.deck(deck).slip;
+  send(deck, commands.slip(deck, on), { slip: on });
+}
+
+export function reverse(deck: DeckId): void {
+  const on = !store.deck(deck).reverse;
+  send(deck, commands.reverse(deck, on), { reverse: on });
+}
+
+/** Brake (or spin back) a playing deck to a stop. */
+export function brake(deck: DeckId, spinBack: boolean): void {
+  if (store.deck(deck).playing) send(deck, commands.brake(deck, spinBack));
+}
+
+/** A roll pad going down or coming back up. */
+export function loopRoll(deck: DeckId, beats: number, action: ButtonAction): void {
+  if (loaded(deck)) send(deck, commands.loopRoll(deck, beats, action));
+}
+
 export function toggleQuantize(deck: DeckId): void {
   const on = !store.deck(deck).quantize;
   send(deck, commands.setQuantize(deck, on), { quantize: on });
@@ -658,7 +677,7 @@ let engineMixer: MixerState | null = null;
 
 function applyLocally(input: MixerInput): void {
   const m = store.mixer;
-  const next: MixerState = { ...m, channels: [{ ...m.channels[0] }, { ...m.channels[1] }] };
+  const next: MixerState = { ...m, channels: m.channels.map((c) => ({ ...c })) };
   if (input.deck) {
     const { deck, ...channel } = input;
     Object.assign(next.channels[deck - 1], channel);

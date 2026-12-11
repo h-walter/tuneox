@@ -102,7 +102,7 @@ impl Command for GridSetDownbeat {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GridShiftInput {
-    /// 1 or 2.
+    /// 1–4.
     pub deck: u8,
     /// Milliseconds to move the grid: positive is later, negative earlier.
     pub ms: f64,
@@ -134,7 +134,7 @@ impl Command for GridShift {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GridSetBpmInput {
-    /// 1 or 2.
+    /// 1–4.
     pub deck: u8,
     /// The new tempo, 20–999.
     pub bpm: f64,
@@ -271,7 +271,7 @@ pub struct SetBeatGridInput {
 
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct SetBeatGridOutput {
-    /// Decks (1 or 2) holding the track, which now use this grid.
+    /// Decks (1–4) holding the track, which now use this grid.
     pub decks: Vec<u8>,
 }
 

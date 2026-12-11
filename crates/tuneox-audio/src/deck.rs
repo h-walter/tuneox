@@ -21,6 +21,9 @@ use crate::pcm::TrackPcm;
 pub use crate::state::SyncMode;
 
 /// Hot cue pads A–P, as rekordbox 7.3's PERFORMANCE screen.
+/// Decks the engine has (rekordbox's 4-deck layouts).
+pub const DECKS: usize = 4;
+
 pub const HOT_CUES: usize = 16;
 /// Memory cues a deck can hold (imported tracks may have more than the 10
 /// rekordbox lets you save; see [`MAX_SAVED_MEMORY_CUES`]).
@@ -37,6 +40,9 @@ pub const MAX_BPM: f64 = 499.0;
 /// its jog-ring speed (`setJogRingSpeed(±0.1)`), whose percent is unknown;
 /// 4 % is a clearly audible but controllable nudge.
 pub const PITCH_BEND: f64 = 0.04;
+
+/// How fast a spin-back throws the record backwards, as a factor of its rate.
+pub const SPIN_BACK_SPEED: f64 = 3.0;
 
 /// Positions closer than this are the same position (e.g. "at the cue").
 const SAME_POSITION: f64 = 0.001;
@@ -176,6 +182,24 @@ struct Tail {
     level: f32,
 }
 
+/// Where playback would be without the slip move under way (SLIP, loop
+/// roll): the deck picks up here when the move ends.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Shadow {
+    pos: f64,
+    /// It runs on (the deck was playing when the move began).
+    moving: bool,
+}
+
+/// A brake or spin-back under way: the speed (as a factor of the rate,
+/// negative backwards) falls to 0 at `fall` per second, then the deck
+/// pauses.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Brake {
+    speed: f64,
+    fall: f64,
+}
+
 /// The deck being dragged like a record (`deck_scrub`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Scrub {
@@ -245,7 +269,7 @@ pub(crate) struct Deck {
     pub sync: SyncMode,
     pub quantize: bool,
     /// Quantize resolution in beats (rekordbox EXPORT's "Quantize Beat
-    /// Value": 1/8, 1/4, 1/2 or 1), the same on both decks.
+    /// Value": 1/8, 1/4, 1/2 or 1), the same on all decks.
     pub quantize_beats: f64,
     /// −1 while bending back, +1 forward.
     pub bend: i8,
@@ -257,6 +281,15 @@ pub(crate) struct Deck {
     pub key_lock: bool,
     /// Key shift in semitones, −12…12: the pitch moves without the tempo.
     pub key_shift: i8,
+    /// SLIP: reverse, scrubbing, pausing and beat loops leave the track
+    /// running underneath, and playback picks up there when they end.
+    pub slip: bool,
+    /// REV: plays backwards.
+    pub reverse: bool,
+    shadow: Option<Shadow>,
+    /// A loop roll is held (a slip loop, whatever SLIP says).
+    pub rolling: bool,
+    brake: Option<Brake>,
     stretcher: Box<KeyLock>,
 
     /// Counts position discontinuities (jumps, loop wraps, loads).
@@ -300,6 +333,11 @@ impl Default for Deck {
             rate: 1.0,
             key_lock: false,
             key_shift: 0,
+            slip: false,
+            reverse: false,
+            shadow: None,
+            rolling: false,
+            brake: None,
             stretcher: Box::new(KeyLock::new(48_000)),
             jumps: 0,
             stalled: false,
@@ -389,6 +427,15 @@ impl Deck {
     // Transport -----------------------------------------------------------
 
     pub fn play(&mut self) {
+        self.brake = None;
+        if let Some(shadow) = &mut self.shadow {
+            if self.reverse || self.scrub.is_some() || self.active_loop.is_some() {
+                shadow.moving = true;
+            } else {
+                // Back from a slip pause: where the track has got to.
+                self.slip_end();
+            }
+        }
         if self.held.take().is_some() {
             // PLAY while holding CUE: keep playing after release.
             self.play_latched = true;
@@ -404,7 +451,16 @@ impl Deck {
         self.play_latched = true;
     }
 
+    /// PAUSE. With SLIP on the track runs on underneath.
     pub fn pause(&mut self) {
+        if self.play_latched && self.scrub.is_none() {
+            self.slip_begin(false);
+        }
+        self.halt();
+    }
+
+    fn halt(&mut self) {
+        self.brake = None;
         let pos = self.pos;
         match &mut self.scrub {
             // A released record stops where it is.
@@ -431,7 +487,8 @@ impl Deck {
     /// Back cue: return to the cue point (the start if none is set) and
     /// pause.
     fn cue_press_while_playing(&mut self) {
-        self.pause();
+        self.shadow = None;
+        self.halt();
         self.jump_to(self.cue.unwrap_or(0.0));
     }
 
@@ -578,7 +635,8 @@ impl Deck {
                 .find(|c| c.start < self.pos - SAME_POSITION),
         };
         let Some(cue) = found else { return };
-        self.pause();
+        self.shadow = None;
+        self.halt();
         self.set_cue(cue.start);
         match cue.end.filter(|&end| end > cue.start) {
             Some(end) => {
@@ -673,11 +731,125 @@ impl Deck {
         };
         let end = grid.shift(start, beats);
         if end > start {
+            if self.active_loop.is_none() {
+                self.slip_begin(false);
+            }
             self.set_loop_and_wrap(Loop {
                 start,
                 end,
                 beats: Some(beats),
             });
+        }
+    }
+
+    /// Loop roll: while held, a `beats` loop from the beat just played,
+    /// with the track running on underneath; on release playback picks up
+    /// where it would have been. A new size while rolling keeps the start.
+    pub fn loop_roll(&mut self, beats: f64, press: bool) {
+        if !press {
+            if self.rolling {
+                self.rolling = false;
+                self.active_loop = None;
+                self.slip_end();
+            }
+            return;
+        }
+        let Some(grid) = &self.grid else { return };
+        let start = match self.active_loop.filter(|_| self.rolling) {
+            Some(lp) => lp.start,
+            None if self.quantize => {
+                let unit = beats.min(self.quantize_beats);
+                grid.time_at((grid.beat_at(self.pos) / unit + 1e-9).floor() * unit)
+            }
+            None => self.pos,
+        };
+        let end = grid.shift(start, beats);
+        if end <= start {
+            return;
+        }
+        if !self.rolling {
+            self.slip_begin(true);
+            self.rolling = true;
+        }
+        // A roll doesn't become the loop RELOOP brings back.
+        let last = self.last_loop;
+        self.set_loop_and_wrap(Loop {
+            start,
+            end,
+            beats: Some(beats),
+        });
+        self.last_loop = last;
+    }
+
+    /// SLIP on or off. Off drops the track running underneath (but not a
+    /// loop roll's).
+    pub fn set_slip(&mut self, on: bool) {
+        self.slip = on;
+        if !on && !self.rolling {
+            self.shadow = None;
+        }
+    }
+
+    /// REV on or off. With SLIP, turning it off picks up where the track
+    /// would have been.
+    pub fn set_reverse(&mut self, on: bool) {
+        if on == self.reverse {
+            return;
+        }
+        if on {
+            self.slip_begin(false);
+        }
+        self.reverse = on;
+        if !on && self.active_loop.is_none() && self.scrub.is_none() {
+            self.slip_end();
+        }
+    }
+
+    /// Brake: a playing deck slows to a stop over `seconds`, as a turntable
+    /// switched off; `spin_back` throws it backwards first and lets it slow
+    /// to a stop. PLAY during it carries on.
+    pub fn brake(&mut self, seconds: f64, spin_back: bool) {
+        if !self.play_latched || self.scrub.is_some() {
+            return;
+        }
+        let speed = if spin_back { -SPIN_BACK_SPEED } else { 1.0 };
+        self.brake = Some(Brake {
+            speed,
+            fall: speed.abs() / seconds.clamp(0.05, 10.0),
+        });
+    }
+
+    /// The track running underneath during a slip move, if any.
+    pub fn slip_position(&self) -> Option<f64> {
+        self.shadow.map(|s| s.pos)
+    }
+
+    /// Playback speed as a factor of the rate: negative in reverse, falling
+    /// during a brake.
+    pub fn speed(&self) -> f64 {
+        let direction = if self.reverse { -1.0 } else { 1.0 };
+        direction * self.brake.map_or(1.0, |b| b.speed)
+    }
+
+    pub fn braking(&self) -> bool {
+        self.brake.is_some()
+    }
+
+    /// A slip move starts: with SLIP on (or `force`, for a roll), the
+    /// track runs on underneath from here.
+    fn slip_begin(&mut self, force: bool) {
+        if (self.slip || force) && self.shadow.is_none() {
+            self.shadow = Some(Shadow {
+                pos: self.pos,
+                moving: self.play_latched,
+            });
+        }
+    }
+
+    /// The slip move ends: playback picks up where the track has got to.
+    fn slip_end(&mut self) {
+        if let Some(shadow) = self.shadow.take() {
+            self.jump_to(shadow.pos);
         }
     }
 
@@ -742,6 +914,10 @@ impl Deck {
     /// EXIT: playback runs on past loop-out. RELOOP can bring it back.
     pub fn loop_exit(&mut self) {
         self.active_loop = None;
+        self.rolling = false;
+        if !self.reverse && self.scrub.is_none() {
+            self.slip_end();
+        }
     }
 
     fn set_cue(&mut self, t: f64) {
@@ -819,6 +995,8 @@ impl Deck {
                 // it won't play on when let go).
                 let moving = self.moving() && !self.stalled && self.audible;
                 self.held = None;
+                // A slip scratch: the track runs on under the hand.
+                self.slip_begin(false);
                 self.scrub = Some(Scrub {
                     target: target.unwrap_or(self.pos),
                     velocity: if moving { self.rate } else { 0.0 },
@@ -827,6 +1005,9 @@ impl Deck {
                     idle: 0,
                 });
             }
+        }
+        if phase == ScrubPhase::End && !self.reverse && self.active_loop.is_none() {
+            self.slip_end();
         }
         let Some(scrub) = self.scrub else { return };
         if self
@@ -992,6 +1173,12 @@ impl Deck {
                 scrub.released = true;
             }
         }
+        if let Some(shadow) = &mut self.shadow
+            && shadow.moving
+        {
+            shadow.pos =
+                (shadow.pos + self.rate * left.len() as f64 / device_rate).min(pcm.duration_secs());
+        }
         let ended = self.render_track(&pcm, left, right, device_rate);
         self.pcm = Some(pcm);
         ended
@@ -1016,7 +1203,8 @@ impl Deck {
         } else {
             f64::INFINITY
         };
-        let step = self.rate / device_rate;
+        let direction = if self.reverse { -1.0 } else { 1.0 };
+        let mut step = direction * self.rate / device_rate;
         let moving = self.moving();
         let smoothing = 1.0 - (-1.0 / (SCRUB_SMOOTH * device_rate)).exp();
         let mut ended = false;
@@ -1025,6 +1213,8 @@ impl Deck {
         let locked = (self.key_lock || self.key_shift != 0)
             && moving
             && self.scrub.is_none()
+            && !self.reverse
+            && self.brake.is_none()
             && (key_lock::MIN_RATE..=key_lock::MAX_RATE).contains(&self.rate);
         if locked {
             // Without key lock the pitch still follows the tempo, as vinyl.
@@ -1071,7 +1261,21 @@ impl Deck {
                 let (sl, sr) = self.render_scrub_sample(pcm, readable, end, device_rate, smoothing);
                 l += sl;
                 r += sr;
-            } else if moving && !ended && !self.stalled {
+            } else if moving && self.moving() && !ended && !self.stalled {
+                if let Some(brake) = &mut self.brake {
+                    brake.speed = if brake.speed > 0.0 {
+                        (brake.speed - brake.fall / device_rate).max(0.0)
+                    } else {
+                        (brake.speed + brake.fall / device_rate).min(0.0)
+                    };
+                    step = direction * brake.speed * self.rate / device_rate;
+                    if brake.speed == 0.0 {
+                        self.halt();
+                        left[i] = l;
+                        right[i] = r;
+                        continue;
+                    }
+                }
                 let frame = (self.pos * sample_rate).floor();
                 if !done && frame + 3.0 > readable as f64 {
                     // The decoder hasn't got here yet: wait for it.
@@ -1105,8 +1309,21 @@ impl Deck {
                         let over = (self.pos - lp.end).max(0.0);
                         self.pos = lp.start + over % lp.len();
                         self.jumps = self.jumps.wrapping_add(1);
-                    } else if self.active_loop.is_none() {
+                    } else if let Some(lp) = self.active_loop
+                        && step < 0.0
+                        && before > lp.start
+                        && self.pos <= lp.start
+                    {
+                        // Backwards through loop-in: round to the end.
+                        self.pos = lp.end - (lp.start - self.pos) % lp.len();
+                        self.jumps = self.jumps.wrapping_add(1);
+                    } else if self.active_loop.is_none() && step > 0.0 {
                         self.engage_active_loop(before);
+                    }
+                    if self.pos <= 0.0 && step < 0.0 {
+                        // Backwards to the start: it stops there.
+                        self.pos = 0.0;
+                        self.halt();
                     }
                     if self.pos >= end {
                         self.pos = end;

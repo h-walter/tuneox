@@ -57,6 +57,13 @@ describe("positionAt", () => {
     expect(positionAt(state({ loop }), 2000)).toBe(11_000_000);
   });
 
+  test("a reversed deck runs backwards, round its loop from loop-in to the end", () => {
+    expect(positionAt(state({ rate: -1 }), 1500)).toBe(9_500_000);
+    const loop = { start_us: 9_000_000, end_us: 11_000_000, beats: 4 };
+    expect(positionAt(state({ rate: -1, loop }), 2500)).toBe(10_500_000); // 8.5 s → wrapped
+    expect(positionAt(state({ rate: -1, position_us: 0 }), 2000)).toBe(0);
+  });
+
   test("clamps to the track", () => {
     expect(positionAt(state({ position_us: 299_900_000 }), 2000)).toBe(300_000_000);
     expect(positionAt(state({ position_us: 0 }), 500)).toBe(0);

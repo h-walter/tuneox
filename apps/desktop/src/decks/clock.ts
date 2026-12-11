@@ -58,12 +58,15 @@ export class EngineClock {
  */
 export function positionAt(state: ClockState, engineMs: number): number {
   let position = state.position_us;
-  if (state.rate > 0 && state.at_ms > 0) {
+  if (state.rate !== 0 && state.at_ms > 0) {
     position += (engineMs - state.at_ms) * 1000 * state.rate;
     const loop = state.loop;
-    if (loop && state.position_us < loop.end_us && position >= loop.end_us) {
-      const length = loop.end_us - loop.start_us;
-      if (length > 0) position = loop.start_us + ((position - loop.start_us) % length);
+    const length = loop ? loop.end_us - loop.start_us : 0;
+    if (loop && length > 0 && state.position_us < loop.end_us && position >= loop.end_us) {
+      position = loop.start_us + ((position - loop.start_us) % length);
+    } else if (loop && length > 0 && state.position_us > loop.start_us && position <= loop.start_us) {
+      // In reverse, round from loop-in to the end.
+      position = loop.end_us - ((loop.start_us - position) % length);
     }
   }
   if (position < 0) return 0;

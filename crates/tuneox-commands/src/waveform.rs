@@ -105,6 +105,98 @@ impl Command for GetWaveform {
     }
 }
 
+pub struct GetPhrases;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GetPhrasesInput {
+    pub track_id: TrackId,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct GetPhrasesOutput {
+    pub track_id: TrackId,
+    /// rekordbox's track mood ("high", "mid", "low"), which names the
+    /// phrases; null with no phrase analysis.
+    pub mood: Option<String>,
+    /// The beat (from 1) where the last phrase ends.
+    pub end_beat: Option<u16>,
+    /// In order; empty with no phrase analysis.
+    pub phrases: Vec<PhraseOut>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PhraseOut {
+    /// First beat, counting from 1 on the track's beat grid.
+    pub beat: u16,
+    /// rekordbox's phrase kind for the mood.
+    pub kind: u16,
+    /// "Intro", "Up", "Down", "Chorus", "Verse 1" … "Bridge", "Outro".
+    pub label: String,
+    /// It ends with a fill-in.
+    pub fill: bool,
+}
+
+impl Command for GetPhrases {
+    const NAME: &'static str = "get_phrases";
+    const DESCRIPTION: &'static str = "A track's phrases (Intro, Up, Down, Chorus, Verse, Bridge, Outro) from rekordbox's phrase analysis, by beat on the beat grid; empty when the track has none (TuneOx's own analysis doesn't find phrases).";
+    const EFFECT: Effect = Effect::Read;
+    type Input = GetPhrasesInput;
+    type Output = GetPhrasesOutput;
+
+    fn run(ctx: &mut Context, input: GetPhrasesInput) -> Result<GetPhrasesOutput> {
+        let track_id = input.track_id;
+        if ctx.library.track(track_id)?.is_none() {
+            return Err(Error::NotFound(format!("track {track_id}")));
+        }
+        let mut out = GetPhrasesOutput {
+            track_id,
+            mood: None,
+            end_beat: None,
+            phrases: Vec::new(),
+        };
+        let Some(dir) = ctx.library.analysis_dir(track_id)? else {
+            return Ok(out);
+        };
+        let path = Path::new(&dir).join("ANLZ0000.EXT");
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
+            Err(e) => return Err(e.into()),
+        };
+        let phrases = AnlzFile::parse(bytes)
+            .and_then(|anlz| anlz.phrases())
+            .map_err(|e| {
+                Error::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("{}: {e}", path.display()),
+                ))
+            })?;
+        if let Some(p) = phrases {
+            out.mood = Some(
+                match p.mood {
+                    anlz::PhraseMood::High => "high",
+                    anlz::PhraseMood::Mid => "mid",
+                    anlz::PhraseMood::Low => "low",
+                }
+                .into(),
+            );
+            out.end_beat = Some(p.end_beat);
+            out.phrases = p
+                .phrases
+                .into_iter()
+                .map(|p| PhraseOut {
+                    beat: p.beat,
+                    kind: p.kind,
+                    label: p.label.into(),
+                    fill: p.fill,
+                })
+                .collect();
+        }
+        Ok(out)
+    }
+}
+
 fn output(
     track_id: TrackId,
     resolution: WaveformResolution,

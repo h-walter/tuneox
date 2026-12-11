@@ -106,7 +106,7 @@ pub struct SaveFailure {
     /// What wasn't saved, e.g. "hot cue B".
     pub what: String,
     pub error: String,
-    /// Decks (1 or 2) put back to the track's saved cues, gain or grid.
+    /// Decks (1–4) put back to the track's saved cues, gain or grid.
     pub reset_decks: Vec<u8>,
 }
 

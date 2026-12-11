@@ -83,20 +83,22 @@ pub use cue_edit::{
     SetCueColorInput, SetCueComment, SetCueCommentInput, SetCues, SetCuesInput,
 };
 pub use decks::{
-    ButtonAction, DeckBeatJump, DeckBeatJumpInput, DeckCue, DeckCueInput, DeckHotCue,
-    DeckHotCueDelete, DeckHotCueDeleteInput, DeckHotCueInput, DeckInput, DeckKeyShift,
-    DeckKeyShiftInput, DeckKeySync, DeckKeySyncOutput, DeckLoad, DeckLoadInput, DeckLoop,
-    DeckLoopExit, DeckLoopIn, DeckLoopInput, DeckLoopOut, DeckLoopResize, DeckLoopResizeInput,
-    DeckMemoryCue, DeckMemoryCueDelete, DeckMemoryCueDeleteInput, DeckMemoryCueInput,
-    DeckMemoryCueSet, DeckPause, DeckPitchBend, DeckPitchBendInput, DeckPlay, DeckReloop,
-    DeckScrub, DeckScrubInput, DeckSeek, DeckSeekInput, DeckSetBpm, DeckSetBpmInput, DeckSetMaster,
-    DeckSetMasterTempo, DeckSetMasterTempoInput, DeckSetQuantize, DeckSetQuantizeInput,
-    DeckSetTempo, DeckSetTempoInput, DeckSetTempoRange, DeckSetTempoRangeInput, DeckSync,
-    DeckSyncInput, DeckTempoReset, GetPlayerStatus, LoopFactor, MemoryCueAction, MemoryCueStep,
-    MemoryCueTargetInput, MixerSet, MixerSetInput, PlayerSetAutoCue, PlayerSetAutoCueInput,
-    PlayerSetHotCueAutoLoad, PlayerSetHotCueGate, PlayerSetHotCueGateInput, PlayerSetQuantizeValue,
-    PlayerSetQuantizeValueInput, PlayerSetSmartCue, PlayerSetSyncPhase, PlayerSetSyncPhaseInput,
-    PreviewPlay, PreviewPlayInput, PreviewStop, ScrubActionInput, SyncType,
+    ButtonAction, DeckBeatJump, DeckBeatJumpInput, DeckBrake, DeckBrakeInput, DeckCue,
+    DeckCueInput, DeckHotCue, DeckHotCueDelete, DeckHotCueDeleteInput, DeckHotCueInput, DeckInput,
+    DeckKeyShift, DeckKeyShiftInput, DeckKeySync, DeckKeySyncOutput, DeckLoad, DeckLoadInput,
+    DeckLoop, DeckLoopExit, DeckLoopIn, DeckLoopInput, DeckLoopOut, DeckLoopResize,
+    DeckLoopResizeInput, DeckLoopRoll, DeckLoopRollInput, DeckMemoryCue, DeckMemoryCueDelete,
+    DeckMemoryCueDeleteInput, DeckMemoryCueInput, DeckMemoryCueSet, DeckPause, DeckPitchBend,
+    DeckPitchBendInput, DeckPlay, DeckReloop, DeckReverse, DeckScrub, DeckScrubInput, DeckSeek,
+    DeckSeekInput, DeckSetBpm, DeckSetBpmInput, DeckSetMaster, DeckSetMasterTempo,
+    DeckSetMasterTempoInput, DeckSetQuantize, DeckSetQuantizeInput, DeckSetTempo,
+    DeckSetTempoInput, DeckSetTempoRange, DeckSetTempoRangeInput, DeckSlip, DeckSwitchInput,
+    DeckSync, DeckSyncInput, DeckTempoReset, GetPlayerStatus, LoopFactor, MemoryCueAction,
+    MemoryCueStep, MemoryCueTargetInput, MixerSet, MixerSetInput, PlayerSetAutoCue,
+    PlayerSetAutoCueInput, PlayerSetHotCueAutoLoad, PlayerSetHotCueGate, PlayerSetHotCueGateInput,
+    PlayerSetQuantizeValue, PlayerSetQuantizeValueInput, PlayerSetSmartCue, PlayerSetSyncPhase,
+    PlayerSetSyncPhaseInput, PreviewPlay, PreviewPlayInput, PreviewStop, ScrubActionInput,
+    SyncType,
 };
 pub use device_playlists::*;
 pub use devices::{
@@ -175,7 +177,10 @@ pub use trash::{
 pub use undo::{
     Edit, ListEditsInput, ListEditsOutput, ListHistoryOfEdits, Redo, StepInput, StepOutput, Undo,
 };
-pub use waveform::{GetWaveform, GetWaveformInput, GetWaveformOutput};
+pub use waveform::{
+    GetPhrases, GetPhrasesInput, GetPhrasesOutput, GetWaveform, GetWaveformInput,
+    GetWaveformOutput, PhraseOut,
+};
 
 /// What running a command can change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
@@ -472,6 +477,7 @@ registry![
     GetTrack,
     GetBeatGrid,
     GetWaveform,
+    GetPhrases,
     GetArtwork,
     ImportRekordbox,
     ImportRekordboxXml,
@@ -603,6 +609,10 @@ registry![
     DeckSetMasterTempo,
     DeckKeyShift,
     DeckKeySync,
+    DeckSlip,
+    DeckReverse,
+    DeckBrake,
+    DeckLoopRoll,
     PlayerSetHotCueGate,
     PlayerSetSmartCue,
     PlayerSetAutoCue,

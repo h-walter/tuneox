@@ -8,10 +8,13 @@ import { useMemo, useState } from "react";
 import * as act from "../../decks/actions";
 import { formatClock } from "../../decks/render/animator";
 import { hotCues, memoryCues } from "../../decks/cues";
-import { useDeck, useSettings } from "../../decks/hooks";
+import { useDeck, useSettings, useTrackData } from "../../decks/hooks";
+import { phraseSpans } from "../../decks/phrases";
+import { keyLabel, shiftKey } from "../../model";
+import { Artwork } from "../Artwork";
 import { HOT_CUE_PALETTE } from "../../decks/colors";
 import type { CueTarget } from "../../decks/commands";
-import { settings as settingsStore } from "../../decks/settings";
+import { settings as settingsStore, type CueTab } from "../../decks/settings";
 import type { DeckId } from "../../decks/types";
 import { BankPanel } from "./BankPanel";
 
@@ -92,6 +95,57 @@ function CueEditor({ deck, target, comment, onClose }: { deck: DeckId; target: C
   );
 }
 
+/** INFO: the track's artwork and tags, and rekordbox's phrases (click one
+ * to jump there). */
+function InfoPanel({ deck }: { deck: DeckId }) {
+  const { state } = useDeck(deck);
+  const data = useTrackData(state.track_id);
+  const { keyFormat } = useSettings();
+  const track = data?.details?.track.id === state.track_id ? data.details.track : null;
+  const spans = useMemo(() => phraseSpans(data?.phrases ?? null, data?.grid ?? null), [data?.phrases, data?.grid]);
+  if (state.track_id == null) return <div className="deck-info-panel empty">No track loaded</div>;
+  const key = keyLabel(shiftKey(track?.key ?? null, state.key_shift), keyFormat);
+  const facts: [string, string | null | undefined][] = [
+    ["BPM", state.bpm != null ? state.bpm.toFixed(2) : track?.bpm?.toFixed(2)],
+    ["Key", key ? (state.key_shift ? `${key} (${state.key_shift > 0 ? "+" : ""}${state.key_shift})` : key) : null],
+    ["Album", track?.album],
+    ["Genre", track?.genre],
+    ["Label", track?.label],
+    ["Year", track?.year != null ? String(track.year) : null],
+    ["Mood", data?.phrases?.mood ? data.phrases.mood[0].toUpperCase() + data.phrases.mood.slice(1) : null],
+  ];
+  return (
+    <div className="deck-info-panel">
+      <div className="info-top">
+        <Artwork trackId={state.track_id} className="info-art" />
+        <dl>
+          {facts
+            .filter(([, v]) => v)
+            .map(([k, v]) => (
+              <div key={k}>
+                <dt>{k}</dt>
+                <dd title={v ?? undefined}>{v}</dd>
+              </div>
+            ))}
+        </dl>
+      </div>
+      {spans.length > 0 ? (
+        <ul className="phrase-list">
+          {spans.map((p) => (
+            <li key={p.start_us} onMouseDown={noFocus} onClick={() => act.seekTo(deck, p.start_us)} title="Jump here">
+              <span className="phrase-swatch" style={{ background: p.color }} />
+              <span className="phrase-name">{p.label}</span>
+              <span className="phrase-time">{formatClock(p.start_us)}</span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <div className="phrase-none">No phrases: rekordbox's phrase analysis hasn't been run on this track</div>
+      )}
+    </div>
+  );
+}
+
 export function CuePanel({ deck }: { deck: DeckId }) {
   const { state } = useDeck(deck);
   const settings = useSettings();
@@ -102,7 +156,7 @@ export function CuePanel({ deck }: { deck: DeckId }) {
   const shift = deck === 2 ? "⇧" : "";
   // The cue being named/coloured: "h<slot>" or "m<start_us>".
   const [editing, setEditing] = useState<string | null>(null);
-  const tabButton = (id: "memory" | "hot" | "bank", label: string, count: number) => (
+  const tabButton = (id: CueTab, label: string, count: number) => (
     <button type="button" tabIndex={-1} className={tab === id ? "on" : ""} onMouseDown={noFocus} onClick={() => settingsStore.updateDeck("cueTab", deck, id)}>
       {label}
       {loaded && count > 0 && <span className="count">{count}</span>}
@@ -114,6 +168,7 @@ export function CuePanel({ deck }: { deck: DeckId }) {
         {tabButton("memory", "MEMORY", memory.length)}
         {tabButton("hot", "HOT CUE", hot.filter(Boolean).length)}
         {tabButton("bank", "BANK", 0)}
+        {tabButton("info", "INFO", 0)}
         {tab === "hot" && loaded && hot.filter(Boolean).length > 1 && (
           <button
             type="button"
@@ -127,7 +182,9 @@ export function CuePanel({ deck }: { deck: DeckId }) {
           </button>
         )}
       </div>
-      {tab === "bank" ? (
+      {tab === "info" ? (
+        <InfoPanel deck={deck} />
+      ) : tab === "bank" ? (
         <BankPanel deck={deck} />
       ) : tab === "hot" ? (
         <ul className="cue-list hot">

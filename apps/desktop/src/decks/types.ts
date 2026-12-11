@@ -1,8 +1,17 @@
 // JSON shapes of the deck, mixer and waveform commands (spec part C,
 // docs/specs/decks.md). Mirrors crates/tuneox-audio/src/state.rs.
 
-export type DeckId = 1 | 2;
-export const DECKS: readonly DeckId[] = [1, 2];
+export type DeckId = 1 | 2 | 3 | 4;
+export const DECKS: readonly DeckId[] = [1, 2, 3, 4];
+
+/** The decks shown, top to bottom: 1 over 2, or in the 4-deck layout 3
+ * and 1 over 2 and 4, so decks 1 and 2 still face each other. */
+export function shownDecks(fourDecks: boolean): readonly DeckId[] {
+  return fourDecks ? [3, 1, 2, 4] : [1, 2];
+}
+
+/** A per-deck setting: one entry for each of decks 1–4. */
+export type PerDeck<T> = [T, T, T, T];
 
 export type SyncMode = "off" | "beat" | "bpm";
 export type BendDirection = "back" | "forward";
@@ -62,6 +71,16 @@ export interface DeckState {
   master_tempo: boolean;
   /** Key shift in semitones, −12…12. */
   key_shift: number;
+  /** SLIP: reverse, scratching, pausing and beat loops leave the track running underneath. */
+  slip: boolean;
+  /** REV: playing backwards. */
+  reverse: boolean;
+  /** During a slip move or loop roll: where the track running underneath has got to. */
+  slip_position_us: number | null;
+  /** A loop roll is held. */
+  loop_roll: boolean;
+  /** A brake or spin-back is slowing the deck. */
+  braking: boolean;
   pitch_bend: BendDirection | null;
   cue_us: number | null;
   /** The hot cue slot Smart Cue moved the cue point to; null otherwise. */
@@ -126,8 +145,9 @@ export interface ChannelState {
 }
 
 export interface MixerState {
-  channels: [ChannelState, ChannelState];
-  /** −1 = deck 1 only … 1 = deck 2 only. */
+  /** Decks 1–4. */
+  channels: ChannelState[];
+  /** −1 = the A side only (decks 1 and 3) … 1 = the B side only (2 and 4). */
   crossfader: number;
   master_volume: number;
 }
@@ -144,7 +164,8 @@ export interface OutputInfo {
 
 export interface PlayerStatus {
   running: boolean;
-  decks: [DeckState, DeckState];
+  /** Decks 1–4. */
+  decks: DeckState[];
   mixer: MixerState;
   hot_cue_gate: boolean;
   /** rekordbox's Smart Cue: a hot cue press also moves the cue point there. */
@@ -209,6 +230,11 @@ export function emptyDeck(deck: DeckId): DeckState {
     quantize: true,
     master_tempo: false,
     key_shift: 0,
+    slip: false,
+    reverse: false,
+    slip_position_us: null,
+    loop_roll: false,
+    braking: false,
     pitch_bend: null,
     cue_us: null,
     cue_hot_cue: null,
@@ -233,10 +259,10 @@ export function emptyMixer(): MixerState {
     kill_high: false,
     auto_gain_db: 0,
   });
-  return { channels: [channel(1), channel(2)], crossfader: 0, master_volume: 1 };
+  return { channels: DECKS.map(channel), crossfader: 0, master_volume: 1 };
 }
 
-export const deckLetter = (deck: DeckId) => (deck === 1 ? "A" : "B");
+export const deckLetter = (deck: DeckId) => "ABCD"[deck - 1];
 
 /** Where a deck parks on load (rekordbox's Auto Cue). */
 export type AutoCue = "off" | "first_beat" | "memory_cue";

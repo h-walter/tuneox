@@ -62,6 +62,21 @@ export function OperationPanel({ deck }: { deck: DeckId }) {
   );
 }
 
+/** rekordbox's 4-deck layout on or off. */
+export function FourDecks() {
+  const settings = useSettings();
+  return (
+    <DeckButton
+      className="four-decks txt"
+      active={settings.fourDecks}
+      title="4 decks: decks C and D above and below A and B"
+      onClick={() => settingsStore.update((s) => ({ fourDecks: !s.fourDecks }))}
+    >
+      4D
+    </DeckButton>
+  );
+}
+
 export function DualControl() {
   const settings = useSettings();
   return (

@@ -1,12 +1,13 @@
 // Dragging a track from the browser onto a deck. Done with mouse events
 // rather than HTML5 drag and drop, which the Tauri window uses for file
-// drops. Drop zones are elements with `data-deck="1" | "2"`, or
-// `data-deck="split"` (the stacked waveforms: top half = A, bottom = B).
+// drops. Drop zones are elements with `data-deck="1"` … `"4"`, or
+// `data-deck="split"` (the stacked waveforms: one lane per shown deck).
 // Elements with `data-track-drop` (a playlist in the sidebar, a row of the
 // open playlist) go to the handler set with `setTrackDropHandler`.
 
 import { loadTrack } from "./actions";
-import type { DeckId } from "./types";
+import { settings } from "./settings";
+import { DECKS, shownDecks, type DeckId } from "./types";
 
 type Listener = () => void;
 
@@ -38,9 +39,11 @@ export function deckAt(x: number, y: number): DeckId | null {
   const value = element.dataset.deck;
   if (value === "split") {
     const rect = element.getBoundingClientRect();
-    return y < rect.top + rect.height / 2 ? 1 : 2;
+    const shown = shownDecks(settings.get().fourDecks);
+    const lane = Math.floor(((y - rect.top) / rect.height) * shown.length);
+    return shown[Math.min(shown.length - 1, Math.max(0, lane))];
   }
-  return value === "1" ? 1 : value === "2" ? 2 : null;
+  return DECKS.find((d) => String(d) === value) ?? null;
 }
 
 /** Where dragged tracks came from, when they're entries of the open playlist. */
