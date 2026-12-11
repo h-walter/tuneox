@@ -302,7 +302,9 @@ function RecordButton() {
       title={
         recording
           ? `Recording the master to ${recording.path} · click to stop`
-          : `Record the master${last ? ` (last: ${last.path}, ${clock(last.seconds)})` : ""}`
+          : last
+            ? `Record the master (last: ${last.path}, ${clock(last.seconds)})`
+            : "Record the master"
       }
       onClick={toggle}
     >
