@@ -39,6 +39,7 @@ mod record;
 mod related;
 mod sampler;
 mod saves;
+pub(crate) mod stems;
 mod stick_cues;
 mod stick_home;
 mod stick_manifest;
@@ -167,6 +168,7 @@ pub use sampler::{
     SamplerSetInput, SamplerStatus,
 };
 pub use saves::{Save, SaveFailure, Saver};
+pub use stems::{DeckStemSet, SeparateStems, StemsStatus};
 pub use stick_cues::{ImportUsbCues, ImportUsbCuesOutput};
 pub use stick_home::{Home, ImportUsbChanges, ImportUsbLibrary, ImportUsbLibraryOutput};
 pub use trash::{
@@ -523,6 +525,9 @@ registry![
     ListMidiDevices,
     LoadControllerMapping,
     MidiLearn,
+    SeparateStems,
+    StemsStatus,
+    DeckStemSet,
     RelatedTracks,
     SaveRelatedTracksRule,
     ListMissingFiles,

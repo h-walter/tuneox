@@ -3070,3 +3070,50 @@ fn automix_plays_a_queue_through_with_beat_synced_crossfades() {
     let last = log.last().unwrap();
     assert!(!last.1 && !last.2 && !last.4.on, "{last:?}");
 }
+
+#[test]
+fn stems_play_at_their_own_levels() {
+    let engine = Engine::offline(RATE);
+    deck_one_only(&engine);
+    // Four stems, one tone each; the track is their sum.
+    let freqs = [300.0, 500.0, 700.0, 900.0];
+    let parts: Vec<(f64, f32)> = freqs.iter().map(|&f| (f, 0.2)).collect();
+    engine
+        .load(1, samples(RATE, tones(RATE, 10.0, &parts), None, vec![]))
+        .unwrap();
+    let stem = |f: f64| Source::Samples {
+        sample_rate: RATE,
+        channels: 2,
+        samples: tones(RATE, 10.0, &[(f, 0.2)]),
+    };
+    let state = engine.deck_stems(1, Some(freqs.map(stem))).unwrap();
+    render(&engine, 0.01);
+    assert_eq!(
+        engine.deck(1).unwrap().stems,
+        Some([1.0; 4]),
+        "{:?}",
+        state.stems
+    );
+    engine.play(1).unwrap();
+    let heard = |out: &[f32]| freqs.map(|f| amplitude(&left(out), f, RATE));
+    let all = heard(&render(&engine, 0.5));
+    // Vocals off, drums at half.
+    engine.set_stem_gains(1, [0.0, 0.5, 1.0, 1.0]).unwrap();
+    render(&engine, 0.05);
+    let mixed = heard(&render(&engine, 0.5));
+    assert!(
+        db(mixed[0] / all[0]) < -40.0,
+        "vocals muted: {mixed:?} vs {all:?}"
+    );
+    assert!(
+        (db(mixed[1] / all[1]) + 6.0).abs() < 0.5,
+        "drums at half: {mixed:?}"
+    );
+    assert!(db(mixed[2] / all[2]).abs() < 0.5 && db(mixed[3] / all[3]).abs() < 0.5);
+    // A new track drops the stems and their levels.
+    engine
+        .load(1, samples(RATE, tones(RATE, 10.0, &parts), None, vec![]))
+        .unwrap();
+    render(&engine, 0.01);
+    assert_eq!(engine.deck(1).unwrap().stems, None);
+}

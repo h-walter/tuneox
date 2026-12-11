@@ -1368,3 +1368,9 @@ body.dragging-track * {
 .automix .strip-label.on {
   color: #4fa3ff;
 }
+
+.mix-extras .stems {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+}

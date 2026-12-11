@@ -2629,6 +2629,66 @@ mod tests {
     }
 
     #[test]
+    fn stems_are_separated_cached_and_played_at_their_levels() {
+        let mut f = fixture();
+        let track = f.track;
+        // Stands in for Demucs: each stem is a copy of the track.
+        let script = f.library_path.with_file_name("fake-demucs");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\nwhile [ $# -gt 1 ]; do [ \"$1\" = -o ] && out=$2; shift; done\n\
+             mkdir -p \"$out/htdemucs\"\nfor s in vocals drums bass other; do cp \"$1\" \"$out/htdemucs/$s.wav\"; done\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        *crate::stems::SEPARATOR.lock().unwrap() = Some(script);
+        let ctx = &mut f.ctx;
+        let err = run_json(ctx, "deck_stem_set", json!({ "deck": 1, "vocals": 0 }))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("empty"), "{err}");
+        let out = run(ctx, "separate_stems", json!({ "track_ids": [track] }));
+        assert!(
+            ["separating", "done"].contains(&out[0]["state"].as_str().unwrap()),
+            "{out}"
+        );
+        let mut state = out[0]["state"].clone();
+        for _ in 0..500 {
+            state = run(ctx, "stems_status", json!({ "track_ids": [track] }))[0]["state"].clone();
+            if state != "separating" {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(state, "done");
+        let folder = f
+            .library_path
+            .with_file_name("Stems")
+            .join(track.to_string());
+        assert!(folder.join("vocals.wav").is_file() && folder.join("other.wav").is_file());
+        run(ctx, "deck_load", json!({ "deck": 1, "track_id": track }));
+        f.engine
+            .wait_until_loaded(1, Duration::from_secs(10))
+            .unwrap();
+        let ctx = &mut f.ctx;
+        let deck = run(
+            ctx,
+            "deck_stem_set",
+            json!({ "deck": 1, "vocals": 0, "bass": 0.5 }),
+        );
+        render(&f.engine, 0.05);
+        let deck_now = f.engine.deck(1).unwrap();
+        assert_eq!(deck_now.stems, Some([0.0, 1.0, 0.5, 1.0]), "{deck}");
+        let ctx = &mut f.ctx;
+        let deck = run(ctx, "deck_stem_set", json!({ "deck": 1, "drums": 0 }));
+        assert_eq!(deck["stems"], json!([0.0, 0.0, 0.5, 1.0]));
+        // Cached: asking again doesn't redo it.
+        let again = run(ctx, "separate_stems", json!({ "track_ids": [track] }));
+        assert_eq!(again[0]["state"], "done");
+    }
+
+    #[test]
     fn deck_commands_are_playback_commands() {
         let catalog = catalog();
         let effect = |name: &str| catalog.iter().find(|c| c.name == name).unwrap().effect;

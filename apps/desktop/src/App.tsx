@@ -1289,6 +1289,15 @@ export default function App() {
       { label: "Load to Deck B", onSelect: () => loadTrack(2, chosen[0]) },
     ];
     if (chosen.length === 1) items.push({ label: "Replace file…", onSelect: () => replaceFile(chosen[0]) });
+    if (!onDevice)
+      items.push({
+        label: "Separate stems",
+        onSelect: () =>
+          run("separate_stems", { track_ids: chosen }).then(
+            () => toast(`Separating stems of ${chosen.length} track${chosen.length > 1 ? "s" : ""}…`),
+            toast,
+          ),
+      });
     if (!onDevice) {
       if (chosen.length === 1) items.push({ label: "Copy cues", onSelect: () => (cueSource.current = chosen[0]) });
       const from = cueSource.current;

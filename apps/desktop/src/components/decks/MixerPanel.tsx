@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { applyEngineMixer, mixerSet } from "../../decks/actions";
 import { meterFill } from "../../decks/meter";
 import { commands, type BeatFxInput, type Recording } from "../../decks/commands";
+import { run } from "../../api";
 import { toast } from "../../decks/toast";
 import { useLevels, useMixer, useTrackData, useDeck } from "../../decks/hooks";
 import type { BeatFx, ColorFx, DeckId, FxChannel } from "../../decks/types";
@@ -265,6 +266,29 @@ function BeatFxPanel() {
   );
 }
 
+const STEM_NAMES = ["vocals", "drums", "bass", "other"] as const;
+
+/** Stem mutes for one deck: click a stem to mute or bring it back. */
+function StemButtons({ deck }: { deck: DeckId }) {
+  const { state } = useDeck(deck);
+  const levels = state.stems ?? [1, 1, 1, 1];
+  return (
+    <span className="stems" title="Stems: mute vocals, drums, bass or other">
+      {STEM_NAMES.map((name, i) => (
+        <DeckButton
+          key={name}
+          active={levels[i] > 0}
+          disabled={state.track_id == null}
+          title={`${levels[i] > 0 ? "Mute" : "Bring back"} the ${name} on deck ${deck}`}
+          onClick={() => run("deck_stem_set", { deck, [name]: levels[i] > 0 ? 0 : 1 }).catch(toast)}
+        >
+          {name.slice(0, 3).toUpperCase()}
+        </DeckButton>
+      ))}
+    </span>
+  );
+}
+
 /** TuneOx extras beyond the DUAL PLAYER. */
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
@@ -320,6 +344,8 @@ export function MixerExtras() {
   return (
     <div className="mix-extras">
       <ExtrasChannel deck={1} />
+      <StemButtons deck={1} />
+      <StemButtons deck={2} />
       <div className="master">
         <span className="strip-label">MASTER {Math.round(mixer.master_volume * 100)}%</span>
         <Fader

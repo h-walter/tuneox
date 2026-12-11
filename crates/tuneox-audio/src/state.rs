@@ -52,6 +52,9 @@ pub struct DeckState {
     /// Key shift in semitones (−12…12): the pitch moves, the tempo doesn't.
     #[serde(default)]
     pub key_shift: i8,
+    /// Levels of the deck's stems (vocals, drums, bass, other), once its
+    /// track's stems are attached.
+    pub stems: Option<[f32; 4]>,
     /// A pitch bend button held right now.
     pub pitch_bend: Option<BendDirection>,
     /// The cue point; none until one is set (a freshly loaded deck has none).
@@ -165,6 +168,7 @@ impl DeckState {
             quantize: true,
             master_tempo: false,
             key_shift: 0,
+            stems: None,
             pitch_bend: None,
             cue_us: None,
             cue_hot_cue: None,

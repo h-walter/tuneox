@@ -132,7 +132,7 @@ impl Sampler {
                 if slot.level == 0.0 && !slot.playing {
                     break;
                 }
-                let (l, r) = read(pcm, sample_rate, readable, slot.pos);
+                let (l, r) = read(&**pcm, sample_rate, readable, slot.pos);
                 let g = gain * slot.level;
                 left[i] += l * g;
                 right[i] += r * g;

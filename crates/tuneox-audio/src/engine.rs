@@ -273,6 +273,7 @@ impl Shared {
         state.quantize = s.quantize;
         state.master_tempo = s.key_lock;
         state.key_shift = s.key_shift;
+        state.stems = s.stems.then_some(s.stem_gains);
         let Some(pcm) = meta.pcm.as_ref() else {
             return state;
         };
@@ -1436,6 +1437,30 @@ impl Engine {
     pub fn set_master_tempo(&self, deck: u8, on: bool) -> Result<DeckState> {
         let index = Self::deck_index(deck)?;
         self.send(Control::KeyLock { deck: index, on })?;
+        self.deck(deck)
+    }
+
+    /// Attaches stems (vocals, drums, bass, other) to the track on a deck,
+    /// decoding them in the background; `None` detaches them.
+    pub fn deck_stems(&self, deck: u8, stems: Option<[Source; 4]>) -> Result<DeckState> {
+        let index = Self::deck_index(deck)?;
+        let load_id = lock(&self.inner.shared.decks)[index].load_id;
+        let stems = stems.map(|s| Arc::new(s.map(|source| decode_source(&source, None))));
+        self.send(Control::Stems {
+            deck: index,
+            load_id,
+            stems,
+        })?;
+        self.deck(deck)
+    }
+
+    /// Levels (0–1) of a deck's stems: vocals, drums, bass, other.
+    pub fn set_stem_gains(&self, deck: u8, gains: [f32; 4]) -> Result<DeckState> {
+        let index = Self::deck_index(deck)?;
+        self.send(Control::StemGains {
+            deck: index,
+            gains: gains.map(|g| g.clamp(0.0, 1.0)),
+        })?;
         self.deck(deck)
     }
 

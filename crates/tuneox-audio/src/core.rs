@@ -52,6 +52,16 @@ pub(crate) enum Control {
     },
     Play(usize),
     Pause(usize),
+    /// Attaches (or detaches) stems to the track loaded as `load_id`.
+    Stems {
+        deck: usize,
+        load_id: u64,
+        stems: Option<Arc<crate::deck::Stems>>,
+    },
+    StemGains {
+        deck: usize,
+        gains: [f32; 4],
+    },
     Routing(crate::OutputRouting),
     SamplerLoad {
         slot: usize,
@@ -216,6 +226,7 @@ pub struct BeatFxUpdate {
 #[expect(dead_code, reason = "held only so they're dropped by the event thread")]
 pub(crate) enum Garbage {
     Track(Arc<TrackPcm>),
+    Stems(Arc<crate::deck::Stems>),
     Grid(Box<Grid>),
 }
 
@@ -236,6 +247,8 @@ pub(crate) struct DeckSnapshot {
     pub quantize: bool,
     pub key_lock: bool,
     pub key_shift: i8,
+    pub stems: bool,
+    pub stem_gains: [f32; 4],
     pub bend: i8,
     pub cue: Option<f64>,
     pub cue_hot_cue: Option<u8>,
@@ -470,6 +483,9 @@ impl Core {
             Control::Load { deck, track } => {
                 let gain_db = track.gain_db;
                 let (pcm, grid) = self.decks[deck].load(track);
+                if let Some(stems) = self.decks[deck].stems.take() {
+                    self.discard(Garbage::Stems(stems));
+                }
                 if let Some(pcm) = pcm {
                     self.discard(Garbage::Track(pcm));
                 }
@@ -486,6 +502,18 @@ impl Core {
                 }
             }
             Control::Pause(deck) => self.decks[deck].pause(),
+            Control::Stems {
+                deck,
+                load_id,
+                stems,
+            } => {
+                let d = &mut self.decks[deck];
+                let stems = if d.load_id == load_id { stems } else { None };
+                if let Some(old) = std::mem::replace(&mut d.stems, stems) {
+                    self.discard(Garbage::Stems(old));
+                }
+            }
+            Control::StemGains { deck, gains } => self.decks[deck].stem_gains = gains,
             Control::Routing(routing) => self.routing = routing,
             Control::SamplerLoad { slot, pcm, bpm } => {
                 let s = &mut self.sampler.slots[slot];
@@ -932,6 +960,8 @@ impl Core {
             quantize: d.quantize,
             key_lock: d.key_lock,
             key_shift: d.key_shift,
+            stems: d.stems.is_some(),
+            stem_gains: d.stem_gains,
             bend: d.bend,
             cue: d.cue,
             cue_hot_cue: d.cue_hot_cue,

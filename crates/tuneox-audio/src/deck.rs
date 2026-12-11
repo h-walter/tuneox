@@ -227,6 +227,10 @@ pub(crate) struct LoadedTrack {
 pub(crate) struct Deck {
     pub load_id: u64,
     pub pcm: Option<Arc<TrackPcm>>,
+    /// The track's stems, once separated and attached.
+    pub stems: Option<Arc<Stems>>,
+    /// Vocals, drums, bass, other: 0 mutes, 1 is as separated.
+    pub stem_gains: [f32; 4],
     pub grid: Option<Box<Grid>>,
 
     pub pos: f64,
@@ -287,6 +291,8 @@ impl Default for Deck {
         Self {
             load_id: 0,
             pcm: None,
+            stems: None,
+            stem_gains: [1.0; 4],
             grid: None,
             pos: 0.0,
             play_latched: false,
@@ -371,6 +377,7 @@ impl Deck {
     /// the caller can free it off the audio thread.
     pub fn load(&mut self, track: LoadedTrack) -> (Option<Arc<TrackPcm>>, Option<Box<Grid>>) {
         let old = (self.pcm.take(), self.grid.take());
+        self.stem_gains = [1.0; 4];
         self.load_id = track.load_id;
         self.pcm = Some(track.pcm);
         self.grid = track.grid;
@@ -1014,14 +1021,26 @@ impl Deck {
                 scrub.released = true;
             }
         }
-        let ended = self.render_track(&pcm, left, right, device_rate);
+        // With every stem at 1 the deck plays the track itself.
+        let stems = self.stems.take();
+        let ended = match &stems {
+            Some(stems) if self.stem_gains != [1.0; 4] && stems[0].sample_rate() != 0 => {
+                let mix = StemMix {
+                    stems,
+                    gains: self.stem_gains,
+                };
+                self.render_track(&mix, left, right, device_rate)
+            }
+            _ => self.render_track(&*pcm, left, right, device_rate),
+        };
+        self.stems = stems;
         self.pcm = Some(pcm);
         ended
     }
 
     fn render_track(
         &mut self,
-        pcm: &TrackPcm,
+        pcm: &impl Frames,
         left: &mut [f32],
         right: &mut [f32],
         device_rate: f64,
@@ -1156,7 +1175,7 @@ impl Deck {
     #[inline]
     fn render_scrub_sample(
         &mut self,
-        pcm: &TrackPcm,
+        pcm: &impl Frames,
         readable: usize,
         end: f64,
         device_rate: f64,
@@ -1214,9 +1233,75 @@ impl Deck {
     }
 }
 
+/// Audio a deck reads: a track, or its stems mixed at the deck's levels.
+pub(crate) trait Frames {
+    fn frame(&self, index: i64, readable: usize) -> (f32, f32);
+    fn sample_rate(&self) -> u32;
+    fn decoded_frames(&self) -> usize;
+    fn is_done(&self) -> bool;
+}
+
+impl Frames for TrackPcm {
+    #[inline]
+    fn frame(&self, index: i64, readable: usize) -> (f32, f32) {
+        TrackPcm::frame(self, index, readable)
+    }
+    fn sample_rate(&self) -> u32 {
+        TrackPcm::sample_rate(self)
+    }
+    fn decoded_frames(&self) -> usize {
+        TrackPcm::decoded_frames(self)
+    }
+    fn is_done(&self) -> bool {
+        TrackPcm::is_done(self)
+    }
+}
+
+/// A track's separated stems: vocals, drums, bass, other.
+pub type Stems = [Arc<TrackPcm>; 4];
+
+/// Stems summed at per-stem levels.
+pub(crate) struct StemMix<'a> {
+    pub stems: &'a Stems,
+    pub gains: [f32; 4],
+}
+
+impl Frames for StemMix<'_> {
+    #[inline]
+    fn frame(&self, index: i64, readable: usize) -> (f32, f32) {
+        let (mut l, mut r) = (0.0, 0.0);
+        for (stem, gain) in self.stems.iter().zip(self.gains) {
+            if gain > 0.0 {
+                let (a, b) = stem.frame(index, readable);
+                l += a * gain;
+                r += b * gain;
+            }
+        }
+        (l, r)
+    }
+    fn sample_rate(&self) -> u32 {
+        self.stems[0].sample_rate()
+    }
+    fn decoded_frames(&self) -> usize {
+        self.stems
+            .iter()
+            .map(|s| s.decoded_frames())
+            .min()
+            .unwrap_or(0)
+    }
+    fn is_done(&self) -> bool {
+        self.stems.iter().all(|s| s.is_done())
+    }
+}
+
 /// The track at `t` seconds, cubic-interpolated.
 #[inline]
-pub(crate) fn read(pcm: &TrackPcm, sample_rate: f64, readable: usize, t: f64) -> (f32, f32) {
+pub(crate) fn read(
+    pcm: &(impl Frames + ?Sized),
+    sample_rate: f64,
+    readable: usize,
+    t: f64,
+) -> (f32, f32) {
     let x = t * sample_rate;
     let base = x.floor();
     let frac = (x - base) as f32;

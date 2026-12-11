@@ -62,6 +62,8 @@ export interface DeckState {
   master_tempo: boolean;
   /** Key shift in semitones, −12…12. */
   key_shift: number;
+  /** Stem levels (vocals, drums, bass, other) once the track's stems are attached. */
+  stems: [number, number, number, number] | null;
   pitch_bend: BendDirection | null;
   cue_us: number | null;
   /** The hot cue slot Smart Cue moved the cue point to; null otherwise. */
@@ -233,6 +235,7 @@ export function emptyDeck(deck: DeckId): DeckState {
     quantize: true,
     master_tempo: false,
     key_shift: 0,
+    stems: null,
     pitch_bend: null,
     cue_us: null,
     cue_hot_cue: null,

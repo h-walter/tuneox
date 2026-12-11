@@ -1091,7 +1091,10 @@ feature = "Stem separation (vocal/drums/bass/inst) with a cache"
 rekordbox = "audiopart::AudioPartSeparatorManager; libDemucs3/libSpleeter; djmdStemSet/StemSource"
 priority = "P2"
 commands = ["separate_stems", "stems_status"]
-notes = "Use an openly licensed model (e.g. Demucs v4 weights under MIT)."
+ui = ["Separate stems"]
+tests = ["stems_are_separated_cached_and_played_at_their_levels"]
+notes = "separate_stems runs Demucs (htdemucs; MIT code and weights) as an external tool the user installs (`pip install demucs`, or TUNEOX_DEMUCS) on a background thread, one track at a time, and caches its four stems as WAVs in Stems/<track id> next to the library; stems_status reports none/separating/done/failed. TuneOx ships no model and adds no ML runtime. Tested with a stand-in separator; Demucs itself isn't installed on the dev Mac. Not yet: a built-in separator (ONNX runtime + bundled weights), progress within a track, rekordbox's stem files on exported sticks."
+manual = ["pip install demucs; right-click a track, Separate stems: four stems appear in Stems/<id> after about a track's length"]
 
 [[item]]
 id = "S04"
@@ -1100,6 +1103,10 @@ feature = "Per-stem mute/solo/level/FX on decks; stem cues"
 rekordbox = "StemsPadView (mute/solo/FX), StemCue"
 priority = "P2"
 commands = ["deck_stem_set", "set_stem_cue"]
+ui = ["Stems: mute vocals, drums, bass or other"]
+tests = ["stems_play_at_their_own_levels", "stems_are_separated_cached_and_played_at_their_levels"]
+notes = "deck_stem_set {deck, vocals, drums, bass, other} (levels 0–1) attaches the track's cached stems to the deck (decoded in the background like the track) and plays their gain-weighted sum through the deck's usual path (tempo, key lock, loops, scrubbing); with every stem at 1 the deck plays the track itself. Loading a new track drops the stems. In the app: VOC/DRU/BAS/OTH mute buttons per deck by the mixer. Not yet: set_stem_cue (rekordbox's Stem Cue), per-stem FX, solo."
+manual = ["With stems separated, load the track and mute VOC: the vocals drop out cleanly and come back on the beat"]
 
 [[item]]
 id = "S05"
