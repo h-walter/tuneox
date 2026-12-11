@@ -250,6 +250,8 @@ pub(crate) struct Deck {
     /// is set any other way.
     pub cue_hot_cue: Option<u8>,
     pub hot_cues: [Option<HotCue>; HOT_CUES],
+    /// Hot cues kept off the pads (hot cue auto load off) until pressed.
+    stashed: [Option<HotCue>; HOT_CUES],
     /// Sorted by position, packed at the front.
     pub memory_cues: [Option<HotCue>; MEMORY_CUES],
     pub active_loop: Option<Loop>,
@@ -313,6 +315,7 @@ impl Default for Deck {
             cue: None,
             cue_hot_cue: None,
             hot_cues: [None; HOT_CUES],
+            stashed: [None; HOT_CUES],
             memory_cues: [None; MEMORY_CUES],
             active_loop: None,
             last_loop: None,
@@ -398,6 +401,7 @@ impl Deck {
         self.pcm = Some(track.pcm);
         self.grid = track.grid;
         self.hot_cues = track.hot_cues;
+        self.stashed = [None; HOT_CUES];
         self.memory_cues = track.memory_cues;
         self.cue = None;
         self.cue_hot_cue = None;
@@ -518,12 +522,35 @@ impl Deck {
             self.cue_hot_cue = Some(slot as u8);
         }
         match hot_cue {
+            // Hot cue auto load off: an empty pad recalls its saved cue.
+            None if self.stashed[slot].is_some() => self.hot_cues[slot] = self.stashed[slot].take(),
             None => self.hot_cue_store(slot),
             Some(hot_cue) if self.play_latched => self.hot_cue_press_while_playing(hot_cue),
             Some(hot_cue) if gate && hot_cue.end.is_none() => {
                 self.hot_cue_press_gated(slot, hot_cue)
             }
             Some(hot_cue) => self.hot_cue_press_while_paused(hot_cue),
+        }
+    }
+
+    /// After [`Self::load`]: park where `auto_cue` says, and with
+    /// `hot_cue_auto_load` off keep the hot cues off the pads until pressed.
+    pub fn after_load(&mut self, auto_cue: crate::AutoCue, hot_cue_auto_load: bool) {
+        if !hot_cue_auto_load {
+            self.stashed = std::mem::replace(&mut self.hot_cues, [None; HOT_CUES]);
+        }
+        let first_beat = self.grid.as_ref().map(|g| g.time_at(0.0).max(0.0));
+        match auto_cue {
+            crate::AutoCue::Off => {}
+            crate::AutoCue::MemoryCue if self.memory_cue_count() > 0 => {
+                self.memory_cue_call(MemoryTarget::Index(0))
+            }
+            crate::AutoCue::MemoryCue | crate::AutoCue::FirstBeat => {
+                if let Some(t) = first_beat {
+                    self.set_cue(t);
+                    self.jump_to(t);
+                }
+            }
         }
     }
 

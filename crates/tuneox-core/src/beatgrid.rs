@@ -139,6 +139,26 @@ impl BeatGrid {
         grid
     }
 
+    /// Renumbers the bars so the beat nearest `time_us` is beat 1, without
+    /// moving any beat (rekordbox's 1.1 Bars).
+    pub fn with_bar_start_at(&self, time_us: i64) -> BeatGrid {
+        let mut grid = self.clone();
+        if let Some(at) = self.nearest(time_us) {
+            for (j, beat) in grid.beats.iter_mut().enumerate() {
+                beat.bar_position = (j as i64 - at as i64).rem_euclid(4) as u8 + 1;
+            }
+        }
+        grid
+    }
+
+    /// A steady grid whose beats are `delta_us` further apart (negative:
+    /// closer), keeping the beat nearest `anchor_us` where it is (rekordbox's
+    /// widen/shrink beat interval). None without a tempo.
+    pub fn stretched(&self, delta_us: f64, anchor_us: i64, duration_us: i64) -> Option<BeatGrid> {
+        let interval = 60e6 / self.average_bpm()? + delta_us;
+        (interval > 0.0).then(|| self.with_bpm(60e6 / interval, anchor_us, duration_us))
+    }
+
     /// A steady grid at `bpm`, keeping the beat nearest `anchor_us` where it
     /// is and where it falls in its bar.
     pub fn with_bpm(&self, bpm: f64, anchor_us: i64, duration_us: i64) -> BeatGrid {
@@ -207,6 +227,37 @@ mod tests {
         assert_eq!(at.bar_position, 1);
         assert_eq!(g.beats[0].time_us, 120_000);
         assert_eq!(g.beats[0].bar_position, 3);
+    }
+
+    #[test]
+    fn bars_renumber_in_place_and_intervals_stretch_around_the_playhead() {
+        let g = grid(120.0).with_bar_start_at(1_120_000);
+        assert_eq!(
+            g.beats.iter().map(|b| b.time_us).collect::<Vec<_>>(),
+            grid(120.0)
+                .beats
+                .iter()
+                .map(|b| b.time_us)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            g.beats
+                .iter()
+                .find(|b| b.time_us == 1_100_000)
+                .unwrap()
+                .bar_position,
+            1
+        );
+        assert_eq!(g.beats[0].bar_position, 3);
+
+        // 500 ms beats 1 ms wider: 60 / 0.501 BPM; the beat at 2.1 s stays.
+        let w = grid(120.0)
+            .stretched(1000.0, 2_090_000, 10_000_000)
+            .unwrap();
+        assert!((w.average_bpm().unwrap() - 60.0 / 0.501).abs() < 0.01);
+        let at = w.beats.iter().find(|b| b.time_us == 2_100_000).unwrap();
+        assert_eq!(at.bar_position, 1);
+        assert!(grid(120.0).stretched(-600_000.0, 0, 10_000_000).is_none());
     }
 
     #[test]

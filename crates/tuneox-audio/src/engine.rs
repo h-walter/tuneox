@@ -654,6 +654,8 @@ impl Engine {
             mixer: mixer_state(&snapshot.mixer),
             hot_cue_gate: snapshot.hot_cue_gate,
             smart_cue: snapshot.smart_cue,
+            auto_cue: snapshot.auto_cue,
+            hot_cue_auto_load: snapshot.hot_cue_auto_load,
             quantize_beats: snapshot.quantize_beats,
             sync_phase: if snapshot.sync_bars {
                 SyncPhase::Bar
@@ -1342,6 +1344,18 @@ impl Engine {
 
     /// What beat sync aligns: the beat (rekordbox) or the bar, downbeat to
     /// downbeat (a TuneOx extra; bar sync moves a deck at most half a bar).
+    /// Where decks park on load (rekordbox's Auto Cue); next loads.
+    pub fn set_auto_cue(&self, mode: crate::AutoCue) -> Result<PlayerStatus> {
+        self.send(Control::AutoCue(mode))?;
+        Ok(self.status())
+    }
+
+    /// Whether loading a track fills the pads with its hot cues; next loads.
+    pub fn set_hot_cue_auto_load(&self, on: bool) -> Result<PlayerStatus> {
+        self.send(Control::HotCueAutoLoad(on))?;
+        Ok(self.status())
+    }
+
     pub fn set_sync_phase(&self, phase: SyncPhase) -> Result<PlayerStatus> {
         self.send(Control::SyncBars(phase == SyncPhase::Bar))?;
         Ok(self.status())
