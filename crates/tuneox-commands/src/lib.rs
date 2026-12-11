@@ -45,6 +45,7 @@ pub(crate) mod stems;
 mod stick_cues;
 mod stick_home;
 mod stick_manifest;
+mod suggest;
 mod trash;
 mod undo;
 mod waveform;
@@ -184,6 +185,7 @@ pub use saves::{Save, SaveFailure, Saver};
 pub use stems::{DeckStemSet, SeparateStems, StemsStatus};
 pub use stick_cues::{ImportUsbCues, ImportUsbCuesOutput};
 pub use stick_home::{Home, ImportUsbChanges, ImportUsbLibrary, ImportUsbLibraryOutput};
+pub use suggest::{SuggestTracks, SuggestTracksInput};
 pub use trash::{
     CountOutput, EmptyTrash, EmptyTrashInput, ListTrash, ListTrashOutput, RemoveTracks,
     RestoreFromTrash, TrackIdsInput, TrashedTrack,
@@ -195,6 +197,7 @@ pub use waveform::{
     GetPhrases, GetPhrasesInput, GetPhrasesOutput, GetWaveform, GetWaveformInput,
     GetWaveformOutput, PhraseOut,
 };
+pub use waveform::{SetPhrases, SetPhrasesInput};
 
 /// What running a command can change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
@@ -548,6 +551,8 @@ registry![
     SeparateStems,
     StemsStatus,
     DeckStemSet,
+    SuggestTracks,
+    SetPhrases,
     RelatedTracks,
     SaveRelatedTracksRule,
     ListMissingFiles,

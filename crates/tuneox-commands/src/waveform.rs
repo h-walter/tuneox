@@ -113,7 +113,7 @@ pub struct GetPhrasesInput {
     pub track_id: TrackId,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct GetPhrasesOutput {
     pub track_id: TrackId,
     /// rekordbox's track mood ("high", "mid", "low"), which names the
@@ -125,7 +125,7 @@ pub struct GetPhrasesOutput {
     pub phrases: Vec<PhraseOut>,
 }
 
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct PhraseOut {
     /// First beat, counting from 1 on the track's beat grid.
     pub beat: u16,
@@ -155,6 +155,10 @@ impl Command for GetPhrases {
             end_beat: None,
             phrases: Vec::new(),
         };
+        // Phrases edited in TuneOx win over rekordbox's.
+        if let Some(json) = ctx.library.phrases(track_id)? {
+            return serde_json::from_str(&json).map_err(|e| Error::InvalidInput(e.to_string()));
+        }
         let Some(dir) = ctx.library.analysis_dir(track_id)? else {
             return Ok(out);
         };
@@ -214,6 +218,103 @@ fn output(
     }
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PhraseIn {
+    /// First beat, counting from 1 on the beat grid.
+    pub beat: u16,
+    /// A name for the mood ("Intro", "Up", "Down", "Chorus", "Outro" for
+    /// high; "Verse 1"–"Verse 6", "Bridge", "Chorus", "Outro" for mid; …).
+    pub label: String,
+    #[serde(default)]
+    pub fill: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetPhrasesInput {
+    pub track_id: TrackId,
+    /// "high", "mid" or "low": which names the phrases take.
+    #[serde(default)]
+    pub mood: Option<String>,
+    /// The phrases in order; leave out with `reset`.
+    #[serde(default)]
+    pub phrases: Vec<PhraseIn>,
+    /// The beat where the last phrase ends (default: the track's last beat).
+    #[serde(default)]
+    pub end_beat: Option<u16>,
+    /// Forget the edit and go back to rekordbox's phrases (or none).
+    #[serde(default)]
+    pub reset: bool,
+}
+
+pub struct SetPhrases;
+
+impl Command for SetPhrases {
+    const NAME: &'static str = "set_phrases";
+    const DESCRIPTION: &'static str = "Edits a track's phrases: the mood (high/mid/low) and each phrase's first beat, name for that mood and fill-in. Saved in TuneOx's library and used instead of rekordbox's phrase analysis (which isn't changed); `reset` goes back to it. Returns the phrases as get_phrases now gives them.";
+    const EFFECT: Effect = Effect::Edit;
+    type Input = SetPhrasesInput;
+    type Output = GetPhrasesOutput;
+
+    fn run(ctx: &mut Context, input: SetPhrasesInput) -> Result<GetPhrasesOutput> {
+        let track_id = input.track_id;
+        if ctx.library.track(track_id)?.is_none() {
+            return Err(Error::NotFound(format!("track {track_id}")));
+        }
+        if input.reset {
+            ctx.library.set_phrases(track_id, None)?;
+            return GetPhrases::run(ctx, GetPhrasesInput { track_id });
+        }
+        let mood_name = input.mood.as_deref().unwrap_or("high");
+        let mood = match mood_name {
+            "high" => anlz::PhraseMood::High,
+            "mid" => anlz::PhraseMood::Mid,
+            "low" => anlz::PhraseMood::Low,
+            other => {
+                return Err(Error::InvalidInput(format!(
+                    "mood is high, mid or low, not {other}"
+                )));
+            }
+        };
+        let mut phrases = Vec::new();
+        for p in input.phrases {
+            if p.beat == 0 || phrases.last().is_some_and(|l: &PhraseOut| l.beat >= p.beat) {
+                return Err(Error::InvalidInput(
+                    "phrases start on beats from 1, in order".into(),
+                ));
+            }
+            let kind = (1..=10)
+                .find(|&k| anlz::phrase_label(mood, k).eq_ignore_ascii_case(&p.label))
+                .ok_or_else(|| {
+                    Error::InvalidInput(format!("no {mood_name}-mood phrase called {}", p.label))
+                })?;
+            phrases.push(PhraseOut {
+                beat: p.beat,
+                kind,
+                label: anlz::phrase_label(mood, kind).to_string(),
+                fill: p.fill,
+            });
+        }
+        let end_beat = match input.end_beat {
+            Some(b) => Some(b),
+            None => ctx
+                .library
+                .beat_grid(track_id)?
+                .map(|g| g.beats.len() as u16),
+        };
+        let out = GetPhrasesOutput {
+            track_id,
+            mood: Some(mood_name.to_string()),
+            end_beat,
+            phrases,
+        };
+        ctx.library
+            .set_phrases(track_id, Some(&serde_json::to_string(&out).expect("JSON")))?;
+        Ok(out)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -246,6 +347,51 @@ mod tests {
         out.extend([0; 16]);
         out.extend(body);
         out
+    }
+
+    #[test]
+    fn phrases_can_be_edited_and_reset() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ctx = context(dir.path());
+        let get =
+            |ctx: &mut Context| run_json(ctx, "get_phrases", json!({ "track_id": 2 })).unwrap();
+        assert_eq!(get(&mut ctx)["phrases"], json!([]), "no rekordbox phrases");
+        let edit = json!({ "track_id": 2, "mood": "mid", "end_beat": 129, "phrases": [
+            { "beat": 1, "label": "Intro" },
+            { "beat": 33, "label": "verse 1", "fill": true },
+            { "beat": 65, "label": "Chorus" },
+            { "beat": 97, "label": "Outro" },
+        ] });
+        run_json(&mut ctx, "set_phrases", edit).unwrap();
+        let out = get(&mut ctx);
+        assert_eq!(out["mood"], "mid");
+        assert_eq!(out["end_beat"], 129);
+        let p = &out["phrases"];
+        assert_eq!(
+            (
+                p[1]["label"].as_str(),
+                p[1]["kind"].as_u64(),
+                p[1]["fill"].as_bool()
+            ),
+            (Some("Verse 1"), Some(2), Some(true))
+        );
+        assert_eq!(
+            (p[2]["label"].as_str(), p[2]["kind"].as_u64()),
+            (Some("Chorus"), Some(9))
+        );
+        // Names belong to a mood, and beats go in order.
+        let bad =
+            json!({ "track_id": 2, "mood": "high", "phrases": [{ "beat": 1, "label": "Bridge" }] });
+        assert!(run_json(&mut ctx, "set_phrases", bad).is_err());
+        let bad = json!({ "track_id": 2, "phrases": [{ "beat": 9, "label": "Up" }, { "beat": 9, "label": "Down" }] });
+        assert!(run_json(&mut ctx, "set_phrases", bad).is_err());
+        let out = run_json(
+            &mut ctx,
+            "set_phrases",
+            json!({ "track_id": 2, "reset": true }),
+        )
+        .unwrap();
+        assert_eq!(out["phrases"], json!([]));
     }
 
     /// A library with two tracks: 1 has analysis files (an `.EXT` with an

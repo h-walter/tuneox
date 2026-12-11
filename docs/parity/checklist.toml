@@ -443,6 +443,8 @@ feature = "Track Suggestion / AI recommendations from audio embeddings (local, n
 rekordbox = "AIRecommend*, embed_model, .3EX embeddings, browse::TrackSuggestionHeader"
 priority = "P2"
 commands = ["suggest_tracks"]
+tests = ["computes_track_embeddings"]
+notes = "suggest_tracks {track_id, limit, bpm_range} ranks the library on sound (embeddings standardised over the library; 60 %), tempo (within bpm_range %, half/double time counting; 25 %) and key (same or a Camelot neighbour; 15 %). Local, no cloud. On a real library copy the top suggestions for techno tracks were same-genre tracks within a few BPM. Not yet: a suggestions pane in the window, rekordbox's suggestion modes."
 
 [[item]]
 id = "B06"
@@ -577,6 +579,7 @@ feature = "Dynamic (variable tempo) grids"
 rekordbox = "Track analysis: dynamic BPM mode"
 priority = "P2"
 tests = ["detects_tempo_changes_into_a_variable_grid"]
+notes = "Analysis re-estimates the tempo in 30 s windows (±8 % of the track's); when a window's own tempo fits the onsets clearly better (×1.25) and differs by over 2 %, in two windows running, the grid follows each window's tempo (per-beat bpm, like rekordbox's dynamic grids); otherwise it stays constant. On 176 real tracks with steady rekordbox grids none turned variable and the on-beat rate was unchanged (75.2 % with or without). Not yet: gradual tempo ramps finer than 15 s steps, a dynamic/constant switch per track."
 
 [[item]]
 id = "A03"
@@ -630,6 +633,7 @@ feature = "Phrase analysis (intro/verse/chorus/…) with mood; editable"
 rekordbox = "analyzer::PhraseInfo, PSSI in .EXT, phrase_data"
 priority = "P2"
 commands = ["get_phrases", "set_phrases"]
+notes = "get_phrases reads rekordbox's phrase analysis; set_phrases {track_id, mood, phrases [{beat, label, fill}], end_beat} saves an edit in TuneOx's library (names checked against the mood's), used instead of rekordbox's, which isn't changed; reset goes back. Checked on a real rekordbox-analysed track: edit, read back, reset to its 17 phrases. Not yet: TuneOx's own phrase detection, a phrase editor in the window, writing edited phrases to exported sticks."
 
 [[item]]
 id = "A09"
@@ -664,6 +668,7 @@ rekordbox = "Embedding analysis; embed_model; .3EX"
 priority = "P2"
 commands = ["analyze_tracks"]
 tests = ["computes_track_embeddings"]
+notes = "Analysis keeps 24 numbers per track (per onset band: level relative to the others, its variation, its share of onsets) in a track_embedding table. analyze_tracks {embeddings: true} also computes them for tracks with rekordbox analysis without touching that analysis (about 2 s a track; 40 real tracks done in a library copy, their grids unchanged). Not yet: a learned embedding model, embeddings in the background on import."
 
 [[item]]
 id = "A13"

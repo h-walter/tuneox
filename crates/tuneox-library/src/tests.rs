@@ -1087,6 +1087,8 @@ fn migration_turns_imported_kinds_10_to_17_into_hot_cues_i_to_p() {
              ALTER TABLE track DROP COLUMN path_edited;
              ALTER TABLE my_tag DROP COLUMN edited;
              ALTER TABLE track DROP COLUMN analysis_locked;
+             DROP TABLE track_embedding;
+             DROP TABLE track_phrase;
              PRAGMA user_version = 14;"
         ))
         .unwrap();

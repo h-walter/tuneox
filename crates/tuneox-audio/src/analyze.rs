@@ -25,6 +25,8 @@ pub struct Analysis {
     pub tempo: Option<Tempo>,
     /// Musical key, when the track has a tonal centre.
     pub key: Option<DetectedKey>,
+    /// The track's sound as numbers, for finding similar tracks.
+    pub embedding: Option<Vec<f32>>,
 }
 
 /// Decodes `path` on this thread and analyses it.
@@ -77,6 +79,7 @@ pub fn analyze(frames: impl Iterator<Item = (f32, f32)>, rate: f64) -> Analysis 
         tempo: tempo::detect(&envelope, frames_seen as f64 / rate),
         waveforms: waveforms(&columns),
         key: key.detect(),
+        embedding: tempo::embedding(&envelope),
     }
 }
 
