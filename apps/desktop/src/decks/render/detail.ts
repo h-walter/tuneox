@@ -24,6 +24,8 @@ export interface LaneInput {
   grid: BeatGrid | null;
   hotCues: (ShownCue | null)[];
   memoryCues: ShownCue[];
+  /** During a slip move: where playback will pick up, track µs. */
+  slip?: number | null;
 }
 
 /** rekordbox hides the beat grid when more than this much is visible. */
@@ -36,38 +38,78 @@ export interface DetailGeometry {
   strip: number;
   lane: number;
   gap: number;
-  /** Top of each lane. */
-  laneTop: [number, number];
+  /** Top of each lane, and of its cue strip (above the top half's lanes,
+   * below the bottom half's). */
+  laneTop: number[];
+  stripTop: number[];
   centerX: number;
 }
 
 export class DetailView {
   private ctx: CanvasRenderingContext2D;
-  readonly tiles: [TileCache, TileCache] = [new TileCache(), new TileCache()];
+  readonly tiles = [new TileCache(), new TileCache(), new TileCache(), new TileCache()];
+  /** Lanes drawn: 2, or 4 in the 4-deck layout. */
+  private count = 2;
   dpr = 1;
-  geometry: DetailGeometry = { width: 0, height: 0, strip: 0, lane: 0, gap: 0, laneTop: [0, 0], centerX: 0 };
+  geometry: DetailGeometry = { width: 0, height: 0, strip: 0, lane: 0, gap: 0, laneTop: [0, 0], stripTop: [0, 0], centerX: 0 };
 
   constructor(readonly canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext("2d", { alpha: false })!;
   }
 
-  resize(cssWidth: number, cssHeight: number, dpr: number): void {
+  resize(cssWidth: number, cssHeight: number, dpr: number, count = this.count): void {
     const width = Math.max(1, Math.round(cssWidth * dpr));
     const height = Math.max(1, Math.round(cssHeight * dpr));
     const g = this.geometry;
-    if (width === g.width && height === g.height && dpr === this.dpr) return;
+    if (width === g.width && height === g.height && dpr === this.dpr && count === this.count) return;
+    this.count = count;
     if (this.canvas.width !== width) this.canvas.width = width;
     if (this.canvas.height !== height) this.canvas.height = height;
     this.dpr = dpr;
     const strip = Math.round(14 * dpr);
     const gap = Math.max(1, Math.round(2 * dpr));
-    const lane = Math.max(1, Math.floor((height - 2 * strip - gap) / 2));
-    this.geometry = { width, height, strip, lane, gap, laneTop: [strip, strip + lane + gap], centerX: Math.floor(width / 2) };
+    const lane = Math.max(1, Math.floor((height - count * strip - gap) / count));
+    // Top half: strip, lane, strip, lane …; the gap; bottom half: lane, strip …
+    const laneTop: number[] = [];
+    const stripTop: number[] = [];
+    let y = 0;
+    for (let i = 0; i < count; i++) {
+      if (i === count / 2) y += gap;
+      if (i < count / 2) {
+        stripTop.push(y);
+        laneTop.push(y + strip);
+      } else {
+        laneTop.push(y);
+        stripTop.push(y + lane);
+      }
+      y += strip + lane;
+    }
+    this.geometry = { width, height, strip, lane, gap, laneTop, stripTop, centerX: Math.floor(width / 2) };
+  }
+
+  /** Draws `count` lanes from now on. */
+  setCount(count: number): void {
+    if (count !== this.count) this.resize(this.geometry.width / this.dpr, this.geometry.height / this.dpr, this.dpr, count);
   }
 
   /** Device pixels per track µs for a deck at the current zoom. */
   pxPerUs(spanSeconds: number, state: DeckState): number {
     return this.geometry.width / spanSeconds / 1e6 / tempoFactor(state.tempo_percent);
+  }
+
+  /** The lane (index into the lanes drawn) under a device y. */
+  laneAtY(y: number): number {
+    const i = this.laneEnds().findIndex((end) => y < end);
+    return i < 0 ? this.count - 1 : i;
+  }
+
+  /** Where each lane's share of the canvas (strip and lane, half the gap
+   * between the halves) ends. */
+  private laneEnds(): number[] {
+    const g = this.geometry;
+    return g.laneTop.map((top, i) =>
+      i === this.count - 1 ? g.height : i < this.count / 2 ? top + g.lane + (i === this.count / 2 - 1 ? Math.ceil(g.gap / 2) : 0) : g.stripTop[i] + g.strip,
+    );
   }
 
   /** The track position under a device x on a deck's lane. */
@@ -80,28 +122,28 @@ export class DetailView {
    * the beat spacing, so synced decks' beats line up across the playhead).
    * Renders at most `tileBudget` uncached tiles that aren't visible yet.
    */
-  draw(lanes: [LaneInput, LaneInput], spanSeconds: number, tileBudget: number): void {
+  draw(lanes: LaneInput[], spanSeconds: number, tileBudget: number): void {
     const { ctx } = this;
     const g = this.geometry;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1;
     ctx.fillStyle = "#000";
     ctx.fillRect(0, 0, g.width, g.height);
-    lanes.forEach((lane, i) => this.drawLane(lane, i as 0 | 1, spanSeconds, tileBudget));
+    lanes.forEach((lane, i) => this.drawLane(lane, i, spanSeconds, tileBudget));
     this.drawPlayhead(lanes);
-    lanes.forEach((lane, i) => this.drawBarCounter(lane, i as 0 | 1));
+    lanes.forEach((lane, i) => this.drawBarCounter(lane, i));
   }
 
-  private drawLane(lane: LaneInput, i: 0 | 1, span: number, tileBudget: number) {
+  private drawLane(lane: LaneInput, i: number, span: number, tileBudget: number) {
     const { ctx } = this;
     const g = this.geometry;
     const u = this.dpr;
     const top = g.laneTop[i];
     const bottom = top + g.lane;
-    const up = i === 0; // deck A grows up from its baseline at the lane's bottom
+    const up = i < this.count / 2; // the top half grows up from a baseline at the lane's bottom
     const state = lane.state;
     if (state.track_id == null) {
-      this.message(i === 0 ? "Deck A: drag a track here" : "Deck B: drag a track here", top, g.lane);
+      this.message(`Deck ${"ABCD"[state.deck - 1]}: drag a track here`, top, g.lane);
       return;
     }
     const pxPerUs = this.pxPerUs(span, state);
@@ -186,8 +228,8 @@ export class DetailView {
     }
 
     // Marker strip: memory cues (loops as bars), hot cue flags and lines.
-    const stripTop = i === 0 ? 0 : bottom + 0;
-    const stripEdge = i === 0 ? top : bottom; // where the strip meets the lane
+    const stripTop = g.stripTop[i];
+    const stripEdge = up ? top : bottom; // where the strip meets the lane
     const tw = Math.round(9 * u);
     const th = Math.round(6 * u);
     for (const cue of lane.memoryCues) {
@@ -197,10 +239,10 @@ export class DetailView {
       if (cue.end_us != null) {
         ctx.globalAlpha = 0.7;
         const barH = Math.round(3 * u);
-        ctx.fillRect(x, i === 0 ? stripEdge - barH : stripEdge, Math.max(lw, xAt(cue.end_us) - x), barH);
+        ctx.fillRect(x, up ? stripEdge - barH : stripEdge, Math.max(lw, xAt(cue.end_us) - x), barH);
         ctx.globalAlpha = 1;
       }
-      triangle(ctx, x, stripEdge, tw, i === 0 ? th : -th);
+      triangle(ctx, x, stripEdge, tw, up ? th : -th);
     }
     const flag = Math.round(11 * u);
     ctx.font = `700 ${Math.round(9 * u)}px ${FONT}`;
@@ -216,29 +258,32 @@ export class DetailView {
         ctx.fillRect(x, top, Math.max(lw, xAt(cue.end_us) - x), g.lane);
         ctx.globalAlpha = 1;
       }
-      const fy = i === 0 ? stripTop + Math.round(1 * u) : g.height - flag - Math.round(1 * u);
+      const fy = up ? stripTop + Math.round(1 * u) : stripTop + g.strip - flag - Math.round(1 * u);
       ctx.fillRect(x, fy, flag, flag);
       ctx.fillStyle = "#111";
       ctx.fillText(String.fromCharCode(65 + cue.id), x + flag / 2, fy + flag / 2 + 0.5 * u);
     }
 
+    // SLIP: a ghost playhead where the track running underneath has got to.
+    if (lane.slip != null && inView(lane.slip, lane.slip)) {
+      ctx.fillStyle = "rgba(255,255,255,0.55)";
+      ctx.fillRect(xAt(lane.slip), top, lw, g.lane);
+    }
+
     // Current cue: orange triangle on the baseline.
     if (state.cue_us != null && inView(state.cue_us, state.cue_us)) {
       ctx.fillStyle = cuePointColor(state);
-      const baseline = i === 0 ? bottom : top;
-      triangle(ctx, xAt(state.cue_us), baseline - (i === 0 ? Math.round(8 * u) : -Math.round(8 * u)), Math.round(11 * u), i === 0 ? -Math.round(8 * u) : Math.round(8 * u));
+      const baseline = up ? bottom : top;
+      triangle(ctx, xAt(state.cue_us), baseline - (up ? Math.round(8 * u) : -Math.round(8 * u)), Math.round(11 * u), up ? -Math.round(8 * u) : Math.round(8 * u));
     }
   }
 
-  private drawPlayhead(lanes: [LaneInput, LaneInput]) {
+  private drawPlayhead(lanes: LaneInput[]) {
     const { ctx } = this;
     const g = this.geometry;
     const lw = Math.max(1, Math.round(this.dpr));
-    const split = g.laneTop[1] - Math.ceil(g.gap / 2);
-    const parts: [number, number, DeckState][] = [
-      [0, split, lanes[0].state],
-      [split, g.height, lanes[1].state],
-    ];
+    const ends = this.laneEnds();
+    const parts = lanes.map((lane, i): [number, number, DeckState] => [i === 0 ? 0 : ends[i - 1], ends[i], lane.state]);
     for (const [y0, y1, state] of parts) {
       ctx.fillStyle = "rgba(0,0,0,0.5)";
       ctx.fillRect(g.centerX - lw, y0, 3 * lw, y1 - y0);
@@ -247,7 +292,7 @@ export class DetailView {
     }
   }
 
-  private drawBarCounter(lane: LaneInput, i: 0 | 1) {
+  private drawBarCounter(lane: LaneInput, i: number) {
     if (lane.state.track_id == null || !lane.grid) return;
     const text = formatBars(lane.grid, lane.position);
     if (!text) return;
@@ -259,7 +304,7 @@ export class DetailView {
     ctx.textBaseline = "middle";
     // Left of the playhead, over what has played, so upcoming cue flags stay visible.
     const x = g.centerX - Math.round(5 * u);
-    const y = i === 0 ? g.strip / 2 : g.height - g.strip / 2;
+    const y = g.stripTop[i] + g.strip / 2;
     const w = ctx.measureText(text).width;
     ctx.fillStyle = "#000";
     ctx.fillRect(x - w - Math.round(2 * u), y - g.strip / 2, w + Math.round(4 * u), g.strip);

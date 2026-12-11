@@ -807,7 +807,7 @@ impl Core {
             position: d.pos,
             rate: match d.scrub_velocity() {
                 Some(velocity) => velocity,
-                None if d.moving() && !d.stalled => d.nominal_rate * d.bend_factor(),
+                None if d.moving() && !d.stalled => d.nominal_rate * d.bend_factor() * d.speed(),
                 None => 0.0,
             },
             tempo_percent: if following || d.nominal_rate != d.fader_rate() {

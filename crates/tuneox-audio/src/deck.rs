@@ -797,6 +797,13 @@ impl Deck {
         self.shadow.map(|s| s.pos)
     }
 
+    /// Playback speed as a factor of the rate: negative in reverse, falling
+    /// during a brake.
+    pub fn speed(&self) -> f64 {
+        let direction = if self.reverse { -1.0 } else { 1.0 };
+        direction * self.brake.map_or(1.0, |b| b.speed)
+    }
+
     pub fn braking(&self) -> bool {
         self.brake.is_some()
     }

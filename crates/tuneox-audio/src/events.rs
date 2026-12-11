@@ -33,8 +33,8 @@ fn key(state: &DeckState) -> DeckState {
         // the event when loading finishes carries the exact value.
         key.duration_us = 0;
     }
-    if key.scrubbing {
-        // A scrubbed deck's speed changes every block; the periodic update
+    if key.scrubbing || key.braking {
+        // A scrubbed or braking deck's speed changes every block; the periodic update
         // is enough.
         key.rate = 0.0;
     } else if key.playing {

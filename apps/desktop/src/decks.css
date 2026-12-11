@@ -125,6 +125,53 @@
   min-width: 0;
 }
 
+/* 4 decks: taller, with C and D's controls beside A and B's. */
+.dual.four {
+  height: var(--decks-h4, clamp(560px, 72vh, 760px));
+}
+
+.dual.four .op-col {
+  width: 128px;
+}
+
+.dual.four .mix-col {
+  width: 140px;
+}
+
+.deck-pair {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.deck-pair > * {
+  flex: 1;
+  min-width: 0;
+}
+
+.deck-pair > * + * {
+  border-left: 1px solid var(--d-line);
+}
+
+.op-toggles {
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+}
+
+.deck-head.deck-3 {
+  border-bottom: 1px solid var(--d-line);
+}
+
+.deck-head.deck-4 {
+  border-top: 1px solid var(--d-line);
+}
+
+.dual.four .cue-panel.deck-3,
+.dual.four .cue-panel.deck-2 {
+  border-bottom: 1px solid var(--d-line);
+}
+
 .sub-col {
   width: var(--cue-w, 212px);
   flex-shrink: 0;
@@ -1097,13 +1144,17 @@ body.dragging-track * {
 }
 
 .dual.drop-1 [data-deck="1"],
-.dual.drop-2 [data-deck="2"] {
+.dual.drop-2 [data-deck="2"],
+.dual.drop-3 [data-deck="3"],
+.dual.drop-4 [data-deck="4"] {
   box-shadow: inset 0 0 0 2px var(--d-accent);
   background-color: rgba(20, 115, 235, 0.1);
 }
 
 .dual.drop-1 .detail-area::after,
-.dual.drop-2 .detail-area::after {
+.dual.drop-2 .detail-area::after,
+.dual.drop-3 .detail-area::after,
+.dual.drop-4 .detail-area::after {
   content: "";
   position: absolute;
   left: 30px;
@@ -1120,6 +1171,28 @@ body.dragging-track * {
 
 .dual.drop-2 .detail-area::after {
   bottom: 0;
+}
+
+/* 4 decks: lanes 3, 1, 2, 4 top to bottom. */
+.dual.four.drop-3 .detail-area::after {
+  top: 0;
+  height: 25%;
+}
+
+.dual.four.drop-1 .detail-area::after {
+  top: 25%;
+  height: 25%;
+}
+
+.dual.four.drop-2 .detail-area::after {
+  top: 50%;
+  bottom: auto;
+  height: 25%;
+}
+
+.dual.four.drop-4 .detail-area::after {
+  top: 75%;
+  height: 25%;
 }
 
 /* Overlays */

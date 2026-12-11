@@ -2,12 +2,12 @@
 // overviews and the time displays. Positions come from the engine clock
 // (never a per-frame core call) and nothing here goes through React.
 
-import { positionAt } from "../clock";
+import { positionAt, tempoFactor } from "../clock";
 import { hotCues, memoryCues, type ShownCue } from "../cues";
 import { settings, ZOOM_SPANS } from "../settings";
 import { store } from "../store";
 import { trackData } from "../trackData";
-import { DECKS, type DeckId, type DeckState } from "../types";
+import { DECKS, shownDecks, type DeckId, type DeckState } from "../types";
 import { DetailView, type LaneInput } from "./detail";
 import { OverviewView } from "./overview";
 
@@ -33,10 +33,12 @@ export function formatClock(us: number): string {
 
 class Animator {
   private detail: DetailView | null = null;
-  private overviews: (OverviewView | null)[] = [null, null];
-  private times: (TimeDisplay | null)[] = [null, null];
+  private overviews: (OverviewView | null)[] = DECKS.map(() => null);
+  private times: (TimeDisplay | null)[] = DECKS.map(() => null);
+  /** The decks the detail view draws, top to bottom. */
+  private shown: readonly DeckId[] = shownDecks(false);
   private hud: HTMLElement | null = null;
-  private cues: CueCache[] = [0, 1].map(() => ({ state: null, hot: [], memory: [] }));
+  private cues: CueCache[] = DECKS.map(() => ({ state: null, hot: [], memory: [] }));
   private raf = 0;
   private dirty = true;
   private stats = { work: 0, worst: 0, frames: 0, since: 0, tiles: 0 };
@@ -145,7 +147,14 @@ class Animator {
         : resolved.loading
           ? "Loading waveform…"
           : "No waveform: the track hasn't been analysed by rekordbox";
-    return { state, position, wf: resolved.wf, message, grid: entry?.grid ?? null, hotCues: cues.hot, memoryCues: cues.memory };
+    // The track under a slip move runs at the deck's tempo while it plays
+    // (and through a slip pause).
+    const slipMoving = state.playing || (state.loop == null && !state.reverse && !state.scrubbing);
+    const slip =
+      state.slip_position_us == null
+        ? null
+        : state.slip_position_us + (slipMoving ? (engineMs - state.at_ms) * 1000 * tempoFactor(state.tempo_percent) : 0);
+    return { state, position, wf: resolved.wf, message, grid: entry?.grid ?? null, hotCues: cues.hot, memoryCues: cues.memory, slip };
   }
 
   private tick = (now: number) => {
@@ -159,14 +168,21 @@ class Animator {
     const started = performance.now();
     const engineMs = store.clock.engineNow(now);
     const s = settings.get();
-    const lanes = DECKS.map((d) => this.laneInput(d, engineMs)) as [LaneInput, LaneInput];
-    const moving = lanes.some((l) => l.state.rate > 0 && l.state.track_id != null);
+    const lanes = DECKS.map((d) => this.laneInput(d, engineMs));
+    const moving = lanes.some((l) => (l.state.rate !== 0 || l.slip != null) && l.state.track_id != null);
+    this.shown = shownDecks(s.fourDecks);
     let drew = false;
 
     if (this.detail && s.decksVisible && (moving || this.dirty)) {
-      const before = this.detail.tiles[0].rendered + this.detail.tiles[1].rendered;
-      this.detail.draw(lanes, ZOOM_SPANS[s.zoom], 1);
-      this.stats.tiles += this.detail.tiles[0].rendered + this.detail.tiles[1].rendered - before;
+      const rendered = () => this.detail!.tiles.reduce((n, t) => n + t.rendered, 0);
+      const before = rendered();
+      this.detail.setCount(this.shown.length);
+      this.detail.draw(
+        this.shown.map((d) => lanes[d - 1]),
+        ZOOM_SPANS[s.zoom],
+        1,
+      );
+      this.stats.tiles += rendered() - before;
       drew = true;
     }
 

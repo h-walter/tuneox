@@ -9,7 +9,7 @@ import { commands } from "./commands";
 import { deckPreviewMarks, previewMarks, type PreviewMark } from "./cues";
 import { store } from "./store";
 import { overviewSource, paintOverview, toWaveform, type Waveform } from "./waveform";
-import type { WaveformStyle } from "./types";
+import { DECKS, type WaveformStyle } from "./types";
 
 /** A thumbnail's data: the waveform and the style to paint it in, or null without analysis. */
 export interface Thumbnail {
@@ -58,7 +58,7 @@ let watchingDecks = false;
 function watchDecks() {
   if (watchingDecks) return;
   watchingDecks = true;
-  for (const deck of [1, 2] as const) {
+  for (const deck of DECKS) {
     let last = "";
     store.subscribeDeck(deck, () => {
       const state = store.deck(deck);

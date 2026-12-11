@@ -139,6 +139,9 @@ function Overview({ deck }: { deck: DeckId }) {
   );
 }
 
+/** Loop roll pad sizes, as rekordbox's roll pads. */
+const ROLL_BEATS = [0.25, 0.5, 1, 2];
+
 function FunctionRow({ deck, state, onGrid }: { deck: DeckId; state: DeckState; onGrid: () => void }) {
   const settings = useSettings();
   const size = settings.loopBeats[deck - 1];
@@ -244,6 +247,37 @@ function FunctionRow({ deck, state, onGrid }: { deck: DeckId; state: DeckState; 
         >
           ▶▶
         </HoldButton>
+      </div>
+      <div className="group slip">
+        <DeckButton
+          className="txt"
+          active={state.slip}
+          title="SLIP: reverse, scratching, pausing and loops leave the track running underneath; playback picks up there"
+          onClick={() => act.slip(deck)}
+        >
+          SLIP
+        </DeckButton>
+        <DeckButton className="txt" disabled={!loaded} active={state.reverse} title="REV: play backwards" onClick={() => act.reverse(deck)}>
+          REV
+        </DeckButton>
+        <DeckButton className="txt" disabled={!loaded || !state.playing} active={state.braking} title="Brake to a stop, like a turntable switched off (⌥-click: spin back)" onClick={(e) => act.brake(deck, e.altKey)}>
+          BRAKE
+        </DeckButton>
+      </div>
+      <div className="group roll" title="Loop roll: loops while held, then playback picks up where the track would have been">
+        {ROLL_BEATS.map((beats) => (
+          <HoldButton
+            key={beats}
+            className="txt"
+            disabled={!loaded || state.bpm == null}
+            active={state.loop_roll && state.loop?.beats != null && Math.abs(state.loop.beats - beats) < 1e-6}
+            title={`Roll ${formatBeats(beats)} beat${beats > 1 ? "s" : ""} while held`}
+            onPress={() => act.loopRoll(deck, beats, "press")}
+            onRelease={() => act.loopRoll(deck, beats, "release")}
+          >
+            {formatBeats(beats)}
+          </HoldButton>
+        ))}
       </div>
       <DeckButton className="txt" disabled={!loaded} title="Tempo reset (F3)" onClick={() => act.tempoReset(deck)}>
         RST

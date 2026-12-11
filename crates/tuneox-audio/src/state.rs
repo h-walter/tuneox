@@ -28,7 +28,7 @@ pub struct DeckState {
     /// Engine clock (monotonic milliseconds) when `position_us` was heard.
     pub at_ms: f64,
     /// Track microseconds per real microsecond; 0 when paused or waiting for
-    /// the decoder.
+    /// the decoder, negative in reverse.
     pub rate: f64,
     /// Track length; an estimate while `loading`.
     pub duration_us: i64,

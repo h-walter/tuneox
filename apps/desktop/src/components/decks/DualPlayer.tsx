@@ -1,6 +1,8 @@
 // rekordbox's DUAL PLAYER (research/rekordbox-decks.md §1.2): deck A on top,
 // deck B below, their enlarged waveforms stacked in the middle facing each
 // other. Columns: operation | mixer | (TuneOx mixer extras) | decks | cue lists.
+// The 4-deck layout puts C above A and D below B (lanes C, A, B, D), with
+// C and D's controls beside A and B's.
 
 import { memo, useEffect, useRef, useSyncExternalStore } from "react";
 import { dragStore } from "../../decks/drag";
@@ -11,23 +13,41 @@ import { CuePanel } from "./CuePanel";
 import { DeckHeader } from "./DeckHeader";
 import { DetailWaveforms } from "./DetailWaveforms";
 import { ChannelStrip, Crossfader, MixerExtras } from "./MixerPanel";
-import { DualControl, OperationPanel } from "./OperationPanel";
+import { DualControl, FourDecks, OperationPanel } from "./OperationPanel";
+import type { DeckId } from "../../decks/types";
 
 export const DualPlayer = memo(function DualPlayer() {
   const settings = useSettings();
   const dropTarget = useSyncExternalStore(dragStore.subscribe, dragStore.get);
   const dropClass = dropTarget === null ? "" : ` dragging drop-${dropTarget}`;
+  const four = settings.fourDecks;
+  // Top and bottom halves: [outer, inner] in 4-deck mode.
+  const top: DeckId[] = four ? [3, 1] : [1];
+  const bottom: DeckId[] = four ? [2, 4] : [2];
+  const pair = (decks: DeckId[], Part: (p: { deck: DeckId }) => React.ReactNode) =>
+    four ? (
+      <div className="deck-pair">
+        {decks.map((d) => (
+          <Part key={d} deck={d} />
+        ))}
+      </div>
+    ) : (
+      <Part deck={decks[0]} />
+    );
   return (
-    <section className={`dual${dropClass}`} aria-label="Dual player">
+    <section className={`dual${four ? " four" : ""}${dropClass}`} aria-label={four ? "4-deck player" : "Dual player"}>
       <div className="col op-col">
-        <OperationPanel deck={1} />
-        <DualControl />
-        <OperationPanel deck={2} />
+        {pair(top, OperationPanel)}
+        <div className="op-toggles">
+          <DualControl />
+          <FourDecks />
+        </div>
+        {pair(bottom, OperationPanel)}
       </div>
       <div className="col mix-col">
-        <ChannelStrip deck={1} />
+        {pair(top, ChannelStrip)}
         <Crossfader />
-        <ChannelStrip deck={2} />
+        {pair(bottom, ChannelStrip)}
       </div>
       {settings.mixerOpen && (
         <div className="col extras-col">
@@ -35,14 +55,19 @@ export const DualPlayer = memo(function DualPlayer() {
         </div>
       )}
       <div className="col deck-col">
-        <DeckHeader deck={1} />
+        {top.map((d) => (
+          <DeckHeader key={d} deck={d} />
+        ))}
         <DetailWaveforms />
-        <DeckHeader deck={2} />
+        {bottom.map((d) => (
+          <DeckHeader key={d} deck={d} />
+        ))}
       </div>
       <Splitter name="cue-w" axis="x" resizes="after" min={160} max={420} />
       <div className="col sub-col">
-        <CuePanel deck={1} />
-        <CuePanel deck={2} />
+        {[...top, ...bottom].map((d) => (
+          <CuePanel key={d} deck={d} />
+        ))}
       </div>
       {settings.hud && <PerfHud />}
     </section>
