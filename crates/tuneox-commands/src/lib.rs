@@ -48,6 +48,7 @@ mod record;
 mod related;
 mod sampler;
 mod saves;
+mod sequencer;
 pub(crate) mod stems;
 mod stick_backup;
 mod stick_cues;
@@ -56,6 +57,7 @@ mod stick_manifest;
 mod suggest;
 mod trash;
 mod undo;
+mod vocals;
 mod waveform;
 // P3 file tools: format conversion (L08), split/normalize (Q02), EDIT mode (Z01).
 mod convert;
@@ -213,6 +215,11 @@ pub use sampler::{
     SamplerSetInput, SamplerStatus,
 };
 pub use saves::{Save, SaveFailure, Saver};
+pub use sequencer::{
+    PatternSlot, SequencerDelete, SequencerList, SequencerListOutput, SequencerLoad,
+    SequencerPattern, SequencerPatternInput, SequencerSave, SequencerSaveInput, SequencerSet,
+    SequencerSetInput, SequencerStatus, SlotMute,
+};
 pub use split::{
     NormalizeAudioFile, ProcessOptions, ProcessOutput, ProcessRecording, SplitAudioFile,
 };
@@ -230,6 +237,10 @@ pub use trash::{
 };
 pub use undo::{
     Edit, ListEditsInput, ListEditsOutput, ListHistoryOfEdits, Redo, StepInput, StepOutput, Undo,
+};
+pub use vocals::{
+    DetectVocals, DetectVocalsInput, GetVocalRegions, GetVocalRegionsInput, VocalRegion,
+    VocalRegionsOutput,
 };
 pub use waveform::{
     GetPhrases, GetPhrasesInput, GetPhrasesOutput, GetWaveform, GetWaveformInput,
@@ -601,6 +612,14 @@ registry![
     SamplerPlay,
     SamplerSet,
     SamplerStatus,
+    SequencerSet,
+    SequencerStatus,
+    SequencerSave,
+    SequencerLoad,
+    SequencerList,
+    SequencerDelete,
+    GetVocalRegions,
+    DetectVocals,
     AutomixStart,
     AutomixStop,
     MixPointLink,

@@ -324,3 +324,15 @@ CREATE TABLE censor (
     source_id TEXT   -- rekordbox's djmdActiveCensor.ID, if imported
 );
 CREATE INDEX censor_track ON censor (track_id);
+-- Saved sampler sequencer patterns (JSON: bars, hits, the slots' tracks).
+CREATE TABLE sequencer_pattern (
+    id      INTEGER PRIMARY KEY,
+    name    TEXT NOT NULL UNIQUE,
+    pattern TEXT NOT NULL
+);
+
+-- Vocal regions TuneOx detected (JSON), for tracks without rekordbox's.
+CREATE TABLE track_vocal (
+    track_id INTEGER PRIMARY KEY REFERENCES track (id) ON DELETE CASCADE,
+    regions  TEXT NOT NULL
+);

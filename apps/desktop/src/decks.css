@@ -1543,6 +1543,42 @@ body.dragging-track * {
   outline: 1px solid #aaa;
 }
 
+.sequencer {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.sequencer .strip-label.on {
+  color: #4fa3ff;
+}
+
+.sequencer-steps {
+  display: grid;
+  gap: 1px;
+  height: 8px;
+}
+
+.sequencer-steps span {
+  background: #1a1a1a;
+}
+
+.sequencer-steps span.beat {
+  background: #262626;
+}
+
+.sequencer-steps span.hit {
+  background: #4f6a85;
+}
+
+.sequencer-steps span.mine {
+  background: #4fa3ff;
+}
+
+.sequencer-steps span.now {
+  outline: 1px solid #ddd;
+}
+
 .automix {
   display: flex;
   align-items: center;

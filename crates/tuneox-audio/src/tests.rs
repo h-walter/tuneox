@@ -2658,6 +2658,25 @@ fn render_path_does_not_allocate() {
             track: replacement,
         },
         Control::Play(1),
+        // The sequencer: a pattern, recording, mute and erase.
+        Control::SequencerPattern(crate::sequencer::Pattern {
+            len: 2,
+            ..Default::default()
+        }),
+        Control::Sequencer(crate::sequencer::SequencerUpdate {
+            recording: Some(true),
+            mute: Some((0, true)),
+            ..Default::default()
+        }),
+        Control::SamplerPlay {
+            slot: 0,
+            play: true,
+        },
+        Control::Sequencer(crate::sequencer::SequencerUpdate {
+            bars: Some(2),
+            erase: Some(None),
+            ..Default::default()
+        }),
     ];
     let shared = engine.shared();
     let mut out = vec![0.0f32; 512 * 2];
@@ -3582,4 +3601,165 @@ fn censor_mutes_or_reverses_a_range_and_the_track_runs_on() {
     engine.set_censor(1, true).unwrap();
     ramp_deck(&engine);
     assert!(engine.deck(1).unwrap().censors.is_empty());
+}
+
+// Sequencer ----------------------------------------------------------------------
+
+/// Times (s) sound starts after at least `gap` s of silence, with the peak
+/// of the first 10 ms after each.
+fn onsets(out: &[f32], gap: f64) -> Vec<(f64, f32)> {
+    let l = left(out);
+    let gap = (gap * RATE as f64) as usize;
+    let mut found = Vec::new();
+    let mut quiet = gap;
+    for (i, x) in l.iter().enumerate() {
+        if x.abs() > 1e-3 {
+            if quiet >= gap {
+                let peak = l[i..(i + 480).min(l.len())]
+                    .iter()
+                    .fold(0f32, |m, x| m.max(x.abs()));
+                found.push((i as f64 / RATE as f64, peak));
+            }
+            quiet = 0;
+        } else {
+            quiet += 1;
+        }
+    }
+    found
+}
+
+#[test]
+fn sequencer_records_pad_hits_and_plays_them_on_the_master_beat() {
+    let engine = Engine::offline(RATE);
+    // Deck 1 at 120 BPM (a beat every 0.5 s, a bar every 2 s), silent.
+    click_deck(&engine, 1, 120.0, 0.0, vec![]);
+    engine
+        .set_mixer(MixerSettingsUpdate {
+            deck: Some(1),
+            volume: Some(0.0),
+            ..Default::default()
+        })
+        .unwrap();
+    // Two 20 ms samples told apart by level.
+    let blip = |amp: f32| crate::SamplerRequest {
+        track_id: None,
+        source: Source::Samples {
+            sample_rate: RATE,
+            channels: 2,
+            samples: tones(RATE, 0.02, &[(1000.0, amp)]),
+        },
+        bpm: None,
+        duration_secs: None,
+    };
+    engine.sampler_load(1, Some(blip(0.5))).unwrap();
+    engine.sampler_load(2, Some(blip(0.25))).unwrap();
+    engine.play(1).unwrap();
+    let state = engine
+        .sequencer_set(Some(true), None, Some(1), Some(0.25), None, None)
+        .unwrap();
+    assert!(state.recording && state.playing);
+
+    // Slot 1 a little late for beat 1, slot 2 a little early for beat 3.
+    render(&engine, 0.56);
+    engine.sampler_play(1, true).unwrap();
+    render(&engine, 1.44 - 0.56);
+    engine.sampler_play(2, true).unwrap();
+    // Slot 2 was quantized forward to 1.5 s: it isn't played again there.
+    let out = render(&engine, 2.0 - 1.44);
+    let hits = onsets(&out, 0.005);
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    let state = engine
+        .sequencer_set(Some(false), None, None, None, None, None)
+        .unwrap();
+    assert!(state.playing && !state.recording);
+    assert_eq!(
+        state.steps,
+        [
+            crate::SequencerStep { slot: 1, beat: 1.0 },
+            crate::SequencerStep { slot: 2, beat: 3.0 },
+        ]
+    );
+
+    // The next two bars (2–6 s): on beats 1 and 3 of each, exactly.
+    let out = render(&engine, 4.0);
+    let hits = onsets(&out, 0.005);
+    let at: Vec<f64> = hits.iter().map(|h| 2.0 + h.0).collect();
+    let expected = [2.5, 3.5, 4.5, 5.5];
+    assert_eq!(at.len(), 4, "{at:?}");
+    for (got, want) in at.iter().zip(expected) {
+        assert!((got - want).abs() < 0.0005, "{at:?}");
+    }
+    let levels: Vec<bool> = hits.iter().map(|h| h.1 > 0.3).collect();
+    assert_eq!(levels, [true, false, true, false], "slot 1, slot 2, …");
+
+    // It follows the deck: after a jump to 30.25 s it keeps the bar.
+    engine.seek(1, us(30.25)).unwrap();
+    let out = render(&engine, 2.0);
+    let at: Vec<f64> = onsets(&out, 0.005).iter().map(|h| 30.25 + h.0).collect();
+    assert_eq!(at.len(), 2, "{at:?}");
+    assert!(
+        (at[0] - 30.5).abs() < 0.001 && (at[1] - 31.5).abs() < 0.001,
+        "{at:?}"
+    );
+
+    // Muting slot 1, then erasing slot 2, leave the other.
+    engine
+        .sequencer_set(None, None, None, None, Some((1, true)), None)
+        .unwrap();
+    let hits = onsets(&render(&engine, 2.0), 0.005);
+    assert!(hits.len() == 1 && hits[0].1 < 0.3, "{hits:?}");
+    let state = engine
+        .sequencer_set(None, None, None, None, Some((1, false)), Some(Some(2)))
+        .unwrap();
+    assert_eq!(state.steps, [crate::SequencerStep { slot: 1, beat: 1.0 }]);
+    assert_eq!(onsets(&render(&engine, 2.0), 0.005).len(), 1);
+
+    // Stopped: silence. A loaded pattern plays at once when started.
+    engine
+        .sequencer_set(None, Some(false), None, None, None, None)
+        .unwrap();
+    assert!(onsets(&render(&engine, 2.0), 0.005).is_empty());
+    let steps = [crate::SequencerStep { slot: 2, beat: 6.0 }];
+    let state = engine.sequencer_pattern(2, &steps).unwrap();
+    assert_eq!((state.bars, state.steps.len()), (2, 1));
+    assert!(
+        engine.sequencer_pattern(1, &steps).is_err(),
+        "beat 6 > 1 bar"
+    );
+    assert!(
+        engine
+            .sequencer_set(None, None, Some(3), None, None, None)
+            .is_err()
+    );
+    engine
+        .sequencer_set(None, Some(true), None, None, None, None)
+        .unwrap();
+    assert_eq!(onsets(&render(&engine, 4.0), 0.005).len(), 1);
+}
+
+#[test]
+fn sequencer_runs_at_the_master_tempo_without_a_deck() {
+    let engine = Engine::offline(RATE);
+    engine.sampler_load(1, Some(sample(0.02, None))).unwrap();
+    engine
+        .sequencer_pattern(
+            1,
+            &[
+                crate::SequencerStep { slot: 1, beat: 0.0 },
+                crate::SequencerStep { slot: 1, beat: 2.0 },
+            ],
+        )
+        .unwrap();
+    engine
+        .sequencer_set(None, Some(true), None, None, None, None)
+        .unwrap();
+    // 120 BPM: a hit every second.
+    let at: Vec<f64> = onsets(&render(&engine, 3.5), 0.005)
+        .iter()
+        .map(|h| h.0)
+        .collect();
+    assert_eq!(at.len(), 4, "{at:?}");
+    for (i, t) in at.iter().enumerate().skip(1) {
+        assert!((t - i as f64 - at[0]).abs() < 0.002, "{at:?}");
+    }
 }

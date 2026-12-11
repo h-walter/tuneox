@@ -751,6 +751,86 @@ impl Engine {
         }
     }
 
+    /// The sampler sequencer: pattern, transport and settings.
+    pub fn sequencer(&self) -> crate::SequencerState {
+        self.inner.shared.snapshot().sequencer.into()
+    }
+
+    /// Changes the sequencer: record (which also plays), play/stop, pattern
+    /// length (1, 2 or 4 bars), quantize (0 = off, else 1/8, 1/4, 1/2 or 1
+    /// beat), a slot's mute, or erases a slot's hits (`Some(Some(slot))`)
+    /// or all of them (`Some(None)`). `None` leaves a setting alone.
+    #[allow(clippy::too_many_arguments, reason = "one optional setting each")]
+    pub fn sequencer_set(
+        &self,
+        recording: Option<bool>,
+        playing: Option<bool>,
+        bars: Option<u8>,
+        quantize_beats: Option<f64>,
+        mute: Option<(u8, bool)>,
+        erase: Option<Option<u8>>,
+    ) -> Result<crate::SequencerState> {
+        check_bars(bars)?;
+        if let Some(q) = quantize_beats
+            && ![0.0, 0.125, 0.25, 0.5, 1.0].contains(&q)
+        {
+            return Err(Error::InvalidInput(format!(
+                "quantize is 0 (off), 0.125, 0.25, 0.5 or 1 beat, not {q}"
+            )));
+        }
+        let update = crate::sequencer::SequencerUpdate {
+            recording,
+            playing,
+            bars,
+            quantize_beats,
+            mute: mute
+                .map(|(slot, m)| Self::slot_index(slot).map(|i| (i, m)))
+                .transpose()?,
+            erase: match erase {
+                Some(Some(slot)) => Some(Some(Self::slot_index(slot)?)),
+                Some(None) => Some(None),
+                None => None,
+            },
+        };
+        self.send(Control::Sequencer(update))?;
+        Ok(self.sequencer())
+    }
+
+    /// Replaces the sequencer's pattern (e.g. a saved one), keeping the
+    /// transport as it is.
+    pub fn sequencer_pattern(
+        &self,
+        bars: u8,
+        steps: &[crate::SequencerStep],
+    ) -> Result<crate::SequencerState> {
+        check_bars(Some(bars))?;
+        if steps.len() > crate::SEQUENCER_STEPS {
+            return Err(Error::InvalidInput(format!(
+                "a pattern holds at most {} hits",
+                crate::SEQUENCER_STEPS
+            )));
+        }
+        let mut pattern = crate::sequencer::Pattern {
+            bars,
+            len: steps.len(),
+            ..Default::default()
+        };
+        for (to, s) in pattern.steps.iter_mut().zip(steps) {
+            if !(s.beat >= 0.0 && s.beat < bars as f64 * 4.0) {
+                return Err(Error::InvalidInput(format!(
+                    "beat {} is outside a {bars}-bar pattern",
+                    s.beat
+                )));
+            }
+            *to = crate::sequencer::Step {
+                slot: Self::slot_index(s.slot)? as u8,
+                beat: s.beat as f32,
+            };
+        }
+        self.send(Control::SequencerPattern(pattern))?;
+        Ok(self.sequencer())
+    }
+
     /// The recording in progress, if any.
     pub fn recording(&self) -> Option<crate::Recording> {
         lock(&self.inner.recording).as_ref().map(|w| w.status())
@@ -1775,5 +1855,14 @@ impl Drop for Inner {
         if let Some(pcm) = &lock(&self.shared.preview).pcm {
             pcm.cancel();
         }
+    }
+}
+
+fn check_bars(bars: Option<u8>) -> Result<()> {
+    match bars {
+        None | Some(1 | 2 | 4) => Ok(()),
+        Some(b) => Err(Error::InvalidInput(format!(
+            "a pattern is 1, 2 or 4 bars, not {b}"
+        ))),
     }
 }

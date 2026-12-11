@@ -43,13 +43,15 @@ mod preview;
 mod quality;
 mod record;
 mod sampler;
+mod sequencer;
 mod state;
 mod tempo;
+mod vocal;
 
 #[cfg(test)]
 mod tests;
 
-pub use analyze::{Analysis, COLUMNS_PER_SECOND, analyze_file, bass_levels};
+pub use analyze::{Analysis, COLUMNS_PER_SECOND, analyze_file, bass_levels, vocal_frames};
 pub use automix::{AutomixSettings, AutomixState, MixLink};
 pub use core::BeatFxUpdate;
 pub use deck::{
@@ -75,12 +77,14 @@ pub use output::{MixerMode, OutputChoice, OutputDevice, OutputRouting, output_de
 pub use quality::{Bandwidth, bandwidth};
 pub use record::Recording;
 pub use sampler::{SAMPLER_SLOTS, SamplerMode, SamplerSlotState, SamplerState, SlotSettings};
+pub use sequencer::{SEQUENCER_STEPS, SequencerState, SequencerStep};
 pub use state::{
     AutoCue, BendDirection, CensorState, ChannelState, DeckEvent, DeckState, EngineEvent,
     HotCueState, LoopState, MemoryCueState, MixerState, OutputInfo, PlayerStatus, PreviewEvent,
     PreviewState, SyncMode, SyncPhase,
 };
 pub use tempo::Tempo;
+pub use vocal::{VocalFrames, detect_vocal_beats, runs as vocal_runs, vocal_beats};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

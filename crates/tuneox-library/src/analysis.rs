@@ -174,6 +174,18 @@ impl Library {
             .optional()?)
     }
 
+    /// A track's detected vocal regions (JSON), if detected.
+    pub fn vocals(&self, track: TrackId) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT regions FROM track_vocal WHERE track_id = ?1",
+                [track],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
     /// Stores a track's arrangement (JSON), or with `None` clears it.
     pub fn set_track_edit(&self, track: TrackId, edit: Option<&str>) -> Result<()> {
         match edit {
@@ -184,6 +196,20 @@ impl Library {
             None => self
                 .conn
                 .execute("DELETE FROM track_edit WHERE track_id = ?1", [track])?,
+        };
+        Ok(())
+    }
+
+    /// Stores detected vocal regions (JSON), or with `None` forgets them.
+    pub fn set_vocals(&self, track: TrackId, regions: Option<&str>) -> Result<()> {
+        match regions {
+            Some(v) => self.conn.execute(
+                "INSERT OR REPLACE INTO track_vocal (track_id, regions) VALUES (?1, ?2)",
+                params![track, v],
+            )?,
+            None => self
+                .conn
+                .execute("DELETE FROM track_vocal WHERE track_id = ?1", [track])?,
         };
         Ok(())
     }

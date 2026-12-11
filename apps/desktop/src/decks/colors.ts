@@ -53,6 +53,8 @@ export const UI = {
   playheadPlaying: "#E0E0E0",
   playheadPaused: "#FF0000",
   minuteTick: "#C8C8C8",
+  // rekordbox draws vocal positions as cyan marks.
+  vocal: "#3fd8e8",
   loop: "rgba(255, 163, 0, 0.5)", // #FFA300 at 50 %
   storedLoop: "rgba(232, 240, 255, 0.2)", // #E8F0FF at 20 %
   loopIn: "#F80000",
