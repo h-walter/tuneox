@@ -52,6 +52,108 @@ pub struct OutputChoice {
     pub buffer_frames: Option<u32>,
     #[serde(default)]
     pub sample_rate: Option<u32>,
+    /// What goes to which of the device's outputs.
+    #[serde(default)]
+    pub routing: OutputRouting,
+}
+
+/// Internal: TuneOx mixes. External: each deck goes out unmixed to its own
+/// pair, for a hardware mixer.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MixerMode {
+    #[default]
+    Internal,
+    External,
+}
+
+/// Which of the device's outputs each signal uses. Outputs are numbered
+/// from 1; a pair starting at n is outputs n and n + 1. A pair past the
+/// device's last output isn't played.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct OutputRouting {
+    pub mode: MixerMode,
+    /// The master's pair (external mode: deck 1's, with deck 2 on the next).
+    pub master: u16,
+    /// The headphones' pair, if they have their own.
+    pub phones: Option<u16>,
+    /// Split headphones: cue (mono) in the left ear, master (mono) in the
+    /// right, on the headphones' pair, or without one on the master's.
+    pub split_cue: bool,
+    /// The booth output's pair.
+    pub booth: Option<u16>,
+}
+
+impl Default for OutputRouting {
+    fn default() -> Self {
+        Self {
+            mode: MixerMode::Internal,
+            master: 1,
+            phones: None,
+            split_cue: false,
+            booth: None,
+        }
+    }
+}
+
+/// One frame of each signal, to be routed.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Buses {
+    pub master: [f32; 2],
+    /// The cued channels, pre-fader.
+    pub cue: [f32; 2],
+    /// Deck 1 and 2, unmixed.
+    pub decks: [[f32; 2]; 2],
+    /// Headphones' cue/master mix (0 = cue), headphone level, booth level.
+    pub cue_mix: f32,
+    pub phones_level: f32,
+    pub booth_level: f32,
+}
+
+/// Writes one output frame (`out.len()` outputs) from the buses.
+pub(crate) fn route(out: &mut [f32], b: &Buses, r: &OutputRouting) {
+    out.fill(0.0);
+    if out.len() == 1 {
+        out[0] = (b.master[0] + b.master[1]) * 0.5;
+        return;
+    }
+    let mut put = |first: u16, s: [f32; 2]| {
+        let i = first.max(1) as usize - 1;
+        if i + 1 < out.len() {
+            out[i] += s[0].clamp(-1.0, 1.0);
+            out[i + 1] += s[1].clamp(-1.0, 1.0);
+        }
+    };
+    if r.mode == MixerMode::External {
+        put(r.master, b.decks[0]);
+        put(r.master + 2, b.decks[1]);
+        return;
+    }
+    let level = b.phones_level;
+    if r.split_cue {
+        let mono = |s: [f32; 2]| (s[0] + s[1]) * 0.5 * level;
+        let split = [mono(b.cue), mono(b.master)];
+        match r.phones {
+            Some(phones) => {
+                put(r.master, b.master);
+                put(phones, split);
+            }
+            None => put(r.master, split),
+        }
+    } else {
+        put(r.master, b.master);
+        if let Some(phones) = r.phones {
+            let mix = |c: f32, m: f32| (c + (m - c) * b.cue_mix) * level;
+            put(
+                phones,
+                [mix(b.cue[0], b.master[0]), mix(b.cue[1], b.master[1])],
+            );
+        }
+    }
+    if let Some(booth) = r.booth {
+        put(booth, b.master.map(|x| x * b.booth_level));
+    }
 }
 
 /// An output device and what it supports.
@@ -266,7 +368,11 @@ fn open(
         let wanted = choice.buffer_frames.unwrap_or(PREFERRED_BUFFER);
         config.buffer_size = BufferSize::Fixed(wanted.clamp(min, max));
     }
-    lock(&shared.core).set_device_rate(sample_rate);
+    {
+        let mut core = lock(&shared.core);
+        core.set_device_rate(sample_rate);
+        core.routing = choice.routing;
+    }
     shared.device_rate.store(sample_rate, Ordering::Relaxed);
 
     let build = |config: cpal::StreamConfig| match supported.sample_format() {
@@ -340,29 +446,29 @@ where
         .map_err(|e| e.to_string())
 }
 
+/// Most outputs a frame is routed to; any more stay silent.
+const MAX_OUTPUTS: usize = 32;
+
 /// Renders `data` (interleaved, `channels` per frame) from the core.
 fn fill<T>(core: &mut Core, data: &mut [T], channels: usize, at_ms: f64)
 where
     T: SizedSample + FromSample<f32>,
 {
     let channels = channels.max(1);
+    let used = channels.min(MAX_OUTPUTS);
     let ms_per_frame = 1000.0 / core.device_rate() as f64;
     let mut done = 0;
+    let mut routed = [0f32; MAX_OUTPUTS];
     for chunk in data.chunks_mut(MAX_BLOCK * channels) {
         let frames = chunk.len() / channels;
-        let block = core.render_block(frames, at_ms + done as f64 * ms_per_frame);
-        for (frame, stereo) in chunk
-            .chunks_exact_mut(channels)
-            .zip(block.as_chunks::<2>().0)
-        {
-            if channels == 1 {
-                frame[0] = T::from_sample((stereo[0] + stereo[1]) * 0.5);
-            } else {
-                frame[0] = T::from_sample(stereo[0]);
-                frame[1] = T::from_sample(stereo[1]);
-                for sample in &mut frame[2..] {
-                    *sample = T::EQUILIBRIUM;
-                }
+        core.render_block(frames, at_ms + done as f64 * ms_per_frame);
+        for (i, frame) in chunk.chunks_exact_mut(channels).enumerate() {
+            route(&mut routed[..used], &core.buses(i), &core.routing);
+            for (out, x) in frame
+                .iter_mut()
+                .zip(routed[..used].iter().chain(std::iter::repeat(&0.0)))
+            {
+                *out = T::from_sample(*x);
             }
         }
         done += frames;

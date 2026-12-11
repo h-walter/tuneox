@@ -200,6 +200,9 @@ pub struct ChannelState {
     pub color_fx: crate::ColorFx,
     #[serde(default)]
     pub color: f32,
+    /// Heard in the headphones.
+    #[serde(default)]
+    pub cue: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -213,6 +216,14 @@ pub struct MixerState {
     /// The Beat FX.
     #[serde(default)]
     pub beat_fx: crate::BeatFxSettings,
+    /// Headphones: 0 = cue only, 1 = master only.
+    #[serde(default)]
+    pub cue_mix: f32,
+    /// Headphone and booth levels, 0–1.
+    #[serde(default)]
+    pub phones_level: f32,
+    #[serde(default)]
+    pub booth_level: f32,
 }
 
 /// The audio output the engine plays through.

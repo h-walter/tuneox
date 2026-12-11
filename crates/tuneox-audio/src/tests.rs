@@ -2685,6 +2685,7 @@ fn switches_output_device() {
             device: Some(real.name.clone()),
             buffer_frames: Some(512),
             sample_rate: real.sample_rates.last().copied(),
+            ..Default::default()
         })
         .unwrap();
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
@@ -2723,6 +2724,7 @@ fn switches_output_device() {
             device: Some(real.name.clone()),
             buffer_frames: None,
             sample_rate: Some(original),
+            ..Default::default()
         })
         .unwrap();
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
@@ -2793,4 +2795,61 @@ fn echo_out_stops_the_deck_and_its_echoes_ring_on_then_fade() {
         after.iter().all(|x| x.abs() < 1e-4),
         "silent after the tail"
     );
+}
+
+// Headphones and routing --------------------------------------------------------
+
+#[test]
+fn routing_sends_master_phones_booth_and_decks_to_their_outputs() {
+    use crate::output::{Buses, route};
+    use crate::{MixerMode, OutputRouting};
+    let b = Buses {
+        master: [0.4, 0.2],
+        cue: [0.1, 0.3],
+        decks: [[0.5, 0.6], [0.7, 0.8]],
+        cue_mix: 0.0,
+        phones_level: 1.0,
+        booth_level: 0.5,
+    };
+    let mut out = [9.0; 6];
+    // Stereo by default: master on 1–2, nothing else.
+    route(&mut out, &b, &OutputRouting::default());
+    assert_eq!(out, [0.4, 0.2, 0.0, 0.0, 0.0, 0.0]);
+    // Phones on 3–4 (cue only, then half master), booth on 5–6.
+    let r = OutputRouting {
+        phones: Some(3),
+        booth: Some(5),
+        ..Default::default()
+    };
+    route(&mut out, &b, &r);
+    assert_eq!(out, [0.4, 0.2, 0.1, 0.3, 0.2, 0.1]);
+    route(&mut out, &Buses { cue_mix: 0.5, ..b }, &r);
+    assert!(
+        (out[2] - 0.25).abs() < 1e-6 && (out[3] - 0.25).abs() < 1e-6,
+        "{out:?}"
+    );
+    // Split on a stereo output: cue mono left, master mono right.
+    let mut two = [0.0; 2];
+    route(
+        &mut two,
+        &b,
+        &OutputRouting {
+            split_cue: true,
+            ..Default::default()
+        },
+    );
+    assert!(
+        (two[0] - 0.2).abs() < 1e-6 && (two[1] - 0.3).abs() < 1e-6,
+        "{two:?}"
+    );
+    // External mixer: each deck unmixed on its own pair; a pair past the device's outputs is dropped.
+    let ext = OutputRouting {
+        mode: MixerMode::External,
+        ..Default::default()
+    };
+    let mut four = [0.0; 4];
+    route(&mut four, &b, &ext);
+    assert_eq!(four, [0.5, 0.6, 0.7, 0.8]);
+    route(&mut two, &b, &ext);
+    assert_eq!(two, [0.5, 0.6]);
 }

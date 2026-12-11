@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { meterFill } from "../components/decks/MixerPanel";
+import { meterFill } from "./meter";
 
 test("meters run from −48 dBFS to full scale", () => {
   expect(meterFill(0)).toBe(0);

@@ -129,6 +129,8 @@ export interface ChannelState {
   color_fx: ColorFx;
   /** The colour knob, −1…1; 0 is off. */
   color: number;
+  /** Heard in the headphones. */
+  cue: boolean;
 }
 
 export type BeatFx = "delay" | "echo" | "reverb" | "flanger" | "phaser" | "filter" | "roll" | "trans";
@@ -146,6 +148,10 @@ export interface BeatFxState {
 
 export interface MixerState {
   beat_fx: BeatFxState;
+  /** Headphones: 0 = cue only, 1 = master only. */
+  cue_mix: number;
+  phones_level: number;
+  booth_level: number;
   channels: [ChannelState, ChannelState];
   /** −1 = deck 1 only … 1 = deck 2 only. */
   crossfader: number;
@@ -252,12 +258,16 @@ export function emptyMixer(): MixerState {
     auto_gain_db: 0,
     color_fx: "filter",
     color: 0,
+    cue: false,
   });
   return {
     channels: [channel(1), channel(2)],
     crossfader: 0,
     master_volume: 1,
     beat_fx: { fx: "delay", beats: 1, level: 0.5, on: false, channel: "master" },
+    cue_mix: 0,
+    phones_level: 0.8,
+    booth_level: 0.8,
   };
 }
 

@@ -52,6 +52,7 @@ pub(crate) enum Control {
     },
     Play(usize),
     Pause(usize),
+    Routing(crate::OutputRouting),
     Release {
         deck: usize,
         kind: crate::ReleaseFx,
@@ -180,6 +181,10 @@ pub struct MixerUpdate {
     pub crossfader: Option<f32>,
     pub master_volume: Option<f32>,
     pub beat_fx: BeatFxUpdate,
+    pub cue: Option<bool>,
+    pub cue_mix: Option<f32>,
+    pub phones_level: Option<f32>,
+    pub booth_level: Option<f32>,
 }
 
 /// Beat FX changes; `None` leaves a setting alone.
@@ -276,6 +281,11 @@ pub(crate) struct Core {
     /// Left/right for deck 1, deck 2 and the preview voice.
     voice_buffers: [[f32; SUB_BLOCK]; 6],
     block: Box<[f32]>,
+    /// The cue bus and the unmixed decks for the same frames.
+    cue_block: Box<[f32]>,
+    deck_block: Box<[f32]>,
+    /// Where each signal goes on the device.
+    pub(crate) routing: crate::OutputRouting,
     frames_rendered: u64,
 }
 
@@ -301,6 +311,9 @@ impl Core {
             applied_seq: 0,
             voice_buffers: [[0.0; SUB_BLOCK]; 6],
             block: vec![0.0; MAX_BLOCK * 2].into_boxed_slice(),
+            cue_block: vec![0.0; MAX_BLOCK * 2].into_boxed_slice(),
+            deck_block: vec![0.0; MAX_BLOCK * 4].into_boxed_slice(),
+            routing: crate::OutputRouting::default(),
             frames_rendered: 0,
         };
         core.publish(0.0);
@@ -352,6 +365,10 @@ impl Core {
             rp[..n].fill(0.0);
             self.preview.render(&mut lp[..n], &mut rp[..n], rate);
             let bpm = |d: &Deck| d.original_bpm().map(|b| b * d.nominal_rate);
+            for i in 0..n {
+                let d = &mut self.deck_block[4 * (start + i)..4 * (start + i + 1)];
+                d.copy_from_slice(&[l0[i], r0[i], l1[i], r1[i]]);
+            }
             self.mixer.process(
                 [(&l0[..n], &r0[..n]), (&l1[..n], &r1[..n])],
                 [
@@ -366,6 +383,7 @@ impl Core {
                 (&lp[..n], &rp[..n]),
                 &mut self.block[2 * start..2 * (start + n)],
             );
+            self.cue_block[2 * start..2 * (start + n)].copy_from_slice(&self.mixer.cue[..2 * n]);
             if let Some(finished) = self.preview.take_finished() {
                 self.discard(Garbage::Track(finished));
             }
@@ -373,6 +391,20 @@ impl Core {
         }
         self.frames_rendered += frames as u64;
         &self.block[..2 * frames]
+    }
+
+    /// Frame `i` of the last rendered block, on every bus.
+    pub(crate) fn buses(&self, i: usize) -> crate::output::Buses {
+        let s = &self.mixer.settings;
+        let d = &self.deck_block[4 * i..4 * i + 4];
+        crate::output::Buses {
+            master: [self.block[2 * i], self.block[2 * i + 1]],
+            cue: [self.cue_block[2 * i], self.cue_block[2 * i + 1]],
+            decks: [[d[0], d[1]], [d[2], d[3]]],
+            cue_mix: s.cue_mix,
+            phones_level: s.phones_level,
+            booth_level: s.booth_level,
+        }
     }
 
     /// Fills interleaved stereo `out`, the first frame heard at `at_ms`.
@@ -431,6 +463,7 @@ impl Core {
                 }
             }
             Control::Pause(deck) => self.decks[deck].pause(),
+            Control::Routing(routing) => self.routing = routing,
             Control::Release { deck, kind, beats } => {
                 let d = &mut self.decks[deck];
                 let bpm = d.original_bpm().filter(|b| *b > 0.0).unwrap_or(120.0) * d.nominal_rate;
@@ -662,12 +695,24 @@ impl Core {
             if let Some(knob) = update.color {
                 channel.color = knob.clamp(-1.0, 1.0);
             }
+            if let Some(cue) = update.cue {
+                channel.cue = cue;
+            }
         }
         if let Some(x) = update.crossfader {
             settings.crossfader = x.clamp(-1.0, 1.0);
         }
         if let Some(volume) = update.master_volume {
             settings.master_volume = volume.clamp(0.0, 1.0);
+        }
+        for (value, setting) in [
+            (update.cue_mix, &mut settings.cue_mix),
+            (update.phones_level, &mut settings.phones_level),
+            (update.booth_level, &mut settings.booth_level),
+        ] {
+            if let Some(v) = value {
+                *setting = v.clamp(0.0, 1.0);
+            }
         }
         let (fx, b) = (&mut settings.beat_fx, update.beat_fx);
         if let Some(kind) = b.fx {

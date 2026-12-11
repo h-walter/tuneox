@@ -69,6 +69,8 @@ pub(crate) struct ChannelSettings {
     /// The channel's Sound Colour FX and its knob (−1…1, 0 = off).
     pub color_fx: ColorFx,
     pub color: f32,
+    /// Heard in the headphones (pre-fader).
+    pub cue: bool,
 }
 
 impl Default for ChannelSettings {
@@ -80,6 +82,7 @@ impl Default for ChannelSettings {
             auto_gain_db: 0.0,
             color_fx: ColorFx::default(),
             color: 0.0,
+            cue: false,
         }
     }
 }
@@ -104,6 +107,11 @@ pub(crate) struct MixerSettings {
     pub crossfader: f32,
     pub master_volume: f32,
     pub beat_fx: BeatFxSettings,
+    /// Headphones: 0 = cue only, 1 = master only.
+    pub cue_mix: f32,
+    /// Headphone and booth levels, 0–1.
+    pub phones_level: f32,
+    pub booth_level: f32,
 }
 
 impl Default for MixerSettings {
@@ -113,6 +121,9 @@ impl Default for MixerSettings {
             crossfader: 0.0,
             master_volume: 1.0,
             beat_fx: BeatFxSettings::default(),
+            cue_mix: 0.0,
+            phones_level: 0.8,
+            booth_level: 0.8,
         }
     }
 }
@@ -268,6 +279,8 @@ pub(crate) struct Mixer {
     /// largest block, so the audio thread doesn't allocate).
     scratch: [Vec<f32>; 2],
     beat: BeatUnit,
+    /// The cued channels, pre-fader, for the last block (interleaved stereo).
+    pub cue: Vec<f32>,
 }
 
 impl Mixer {
@@ -285,6 +298,7 @@ impl Mixer {
                 vec![0.0; crate::core::MAX_BLOCK],
             ],
             beat: BeatUnit::new(sample_rate as f32),
+            cue: vec![0.0; 2 * crate::core::MAX_BLOCK],
         };
         let xf = crossfader_gains(settings.crossfader);
         for (channel, xf) in mixer.channels.iter_mut().zip(xf) {
@@ -328,7 +342,9 @@ impl Mixer {
         };
         if self.scratch[0].len() < frames {
             self.scratch = [vec![0.0; frames], vec![0.0; frames]];
+            self.cue = vec![0.0; 2 * frames];
         }
+        self.cue[..2 * frames].fill(0.0);
         let xf = crossfader_gains(self.settings.crossfader);
         for (d, (left, right)) in decks.into_iter().enumerate() {
             let settings = self.settings.channels[d];
@@ -340,7 +356,8 @@ impl Mixer {
             let start_bands = channel.bands;
             let start_gain = channel.gain;
             let start_wet = channel.wet;
-            let silent = start_gain == 0.0 && target_gain == 0.0;
+            // A cued channel is heard in the headphones with its fader down.
+            let silent = start_gain == 0.0 && target_gain == 0.0 && !settings.cue;
             let [sl, sr] = &mut self.scratch;
             for i in 0..frames {
                 let t = ((i + 1) as f32 / RAMP as f32).min(1.0);
@@ -383,6 +400,12 @@ impl Mixer {
                 if beat_on == d {
                     self.beat
                         .process(&mut sl[..frames], &mut sr[..frames], bpms[d]);
+                }
+                if settings.cue {
+                    for i in 0..frames {
+                        self.cue[2 * i] += sl[i] * auto_gain;
+                        self.cue[2 * i + 1] += sr[i] * auto_gain;
+                    }
                 }
                 for i in 0..frames {
                     let t = ((i + 1) as f32 / RAMP as f32).min(1.0);
@@ -565,6 +588,45 @@ mod tests {
             let quiet = quiet_blocks(&mut mixer, &mut out, deck);
             assert_eq!(quiet > 15, cut, "{channel:?}: {quiet} quiet blocks");
         }
+    }
+
+    #[test]
+    fn a_cued_channel_is_heard_pre_fader_on_the_cue_bus() {
+        let n = 256;
+        let tone: Vec<f32> = (0..n).map(|i| (i as f32 * 0.1).sin() * 0.5).collect();
+        let silence = vec![0.0; n];
+        let mut out = vec![0.0; 2 * n];
+        let mut mixer = Mixer::new(48_000.0);
+        mixer.settings.channels[0].volume = 0.0;
+        mixer.settings.channels[0].cue = true;
+        for _ in 0..4 {
+            out.fill(0.0);
+            mixer.process(
+                [(&tone, &tone), (&silence, &silence)],
+                [None; 3],
+                (&silence, &silence),
+                &mut out,
+            );
+        }
+        assert!(
+            out.iter().all(|x| *x == 0.0),
+            "fader down: nothing on master"
+        );
+        assert!(
+            (mixer.cue[2 * 100] - tone[100]).abs() < 1e-3,
+            "the cue bus has the channel"
+        );
+        mixer.settings.channels[0].cue = false;
+        mixer.process(
+            [(&tone, &tone), (&silence, &silence)],
+            [None; 3],
+            (&silence, &silence),
+            &mut out,
+        );
+        assert!(
+            mixer.cue[..2 * n].iter().all(|x| *x == 0.0),
+            "uncued: empty"
+        );
     }
 
     #[test]

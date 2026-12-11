@@ -452,6 +452,7 @@ pub(crate) fn mixer_state(settings: &MixerSettings) -> MixerState {
             auto_gain_db: c.auto_gain_db,
             color_fx: c.color_fx,
             color: c.color,
+            cue: c.cue,
         }
     };
     MixerState {
@@ -459,6 +460,9 @@ pub(crate) fn mixer_state(settings: &MixerSettings) -> MixerState {
         crossfader: settings.crossfader,
         master_volume: settings.master_volume,
         beat_fx: settings.beat_fx,
+        cue_mix: settings.cue_mix,
+        phones_level: settings.phones_level,
+        booth_level: settings.booth_level,
     }
 }
 
@@ -561,8 +565,14 @@ impl Engine {
     /// keep going; the sound drops out for the moment the device takes to
     /// open.
     pub fn set_output(&self, choice: OutputChoice) -> Result<()> {
-        *lock(&self.inner.shared.choice) = choice;
-        if let Some(output) = &self.inner.output {
+        let routing = choice.routing;
+        let old = std::mem::replace(&mut *lock(&self.inner.shared.choice), choice.clone());
+        self.send(Control::Routing(routing))?;
+        // Only a new device, buffer or rate needs the stream reopened.
+        let device_changed = OutputChoice { routing, ..old } != choice;
+        if let Some(output) = &self.inner.output
+            && device_changed
+        {
             let _ = lock(output).send(OutputMessage::Reopen);
         }
         Ok(())
@@ -1316,6 +1326,7 @@ impl Engine {
         .iter()
         .any(Option::is_some)
             || update.color_fx.is_some()
+            || update.cue.is_some()
             || [update.kill_low, update.kill_mid, update.kill_high]
                 .iter()
                 .any(Option::is_some);
@@ -1335,6 +1346,9 @@ impl Engine {
             update.master_volume,
             update.beat_fx.beats,
             update.beat_fx.level,
+            update.cue_mix,
+            update.phones_level,
+            update.booth_level,
         ];
         if finite.iter().flatten().any(|v| !v.is_finite()) {
             return Err(Error::InvalidInput("mixer values must be numbers".into()));
@@ -1350,6 +1364,10 @@ impl Engine {
             crossfader: update.crossfader,
             master_volume: update.master_volume,
             beat_fx: update.beat_fx,
+            cue: update.cue,
+            cue_mix: update.cue_mix,
+            phones_level: update.phones_level,
+            booth_level: update.booth_level,
         }))?;
         Ok(self.mixer())
     }
@@ -1386,6 +1404,12 @@ pub struct MixerSettingsUpdate {
     pub master_volume: Option<f32>,
     /// Beat FX changes.
     pub beat_fx: crate::BeatFxUpdate,
+    /// The channel's headphone CUE.
+    pub cue: Option<bool>,
+    /// Headphones: 0 = cue only, 1 = master only.
+    pub cue_mix: Option<f32>,
+    pub phones_level: Option<f32>,
+    pub booth_level: Option<f32>,
 }
 
 impl Drop for Inner {

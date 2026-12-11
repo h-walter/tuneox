@@ -66,7 +66,7 @@ pub use artwork::{
     FindTracksWithoutArtworkOutput, GetArtwork, GetArtworkInput, GetArtworkOutput, SetArtwork,
     SetArtworkInput, SetArtworkOutput,
 };
-pub use audio_device::{ListAudioDevices, SetAudioDevice};
+pub use audio_device::{ListAudioDevices, OutputRoutingOutput, SetAudioDevice, SetOutputRouting};
 pub use backup::{BackupLibrary, RestoreLibrary};
 pub use change_sets::{
     ApplyChangeSet, ApplyChangeSetInput, ApplyChangeSetOutput, ChangeSetIdInput, ChangeSetOutput,
@@ -90,10 +90,10 @@ pub use decks::{
     DeckSetTempo, DeckSetTempoInput, DeckSetTempoRange, DeckSetTempoRangeInput, DeckSync,
     DeckSyncInput, DeckTempoReset, FxEnable, FxEnableInput, FxRelease, FxReleaseInput, FxSet,
     FxSetColor, FxSetColorInput, FxSetInput, GetPlayerStatus, LoopFactor, MemoryCueAction,
-    MemoryCueStep, MemoryCueTargetInput, MixerSet, MixerSetInput, PlayerSetHotCueGate,
-    PlayerSetHotCueGateInput, PlayerSetQuantizeValue, PlayerSetQuantizeValueInput,
-    PlayerSetSmartCue, PlayerSetSyncPhase, PlayerSetSyncPhaseInput, PreviewPlay, PreviewPlayInput,
-    PreviewStop, ScrubActionInput, SyncType,
+    MemoryCueStep, MemoryCueTargetInput, MixerSet, MixerSetCue, MixerSetCueInput, MixerSetInput,
+    PlayerSetHotCueGate, PlayerSetHotCueGateInput, PlayerSetQuantizeValue,
+    PlayerSetQuantizeValueInput, PlayerSetSmartCue, PlayerSetSyncPhase, PlayerSetSyncPhaseInput,
+    PreviewPlay, PreviewPlayInput, PreviewStop, ScrubActionInput, SyncType,
 };
 pub use device_playlists::*;
 pub use devices::{
@@ -496,6 +496,7 @@ registry![
     SetSettings,
     ListAudioDevices,
     SetAudioDevice,
+    SetOutputRouting,
     RelatedTracks,
     SaveRelatedTracksRule,
     ListMissingFiles,
@@ -591,6 +592,7 @@ registry![
     FxSet,
     FxEnable,
     FxRelease,
+    MixerSetCue,
     PreviewPlay,
     PreviewStop,
     GetPlayerStatus,

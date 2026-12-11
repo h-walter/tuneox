@@ -886,11 +886,22 @@ pub struct MixerSetInput {
     pub crossfader: Option<f32>,
     /// 0–1.
     pub master_volume: Option<f32>,
+    /// The channel's headphone CUE, as mixer_set_cue.
+    #[serde(default)]
+    pub cue: Option<bool>,
+    /// Headphones' cue/master mix: 0 = cue only, 1 = master only.
+    #[serde(default)]
+    pub cue_mix: Option<f32>,
+    /// Headphone and booth levels, 0–1.
+    #[serde(default)]
+    pub phones_level: Option<f32>,
+    #[serde(default)]
+    pub booth_level: Option<f32>,
 }
 
 impl Command for MixerSet {
     const NAME: &'static str = "mixer_set";
-    const DESCRIPTION: &'static str = "Changes any of: a channel's (`deck` 1 or 2) low/mid/high kills (`kill_low`/`kill_mid`/`kill_high`, independent of the EQ), auto gain (`auto_gain_db`), fader (`volume`, 0–1) and 3-band EQ (`eq_low`/`eq_mid`/`eq_high` in dB, −80 kills, up to +6); the crossfader (−1 = deck 1 … 1 = deck 2); the master volume (0–1). Settings left out don't change; values are clamped to their ranges. Like rekordbox, an `auto_gain_db` change is saved as the loaded track's auto gain in the library, so the track loads with it next time. rekordbox's DUAL PLAYER has only the kills, auto gain and crossfader.";
+    const DESCRIPTION: &'static str = "Changes any of: a channel's (`deck` 1 or 2) low/mid/high kills (`kill_low`/`kill_mid`/`kill_high`, independent of the EQ), auto gain (`auto_gain_db`), fader (`volume`, 0–1) and 3-band EQ (`eq_low`/`eq_mid`/`eq_high` in dB, −80 kills, up to +6); the crossfader (−1 = deck 1 … 1 = deck 2); the master volume (0–1); a channel's headphone `cue`, the headphones' `cue_mix` (0 = cue … 1 = master) and `phones_level`, and the `booth_level` (0–1). Settings left out don't change; values are clamped to their ranges. Like rekordbox, an `auto_gain_db` change is saved as the loaded track's auto gain in the library, so the track loads with it next time. rekordbox's DUAL PLAYER has only the kills, auto gain and crossfader.";
     // An auto gain change on a loaded deck saves the trim to the library.
     const EFFECT: Effect = Effect::Edit;
     const PLAYER: bool = true;
@@ -913,6 +924,10 @@ impl Command for MixerSet {
             color: input.color,
             crossfader: input.crossfader,
             master_volume: input.master_volume,
+            cue: input.cue,
+            cue_mix: input.cue_mix,
+            phones_level: input.phones_level,
+            booth_level: input.booth_level,
             beat_fx: Default::default(),
         };
         let engine = ctx.engine()?.clone();
@@ -1060,6 +1075,33 @@ impl Command for FxRelease {
         Ok(ctx
             .engine()?
             .release(input.deck, input.fx, input.beats.unwrap_or(1.0))?)
+    }
+}
+
+pub struct MixerSetCue;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MixerSetCueInput {
+    /// 1 or 2.
+    pub deck: u8,
+    pub on: bool,
+}
+
+impl Command for MixerSetCue {
+    const NAME: &'static str = "mixer_set_cue";
+    const DESCRIPTION: &'static str = "A channel's headphone CUE button: a cued channel is heard in the headphones before its fader, mixed with the master by mixer_set's cue_mix. Headphones need their own output or split mode (set_output_routing).";
+    const EFFECT: Effect = Effect::Playback;
+    const PLAYER: bool = true;
+    type Input = MixerSetCueInput;
+    type Output = MixerState;
+
+    fn run(ctx: &mut Context, input: MixerSetCueInput) -> Result<MixerState> {
+        Ok(ctx.engine()?.set_mixer(MixerSettingsUpdate {
+            deck: Some(input.deck),
+            cue: Some(input.on),
+            ..Default::default()
+        })?)
     }
 }
 

@@ -981,6 +981,10 @@ feature = "Headphone cue (separate output or split mono), cue/master mix"
 rekordbox = "Headphones cue; channel CUE buttons"
 priority = "P2"
 commands = ["mixer_set_cue"]
+ui = ["Headphone cue for this channel", "Headphones: cue … master"]
+tests = ["a_cued_channel_is_heard_pre_fader_on_the_cue_bus", "routing_sends_master_phones_booth_and_decks_to_their_outputs"]
+notes = "Each channel has a headphone CUE (mixer_set_cue, or mixer_set's cue): cued channels are summed pre-fader (post EQ, colour and beat FX, with auto gain), so a channel with its fader down is still heard. The headphones mix cue and master (cue_mix 0 = cue … 1 = master) at phones_level, on their own output pair, or split (cue mono left, master mono right) on a stereo output. Routing is set with set_output_routing. In the app: a 🎧 button under each channel, and MIX / PHONES knobs by the master; outputs in Audio output. Not checked on a multi-output interface."
+manual = ["With a 4-output interface (or a controller's phones out), set Headphones to outputs 3–4 in Audio output: cueing a channel with its fader down is heard only in the headphones, and MIX blends in the master", "On the laptop's own output, turn on Split cue: the cued deck is in the left ear, the master in the right"]
 
 [[item]]
 id = "X04"
@@ -989,6 +993,10 @@ feature = "External mixer mode / multichannel routing; booth output"
 rekordbox = "Mixer mode: Internal / External"
 priority = "P2"
 commands = ["set_output_routing"]
+ui = ["Headphones split: cue in the left ear, master in the right"]
+tests = ["routing_sends_master_phones_booth_and_decks_to_their_outputs", "output_routing_is_saved_with_the_device"]
+notes = "set_output_routing picks the mixer mode and outputs, saved with the audio device (settings.json audioOutput.routing) and applied without reopening the stream. Internal: master on its pair (default 1–2), headphones and booth (master at booth_level) on their own pairs if set. External mixer: deck 1 unmixed (no EQ, faders or FX) on the master pair and deck 2 on the next, for a hardware mixer. A pair past the device's last output isn't played; up to 32 outputs are routed. In the app: Mixer mode, Master, Headphones, Split cue and Booth in Audio output. Not checked on a multi-output interface."
+manual = ["With a 4-output interface, choose External mixer: deck 1 comes out of outputs 1–2 and deck 2 of 3–4, unmixed", "Set Booth to a spare pair: it carries the master at the BOOTH level"]
 
 [[item]]
 id = "X05"

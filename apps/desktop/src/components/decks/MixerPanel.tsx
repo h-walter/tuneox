@@ -4,6 +4,7 @@
 // "Mixer" toggle.
 
 import { applyEngineMixer, mixerSet } from "../../decks/actions";
+import { meterFill } from "../../decks/meter";
 import { commands, type BeatFxInput } from "../../decks/commands";
 import { toast } from "../../decks/toast";
 import { useLevels, useMixer, useTrackData, useDeck } from "../../decks/hooks";
@@ -101,13 +102,6 @@ const COLOR_FX: Record<ColorFx, string> = {
   crush: "CRUSH",
 };
 
-/** A level's height on a meter: −48 dBFS at the bottom to 0 dBFS at the top. */
-export function meterFill(level: number): number {
-  if (level <= 0) return 0;
-  const db = 20 * Math.log10(level);
-  return Math.max(0, Math.min(1, (db + 48) / 48));
-}
-
 function Meter({ level, title }: { level: number; title: string }) {
   const fill = meterFill(level);
   return (
@@ -176,6 +170,14 @@ function ExtrasChannel({ deck }: { deck: DeckId }) {
         onReset={() => mixerSet({ deck, volume: 1 })}
       />
       <Meter level={levels.channels[deck - 1]} title={`Channel ${deck} level`} />
+      <DeckButton
+        className="cue-phones"
+        active={channel.cue}
+        title="Headphone cue for this channel"
+        onClick={() => mixerSet({ deck, cue: !channel.cue })}
+      >
+        🎧
+      </DeckButton>
     </div>
   );
 }
@@ -290,6 +292,36 @@ export function MixerExtras() {
           >
             LIMIT
           </span>
+        </div>
+        <div className="phones">
+          <Knob
+            size={22}
+            label="MIX"
+            value={mixer.cue_mix}
+            min={0}
+            max={1}
+            title="Headphones: cue … master"
+            onChange={(v) => mixerSet({ cue_mix: Math.round(v * 100) / 100 })}
+            onReset={() => mixerSet({ cue_mix: 0.5 })}
+          />
+          <Knob
+            size={22}
+            label="PHONES"
+            value={mixer.phones_level}
+            min={0}
+            max={1}
+            title={`Headphone level ${Math.round(mixer.phones_level * 100)} %`}
+            onChange={(v) => mixerSet({ phones_level: Math.round(v * 100) / 100 })}
+          />
+          <Knob
+            size={22}
+            label="BOOTH"
+            value={mixer.booth_level}
+            min={0}
+            max={1}
+            title={`Booth level ${Math.round(mixer.booth_level * 100)} %`}
+            onChange={(v) => mixerSet({ booth_level: Math.round(v * 100) / 100 })}
+          />
         </div>
       </div>
       <BeatFxPanel />

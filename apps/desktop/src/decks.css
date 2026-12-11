@@ -500,6 +500,12 @@
   align-self: stretch;
 }
 
+.master .phones {
+  display: flex;
+  gap: 4px;
+  justify-content: center;
+}
+
 .beat-fx {
   display: flex;
   flex-wrap: wrap;

@@ -483,6 +483,15 @@ export interface OutputChoice {
   device: string | null;
   buffer_frames: number | null;
   sample_rate: number | null;
+  routing?: OutputRouting;
+}
+/** Which of the device's outputs each signal uses (pairs numbered from 1). */
+export interface OutputRouting {
+  mode: "internal" | "external";
+  master: number;
+  phones: number | null;
+  split_cue: boolean;
+  booth: number | null;
 }
 /** `list_audio_devices`. */
 export interface AudioDevices {

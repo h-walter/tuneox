@@ -3,9 +3,12 @@
 // default output until it's back.
 
 import { useCallback, useEffect, useState } from "react";
-import { api, type AudioDevices, type OutputChoice } from "../api";
+import { api, type AudioDevices, type OutputChoice, type OutputRouting } from "../api";
 
 const BUFFERS = [64, 128, 256, 512, 1024, 2048];
+const DEFAULT_ROUTING: OutputRouting = { mode: "internal", master: 1, phones: null, split_cue: false, booth: null };
+/** Output pairs a device with `outputs` outputs has: 1–2, 3–4, … */
+export const pairs = (outputs: number) => Array.from({ length: Math.floor(outputs / 2) }, (_, i) => 2 * i + 1);
 
 export function AudioDialog({ onClose }: { onClose: () => void }) {
   const [audio, setAudio] = useState<AudioDevices | null>(null);
@@ -91,6 +94,11 @@ export function AudioDialog({ onClose }: { onClose: () => void }) {
                   : ` No device in use: ${out.error ?? "unknown"}.`)}
             </p>
             {out?.note && <p className="dialog-warning">{out.note}</p>}
+            <Routing
+              routing={audio.choice.routing ?? DEFAULT_ROUTING}
+              outputs={out?.channels ?? 2}
+              onChange={(routing) => choose({ routing })}
+            />
           </>
         )}
         {problem && <p className="edit-problem">{problem}</p>}
@@ -101,5 +109,64 @@ export function AudioDialog({ onClose }: { onClose: () => void }) {
         </div>
       </div>
     </div>
+  );
+}
+
+/** Mixer mode and which outputs carry the master, headphones and booth. */
+function Routing({
+  routing,
+  outputs,
+  onChange,
+}: {
+  routing: OutputRouting;
+  outputs: number;
+  onChange: (routing: OutputRouting) => void;
+}) {
+  const set = (change: Partial<OutputRouting>) => onChange({ ...routing, ...change });
+  const pair = (label: string, value: number | null, change: (v: number | null) => void, none?: string) => (
+    <label className="dialog-field">
+      <span>{label}</span>
+      <select value={value ?? ""} onChange={(e) => change(e.target.value ? Number(e.target.value) : null)}>
+        {none && <option value="">{none}</option>}
+        {pairs(Math.max(outputs, value ? value + 1 : 0)).map((p) => (
+          <option key={p} value={p}>
+            Outputs {p}–{p + 1}
+            {p + 1 > outputs ? " (not on this device)" : ""}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+  const external = routing.mode === "external";
+  return (
+    <>
+      <label className="dialog-field">
+        <span>Mixer mode</span>
+        <select
+          value={routing.mode}
+          title="Internal: TuneOx mixes. External: each deck unmixed on its own outputs, for a DJ mixer."
+          onChange={(e) => set({ mode: e.target.value as OutputRouting["mode"] })}
+        >
+          <option value="internal">Internal (TuneOx mixes)</option>
+          <option value="external">External mixer (deck 1 and 2 on their own outputs)</option>
+        </select>
+      </label>
+      {pair(external ? "Deck 1 (deck 2 on the next pair)" : "Master", routing.master, (v) => set({ master: v ?? 1 }))}
+      {!external && (
+        <>
+          {pair("Headphones", routing.phones, (phones) => set({ phones }), "None")}
+          <label className="dialog-field">
+            <span>Split cue</span>
+            <input
+              type="checkbox"
+              checked={routing.split_cue}
+              title="Headphones split: cue in the left ear, master in the right"
+              onChange={(e) => set({ split_cue: e.target.checked })}
+            />
+          </label>
+          {pair("Booth", routing.booth, (booth) => set({ booth }), "None")}
+        </>
+      )}
+    </>
   );
 }

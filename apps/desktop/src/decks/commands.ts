@@ -37,6 +37,10 @@ export interface MixerInput {
   master_volume?: number;
   color_fx?: ColorFx;
   color?: number;
+  cue?: boolean;
+  cue_mix?: number;
+  phones_level?: number;
+  booth_level?: number;
 }
 
 const deck = (name: string) => (d: DeckId) => run<DeckState>(name, { deck: d });

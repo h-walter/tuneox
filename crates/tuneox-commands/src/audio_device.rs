@@ -5,7 +5,7 @@
 use schemars::JsonSchema;
 use serde::Serialize;
 use serde_json::Map;
-use tuneox_audio::{OutputChoice, OutputDevice, OutputInfo};
+use tuneox_audio::{OutputChoice, OutputDevice, OutputInfo, OutputRouting};
 
 use crate::{Command, Context, Effect, NoInput, Result};
 
@@ -70,6 +70,38 @@ impl Command for SetAudioDevice {
     }
 }
 
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct OutputRoutingOutput {
+    pub routing: OutputRouting,
+    /// How many outputs the device in use has, if the engine is running.
+    pub outputs: Option<u16>,
+}
+
+pub struct SetOutputRouting;
+
+impl Command for SetOutputRouting {
+    const NAME: &'static str = "set_output_routing";
+    const DESCRIPTION: &'static str = "Routes the audio to the output device's outputs (numbered from 1; a pair starting at n is n and n+1): `mode` internal (TuneOx mixes) or external (deck 1 unmixed on the `master` pair, deck 2 on the next, for a hardware mixer); `master` pair (default 1); `phones` pair for the headphones; `split_cue` (cue mono left, master mono right on the phones pair, or on the master pair without one); `booth` pair. Fields left out take their defaults. Saved with the audio device and used from now on.";
+    const EFFECT: Effect = Effect::Edit;
+    type Input = OutputRouting;
+    type Output = OutputRoutingOutput;
+
+    fn run(ctx: &mut Context, routing: OutputRouting) -> Result<OutputRoutingOutput> {
+        let choice = OutputChoice {
+            routing,
+            ..saved(ctx)
+        };
+        SetAudioDevice::run(ctx, choice)?;
+        Ok(OutputRoutingOutput {
+            routing,
+            outputs: ctx
+                .running_engine()
+                .and_then(|e| e.output())
+                .map(|o| o.channels),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -95,6 +127,34 @@ mod tests {
         )
         .unwrap();
         let ctx = Context::new(Library::open(&db).unwrap(), Some(db));
-        assert_eq!(serde_json::to_value(super::saved(&ctx)).unwrap(), choice);
+        let saved = serde_json::to_value(super::saved(&ctx)).unwrap();
+        for key in ["device", "buffer_frames", "sample_rate"] {
+            assert_eq!(saved[key], choice[key], "{key}");
+        }
+    }
+
+    #[test]
+    fn output_routing_is_saved_with_the_device() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("library.db");
+        let mut ctx = Context::new(Library::open(&db).unwrap(), Some(db.clone()));
+        run_json(
+            &mut ctx,
+            "set_audio_device",
+            json!({ "device": "Some Interface" }),
+        )
+        .unwrap();
+        let out = run_json(
+            &mut ctx,
+            "set_output_routing",
+            json!({ "phones": 3, "booth": 5 }),
+        )
+        .unwrap();
+        assert_eq!(out["routing"]["master"], 1);
+        let list = run_json(&mut ctx, "list_audio_devices", json!({})).unwrap();
+        assert_eq!(list["choice"]["device"], "Some Interface");
+        assert_eq!(list["choice"]["routing"]["phones"], 3);
+        assert_eq!(list["choice"]["routing"]["booth"], 5);
+        assert_eq!(list["choice"]["routing"]["mode"], "internal");
     }
 }
