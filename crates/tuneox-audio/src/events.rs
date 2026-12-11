@@ -2,6 +2,7 @@
 //! update about 20 times a second while a deck or the preview plays.
 
 use crate::core::Snapshot;
+use crate::deck::DECKS;
 use crate::state::{DeckEvent, DeckState, EngineEvent, MixerState, PreviewEvent, PreviewState};
 
 /// Clock updates for a playing deck, in milliseconds.
@@ -9,7 +10,7 @@ pub(crate) const PLAYING_INTERVAL_MS: f64 = 50.0;
 
 #[derive(Default)]
 pub(crate) struct EventPump {
-    decks: [Option<Sent<DeckState>>; 2],
+    decks: [Option<Sent<DeckState>>; DECKS],
     mixer: Option<MixerState>,
     preview: Option<Sent<PreviewState>>,
 }
@@ -63,7 +64,7 @@ impl EventPump {
     pub(crate) fn poll(
         &mut self,
         snapshot: &Snapshot,
-        decks: [DeckState; 2],
+        decks: [DeckState; DECKS],
         mixer: MixerState,
         preview: PreviewState,
         now_ms: f64,
