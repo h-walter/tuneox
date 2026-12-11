@@ -154,7 +154,9 @@ impl Command for DeckLoad {
         let deck = check_deck(input.deck)?;
         let id = input.track_id;
         // Cues set a moment ago may still be on their way to the library.
-        ctx.flush_saves();
+        // ponytail: reloading that same track during a long import still
+        // waits for the import's lock; overlay the queued edits if it shows.
+        ctx.flush_saves_for(id);
         let mut request = load_request(ctx, id)?;
         if input.auto_gain_db.is_some() {
             request.auto_gain_db = input.auto_gain_db;
@@ -1828,6 +1830,12 @@ mod tests {
         assert_eq!(hot_cue_slots(&state), [1]);
         run(ctx, "deck_play", json!({ "deck": 1 }));
         run(ctx, "deck_pause", json!({ "deck": 1 }));
+        // Loading another track doesn't wait for this track's queued saves.
+        run(
+            ctx,
+            "deck_load",
+            json!({ "deck": 2, "track_id": f.no_grid }),
+        );
         let took = started.elapsed();
         assert!(
             took < Duration::from_millis(500),

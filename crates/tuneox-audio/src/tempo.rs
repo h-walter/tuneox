@@ -553,6 +553,9 @@ mod tests {
         // On the 449-track rekordbox corpus: 84.4 % on the beat, 5.1 % half
         // a beat off (82.3 % and 7.2 % before the band vote).
         assert!(pct(on) >= 80.0, "regressed: {:.1}% on the beat", pct(on));
+        // The checklist's bar: within 5 ms (0.01 beat is ~5 ms at 128 BPM).
+        let tight = matched.iter().filter(|r| near(r.1, 0.0, 0.01)).count();
+        eprintln!("within ~5 ms of the reference beat: {:.1}%", pct(tight));
         eprintln!(
             "{} decoded, {} with the BPM matching: on the beat {:.1}%, half a beat off {:.1}%, other {:.1}%",
             results.len(),

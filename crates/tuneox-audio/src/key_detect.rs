@@ -307,8 +307,12 @@ mod tests {
             return;
         };
         let (mut exact, mut relative, mut fifth, mut mirex) = (0, 0, 0, 0.0);
+        // Tracks without a tonal centre (no chroma) count as misses.
         for (expected, spectra) in &tracks {
-            let found = estimate(&chroma(spectra).unwrap(), &PROFILES).unwrap().key;
+            let Some(found) = chroma(spectra).and_then(|c| estimate(&c, &PROFILES)) else {
+                continue;
+            };
+            let found = found.key;
             let is_relative =
                 found.mode != expected.mode && found.compatible_keys().contains(expected);
             let is_fifth =

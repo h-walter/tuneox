@@ -40,6 +40,7 @@ feature = "Deck edits persist through a write-behind queue; transport never wait
 rekordbox = "n/a; architecture 'Latency rules' 1"
 priority = "P0"
 tests = ["deck_commands_do_not_wait_for_a_locked_library", "writes_wait_for_another_connections_write_lock"]
+notes = "QA 2026-12-11: with another connection holding the write lock, deck commands p99 under 0.01 ms. Found and fixed: deck_load waited for every queued deck save, so one cue save stuck behind an import's lock stalled loading any other track for up to 60 s; it now waits only for saves to the track it loads (deck_commands_do_not_wait_for_a_locked_library covers it). Left: watch the app for visible lag."
 manual = ["Hold an import's write lock, press play/pause/seek repeatedly: no visible lag"]
 
 [[item]]
@@ -117,7 +118,8 @@ priority = "P1"
 commands = ["undo", "redo", "list_history_of_edits"]
 tests = ["edits_undo_and_redo_newest_first", "undoing_an_import_takes_cues_grids_and_entries_with_its_tracks", "any_edit_command_can_be_undone"]
 manual = ["Edit tags, delete a playlist and import from rekordbox, then undo all three and redo them: the library matches each step"]
-notes = "Every non-deck edit command runs under an SQLite session; its changeset goes in edit_log (last 100, at most 256 MB). Undo applies the inverse newest first and stops if the same values changed since. Deck edits (they save on their own path) and analysis aren't recorded. The window's own ⌘Z stack is unchanged; it offers Undo for edits made from outside."
+verified = { "Edit tags, delete a playlist and import from rekordbox, then undo all three and redo them: the library matches each step" = "2026-12-11 Claude (QA on a library copy)" }
+notes = "Every non-deck edit command runs under an SQLite session; its changeset goes in edit_log (last 100, at most 256 MB). Undo applies the inverse newest first and stops if the same values changed since. Deck edits (they save on their own path) and analysis aren't recorded. The window's own ⌘Z stack is unchanged; it offers Undo for edits made from outside. QA 2026-12-11 (MCP on a library copy): tag edit, playlist delete and a full import_rekordbox (2,125 tracks), each undone then redone; every table matched the state before and after each step."
 
 [[item]]
 id = "I12"
@@ -128,7 +130,7 @@ priority = "P1"
 commands = ["subscribe_events"]
 tests = ["commands_go_to_the_app_while_it_serves_the_library", "subscribers_hear_changes_made_through_the_app"]
 manual = ["Load and play a track via `tuneox run deck_load` while the desktop is open: the desktop deck shows it"]
-notes = "The app serves commands on library.sock beside the database (mode 0600); the CLI and `tuneox mcp` use it when it answers, else open the library. The window reloads after an outside change. subscribe_events is a long poll (works over MCP, the CLI and the socket alike): call without `since` for a cursor, then with it; it returns the commands that changed something since (edits, deck and mixer moves, exports), waiting up to 60 s, from whichever client made them, the window included. It's answered without taking the app's library lock. `missed` says when changes fell out of the 1000 kept or the app restarted. Background analysis finishing isn't reported. 2026-12-11: this build on a scratch library copy, `tuneox run deck_load` from the CLI loaded and `deck_play` played track 130 on the app's deck 1 (player_status), and a waiting subscribe_events returned `deck_load` at once; the window itself wasn't looked at."
+notes = "The app serves commands on library.sock beside the database (mode 0600); the CLI and `tuneox mcp` use it when it answers, else open the library. The window reloads after an outside change. subscribe_events is a long poll (works over MCP, the CLI and the socket alike): call without `since` for a cursor, then with it; it returns the commands that changed something since (edits, deck and mixer moves, exports), waiting up to 60 s, from whichever client made them, the window included. It's answered without taking the app's library lock. `missed` says when changes fell out of the 1000 kept or the app restarted. Background analysis finishing isn't reported. 2026-12-11: this build on a scratch library copy, `tuneox run deck_load` from the CLI loaded and `deck_play` played track 130 on the app's deck 1 (player_status), and a waiting subscribe_events returned `deck_load` at once; the window itself wasn't looked at. QA 2026-12-11 (tests/qa.rs the_cli_drives_the_app_serving_the_library): `tuneox run deck_load` reaches the process serving the library over its socket in 8 ms and that process's deck has the track. Left: see it in the app's deck."
 
 # ───────────────────────── Import and interop ─────────────────────────
 
@@ -181,7 +183,7 @@ tests = ["imports_my_tags"]
 commands = ["list_my_tags", "get_my_tag_tracks"]
 grep = [{ path = "crates/tuneox-library/src/schema.sql", pattern = "my_tag" }]
 manual = ["Import a rekordbox library with My Tags on tracks: the sidebar's My Tags folder shows each column and tag with its count, and a tag lists its tracks"]
-notes = "Added 2026-12-10. import_rekordbox brings in djmdMyTag columns (Attribute 1, under root) and tags, and djmdSongMyTag assignments; re-imports update names and order, and rekordbox's assignments win (TuneOx can't edit tags yet, G01/G02). Sidebar: a closed My Tags folder under the playlists, columns inside, tags with track counts. Checked on this Mac's rekordbox library: 28 columns and tags (rekordbox's starter set), no assignments."
+notes = "Added 2026-12-10. import_rekordbox brings in djmdMyTag columns (Attribute 1, under root) and tags, and djmdSongMyTag assignments; re-imports update names and order, and rekordbox's assignments win (TuneOx can't edit tags yet, G01/G02). Sidebar: a closed My Tags folder under the playlists, columns inside, tags with track counts. Checked on this Mac's rekordbox library: 28 columns and tags (rekordbox's starter set), no assignments. QA 2026-12-11: import_rekordbox brings in the 28 My Tags (4 columns) of this library, but it has no tracks tagged, so counts and track lists need a library that uses them."
 
 [[item]]
 id = "M05"
@@ -406,7 +408,9 @@ rekordbox = "Search box; column sort"
 priority = "P1"
 commands = ["search_tracks"]
 tests = ["searches_by_text_bpm_and_key"]
+notes = "QA 2026-12-11: the app's in-memory matcher on 100k rows (real titles): p50 6–7 ms, p99 under 10 ms on an M3 Max; sorting 7k hits 10 ms, all 100k by BPM 23 ms. search_tracks (the command) wasn't timed at 100k."
 manual = ["Search returns in <16 ms on 100k tracks"]
+verified = { "Search returns in <16 ms on 100k tracks" = "2026-12-11 Claude (QA on a library copy)" }
 
 [[item]]
 id = "B02"
@@ -573,7 +577,7 @@ rekordbox = "BeatAnalyzer_2_0 (DSP)"
 priority = "P1"
 commands = ["analyze_tracks"]
 tests = ["detects_bpm_within_tolerance_on_the_corpus", "loud_off_beat_hats_dont_move_the_beat", "grid_phase_on_the_corpus"]
-notes = "Beat phase: after the comb picks a phase, each onset band votes on it versus half a beat later (BAND_VOTE, fitted on 449 rekordbox grids: mids mark the beat, hi-hats the off-beat). On those 449 tracks (429 with matching BPM): 84.4 % within 10 ms of rekordbox's beat, 5.1 % half a beat off (82.3 % and 7.2 % before). Run grid_phase_on_the_corpus with TUNEOX_GRID_CORPUS. The track menu's Analyze redoes a grid TuneOx made (not one edited by hand)."
+notes = "Beat phase: after the comb picks a phase, each onset band votes on it versus half a beat later (BAND_VOTE, fitted on 449 rekordbox grids: mids mark the beat, hi-hats the off-beat). On those 449 tracks (429 with matching BPM): 84.4 % within 10 ms of rekordbox's beat, 5.1 % half a beat off (82.3 % and 7.2 % before). Run grid_phase_on_the_corpus with TUNEOX_GRID_CORPUS. The track menu's Analyze redoes a grid TuneOx made (not one edited by hand). QA 2026-12-11 against rekordbox's grids (448 local tracks): BPM within 0.05 on 431 (96%); of those 84.2% have beats within 10 ms, 73.8% within ~5 ms, 5.3% half a beat off. Misses the 98%/5 ms bar."
 manual = ["≥98% of a labelled 200-track corpus within ±0.05 BPM and grid offset ≤5 ms"]
 
 [[item]]
@@ -602,7 +606,7 @@ rekordbox = "AnalysisKeyAnalysis"
 priority = "P1"
 tests = ["detects_major_and_minor_cadences", "silence_has_no_key", "detects_key_on_the_corpus", "analysis_fills_in_grid_bpm_gain_and_key_without_overwriting"]
 manual = ["≥80% exact or relative-key match on a labelled corpus"]
-notes = "Chroma (log, whitened, tuning-corrected) against profiles learned from the GiantSteps key dataset. GiantSteps (604 EDM excerpts, human labels): 57% exact, 65% exact or relative, 75% within a fifth, MIREX 66 (2-fold: 56/65). Your library vs rekordbox's keys: 50/54/66. Fills keys only for tracks rekordbox never analysed and without a key. 80% needs a neural model. Run with TUNEOX_KEY_CORPUS=<tsv of path, key> cargo test --release -p tuneox-audio detects_key_on_the_corpus -- --ignored."
+notes = "Chroma (log, whitened, tuning-corrected) against profiles learned from the GiantSteps key dataset. GiantSteps (604 EDM excerpts, human labels): 57% exact, 65% exact or relative, 75% within a fifth, MIREX 66 (2-fold: 56/65). Your library vs rekordbox's keys: 50/54/66. Fills keys only for tracks rekordbox never analysed and without a key. 80% needs a neural model. Run with TUNEOX_KEY_CORPUS=<tsv of path, key> cargo test --release -p tuneox-audio detects_key_on_the_corpus -- --ignored. QA 2026-12-11 against rekordbox's keys (454 local tracks): exact 47%, exact or relative 50%, within a fifth 58%, MIREX 54.8. Misses the 80% bar (and the test's own 60% floor)."
 
 [[item]]
 id = "A05"
@@ -654,6 +658,7 @@ feature = "Background analysis queue: auto-analyze on import, progress, cancel, 
 rekordbox = "AnalysisProcess; auto analysis setting"
 priority = "P1"
 commands = ["analyze_tracks", "analysis_status", "cancel_analysis"]
+notes = "QA 2026-12-11: background analysis (8 workers on 16 cores) of 639 tracks, 51.7 h of audio: 209 s, 183 tracks/min, ~890x real time, 0 failed; 1,000 tracks ≈ 5.5 min. Left: time rekordbox on the same tracks."
 manual = ["Analyze 1,000 tracks faster than rekordbox on the same Mac"]
 
 [[item]]
@@ -880,7 +885,9 @@ priority = "P0"
 commands = ["deck_load", "deck_play", "deck_pause", "deck_cue", "deck_seek", "player_status"]
 ui = ["deck_load", "deck_play"]
 tests = ["deck_commands_drive_the_engine", "cue_button_follows_rekordbox", "track_end_stops_the_deck", "play_and_pause_move_the_clock"]
+notes = "QA 2026-12-11: deck_load of the 5 longest local MP3s (6+ min) returns in under 0.5 ms, plays after 1–2.3 ms and is fully decoded after 178–251 ms."
 manual = ["Load-to-ready under 300 ms for a 6-minute MP3"]
+verified = { "Load-to-ready under 300 ms for a 6-minute MP3" = "2026-12-11 Claude (QA on a library copy)" }
 
 [[item]]
 id = "D02"
@@ -984,6 +991,7 @@ feature = "Codecs: MP3, AAC-LC, ALAC, FLAC, WAV, AIFF; HE-AAC; 24-bit kept"
 rekordbox = "Supported file formats"
 priority = "P1"
 tests = ["decodes_wav_and_aiff_files_and_plays_them_exactly", "lame_info_frames_get_one_frame"]
+notes = "QA 2026-12-11 (tuneox-audio codecs_decode_and_line_up, a 45 s excerpt): WAV 16/24, AIFF (afconvert, ffmpeg), FLAC 16/24, ALAC (afconvert, ffmpeg) decode sample-exact. MP3 keeps rekordbox's lead-in by design (+25 ms ffmpeg CBR, +51 ms LAME VBR). AAC keeps the encoder priming: +47.9 ms (afconvert), +23.2 ms (ffmpeg); HE-AAC decodes only its 22 kHz core (no SBR). Left: compare AAC cue positions with rekordbox's."
 manual = ["Corpus of each format from 3 encoders plays and cues line up with rekordbox"]
 
 [[item]]
@@ -1200,7 +1208,9 @@ feature = "MCP/CLI control of every feature (TuneOx extra: LLM-driven prep)"
 rekordbox = "n/a"
 priority = "P1"
 tests = ["legacy_handshake_and_tools", "modern_requests_are_stateless"]
+notes = "QA 2026-12-11: from an empty library, through MCP alone: import_rekordbox (2,125 tracks), search_tracks, create_playlist + add_to_playlist, set_cues; get_track shows the cues."
 manual = ["Claude can import, search, build a playlist and set cues through MCP alone"]
+verified = { "Claude can import, search, build a playlist and set cues through MCP alone" = "2026-12-11 Claude (QA on a library copy)" }
 
 # ───────────────────────── AI and agents (docs/specs/ai-and-mcp.md) ─────────────────────────
 
@@ -1212,7 +1222,8 @@ rekordbox = "n/a (TuneOx automation requirement)"
 priority = "P1"
 commands = ["undo", "redo", "list_history_of_edits"]
 manual = ["An agent edits tags on 50 tracks through `tuneox mcp`; one undo puts them all back, files included"]
-notes = "Decided 2026-12-09: a foundation, built before agent jobs. Lives in the command layer (with I11), not the panel, so external MCP clients get it too. Files an agent changes have their old tags and artwork kept first. Library part done with I11 (undo, redo, list_history_of_edits); file tags with L07 (write_file_tags keeps the values it replaced, and undo writes them back). Artwork backups come with set_artwork."
+verified = { "An agent edits tags on 50 tracks through `tuneox mcp`; one undo puts them all back, files included" = "2026-12-11 Claude (QA on a library copy)" }
+notes = "Decided 2026-12-09: a foundation, built before agent jobs. Lives in the command layer (with I11), not the panel, so external MCP clients get it too. Files an agent changes have their old tags and artwork kept first. Library part done with I11 (undo, redo, list_history_of_edits); file tags with L07 (write_file_tags keeps the values it replaced, and undo writes them back). Artwork backups come with set_artwork. QA 2026-12-11: a change set (update_tracks + write_file_tags on 50 copied files) applied through `tuneox mcp`, then one undo: library identical and every file's tags back; files are the same size and audio, but 19 MP3s come back with their ID3 frames in another order."
 
 [[item]]
 id = "AI03"
@@ -1578,7 +1589,9 @@ area = "App"
 feature = "Command latency budget under load"
 rekordbox = "n/a"
 priority = "P0"
+notes = "QA 2026-12-11 (tests/qa.rs deck_latency_under_load, offline engine, real library copy): 640 deck commands with 15 analysis threads and a writer rewriting every track: p99 0.01 ms, max 0.02 ms."
 manual = ["p99 deck command latency < 10 ms while importing/analysing"]
+verified = { "p99 deck command latency < 10 ms while importing/analysing" = "2026-12-11 Claude (QA on a library copy)" }
 
 [[item]]
 id = "V04"
