@@ -30,6 +30,7 @@ pub mod host;
 mod hot_cue_banks;
 mod import_rekordbox;
 mod library;
+mod link_export;
 pub mod midi;
 mod missing;
 mod my_tags;
@@ -154,6 +155,10 @@ pub use library::{
     LibrarySummary, LibrarySummaryOutput, ListPlaylists, ListPlaylistsOutput, ListTracks,
     ListTracksInput, ListTracksOutput, NoInput, SearchTracks, SearchTracksInput,
     SearchTracksOutput, SetTagList, SetTagListInput,
+};
+pub use link_export::{
+    Interface, LinkExportStart, LinkExportStartInput, LinkExportStatus, LinkExportStatusOutput,
+    LinkExportStop, Player,
 };
 pub use midi::{ListMidiDevices, LoadControllerMapping, MidiLearn};
 pub use missing::{AutoRelocate, ListMissingFiles, RelocateTracks};
@@ -698,4 +703,7 @@ registry![
     PreviewPlay,
     PreviewStop,
     GetPlayerStatus,
+    LinkExportStart,
+    LinkExportStop,
+    LinkExportStatus,
 ];

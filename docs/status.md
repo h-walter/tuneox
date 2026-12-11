@@ -65,6 +65,7 @@ _Last updated: 2026-12-11_
 - **Decks:** four decks, key lock, key shift/sync, slip, reverse, brake, loop roll, the deck INFO tab and phrase bars (D04–D09), keyboard mapping (D12), audio device selection (X02).
 - **Performance:** master meters and limiter (X05), headphone cue and output routing (X03–X04), Beat FX, Colour FX and Release FX (F01–F03), the sampler (S01), recording (Q01), automix (Y01) and MIX POINT LINK (Y02, `player_mix_point_link` and LINK on the automix strip), MIDI controllers with rekordbox's own mappings and MIDI Learn (H01–H02), stems via Demucs with per-deck mutes and Stem Cues on hot cues (S03–S04).
 - **AI:** the AI panel, change sets and backups of agent edits (AI01–AI04).
+- **2026-12-11 Network:** LINK EXPORT (N01, `link_export_start`/`stop`/`status`, a LINK EXPORT toggle under Devices): players on the same Ethernet see TuneOx as a computer and browse, get cues/grids/waveforms and read audio over a read-only NFS subset. Tested on loopback with a test client only; untried on a CDJ/XDJ. Protocol notes and the rekordbox 7.2.20 security change: [research/pro-dj-link.md](../research/pro-dj-link.md).
 
 ## In progress
 
@@ -73,7 +74,7 @@ _Last updated: 2026-12-11_
 ## Next
 
 1. **A hands-on QA round of the P0 and P1 items** marked 🟡 in the checklist, using each item's `manual` steps: the decks (D01), deck edits never waiting on the library (I02), command latency under load (V03), then undo, key lock, codecs, USB export, the AI panel, search, My Tags and the analysis queue. Also untried in the window and by ear: the effects, sampler, automix, MIX POINT LINK, routing, recording, stems and MIDI with a real controller.
-2. **P3 features**, by value: the rest of rekordbox 7.3's tables (M10), the sequencer (S02), censor (C12), vocal regions (A09), then the large projects (DVS, Ableton Link, PRO DJ LINK export).
+2. **P3 features**, by value: the rest of rekordbox 7.3's tables (M10), the sequencer (S02), censor (C12), vocal regions (A09), then the large projects (DVS, Ableton Link). PRO DJ LINK export (N01) is built and waits for a player to try it on.
 
 Shipping: [releasing.md](releasing.md) covers updating your installed app from the repo and building the `.dmg` installer.
 
@@ -105,6 +106,7 @@ Shipping: [releasing.md](releasing.md) covers updating your installed app from t
 
 ## Decision log
 
+- **2026-12-11** LINK EXPORT serves audio only under virtual paths (`/TuneOx/<track id>.<ext>`), read-only and on the chosen interface's address, so the NFS path-traversal problem AlphaTheta fixed in rekordbox 7.2.20 can't exist here. It accepts any RPC credentials and doesn't imitate rekordbox's fixed one; if newer player firmware demands an unpublished handshake, TuneOx won't try to get around it.
 - **2026-12-09** Library connections start transactions with `BEGIN IMMEDIATE`. Under WAL, a deferred transaction on a connection that hadn't written yet failed at once with "database is locked" when another connection held the write lock, ignoring the lock wait. In the app, that meant a deck edit made while an import was running could fail, get reset off the deck, and be lost; found by checking I02 against the running app.
 - **2026-12-09** Added music is copied into one flat TuneOx folder, `~/Music/TuneOx/Collection`, and the library points at the copy, so deleting or moving the original loses nothing. Earlier tracks and rekordbox imports stay at their own paths unless consolidated (`consolidate_tracks`), which never deletes the originals; a consolidated track's path survives rekordbox re-imports (`track.path_edited`).
 - **2026-12-08** Established a versioned 7.3.0.0379 audit baseline, feature inventory and prioritized backlog. Preserve edits and command correctness before expanding preparation/export/performance scope; retain explicit runtime and hardware verification gates.
