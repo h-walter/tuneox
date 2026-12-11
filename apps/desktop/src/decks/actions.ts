@@ -562,6 +562,19 @@ export function toggleMasterTempo(deck: DeckId): void {
   send(deck, commands.setMasterTempo(deck, on), { master_tempo: on });
 }
 
+/** KEY SHIFT: a semitone up or down (−12…12); 0 resets. */
+export function keyShift(deck: DeckId, delta: number | "reset"): void {
+  if (!loaded(deck)) return;
+  const now = store.deck(deck).key_shift;
+  const to = delta === "reset" ? 0 : Math.max(-12, Math.min(12, now + delta));
+  if (to !== now) send(deck, commands.keyShift(deck, to), { key_shift: to });
+}
+
+/** KEY SYNC: into the other deck's key (or its relative major/minor). */
+export function keySync(deck: DeckId): void {
+  if (loaded(deck)) send(deck, commands.keySync(deck));
+}
+
 export function toggleQuantize(deck: DeckId): void {
   const on = !store.deck(deck).quantize;
   send(deck, commands.setQuantize(deck, on), { quantize: on });

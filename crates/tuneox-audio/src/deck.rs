@@ -255,6 +255,8 @@ pub(crate) struct Deck {
     pub rate: f64,
     /// Master tempo: tempo changes keep the pitch.
     pub key_lock: bool,
+    /// Key shift in semitones, −12…12: the pitch moves without the tempo.
+    pub key_shift: i8,
     stretcher: Box<KeyLock>,
 
     /// Counts position discontinuities (jumps, loop wraps, loads).
@@ -297,6 +299,7 @@ impl Default for Deck {
             nominal_rate: 1.0,
             rate: 1.0,
             key_lock: false,
+            key_shift: 0,
             stretcher: Box::new(KeyLock::new(48_000)),
             jumps: 0,
             stalled: false,
@@ -1018,10 +1021,17 @@ impl Deck {
         let smoothing = 1.0 - (-1.0 / (SCRUB_SMOOTH * device_rate)).exp();
         let mut ended = false;
         self.stalled = false;
-        let locked = self.key_lock
+        // A key shift goes through the stretcher too, with or without key lock.
+        let locked = (self.key_lock || self.key_shift != 0)
             && moving
             && self.scrub.is_none()
             && (key_lock::MIN_RATE..=key_lock::MAX_RATE).contains(&self.rate);
+        if locked {
+            // Without key lock the pitch still follows the tempo, as vinyl.
+            let follow = if self.key_lock { 1.0 } else { self.rate };
+            self.stretcher
+                .set_transpose(follow * 2f64.powf(self.key_shift as f64 / 12.0));
+        }
         if locked
             && !self.stretcher.render(
                 pcm,

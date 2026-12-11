@@ -60,6 +60,8 @@ export interface DeckState {
   quantize: boolean;
   /** Master tempo (key lock): tempo changes keep the pitch. */
   master_tempo: boolean;
+  /** Key shift in semitones, −12…12. */
+  key_shift: number;
   pitch_bend: BendDirection | null;
   cue_us: number | null;
   /** The hot cue slot Smart Cue moved the cue point to; null otherwise. */
@@ -206,6 +208,7 @@ export function emptyDeck(deck: DeckId): DeckState {
     master: false,
     quantize: true,
     master_tempo: false,
+    key_shift: 0,
     pitch_bend: null,
     cue_us: null,
     cue_hot_cue: null,

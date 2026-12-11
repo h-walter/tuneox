@@ -81,6 +81,17 @@ export function camelot(key: string | null): string | null {
   return `${((steps + 7) % 12) + 1}${minor ? "A" : "B"}`;
 }
 
+const NAMES = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
+
+/** A classic key name moved `semitones` up (negative: down): "Am", 2 → "Bm". */
+export function shiftKey(key: string | null, semitones: number): string | null {
+  if (!key || semitones === 0) return key;
+  const minor = key.endsWith("m");
+  const tonic = TONICS[minor ? key.slice(0, -1) : key];
+  if (tonic === undefined) return key;
+  return NAMES[(((tonic + semitones) % 12) + 12) % 12] + (minor ? "m" : "");
+}
+
 export function formatDuration(secs: number | null): string {
   if (secs == null) return "";
   const s = Math.round(secs);

@@ -902,6 +902,10 @@ feature = "Key shift and key sync"
 rekordbox = "KeyShiftView; KeySyncManager"
 priority = "P2"
 commands = ["deck_key_shift", "deck_key_sync"]
+ui = ["Key shift: a semitone up", "Key sync: shift into the other deck's key"]
+tests = ["key_shift_moves_the_pitch_not_the_tempo", "key_sync_takes_the_short_way_to_a_compatible_key"]
+bun_tests = ["shifted keys move round the wheel"]
+notes = "deck_key_shift transposes a deck −12…12 semitones through the key-lock stretcher (Signalsmith Stretch's transpose), tempo unchanged; with master tempo off the shift stacks on the tempo's vinyl pitch. deck_key_sync shifts a deck the short way (−5…6) into the other deck's key as heard (its shift, and its tempo when master tempo is off), or its relative major/minor. Deck header: ♭ / KEY ±n (click resets) / ♯ / K.SYNC; the key readout shows the shifted key. Engine test: a 440 Hz tone at +2 sounds at 493.9 Hz with the playhead moving at 1×."
 
 [[item]]
 id = "D06"

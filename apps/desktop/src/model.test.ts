@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 import {
+  camelot,
+  shiftKey,
   DEFAULT_LAYOUT,
   clickSelection,
   fitColumns,
@@ -79,4 +81,12 @@ test("column layouts keep the user's order, hidden columns and widths", () => {
   expect(ids(old)).not.toContain("comment");
   // Narrow windows still drop the least important columns first.
   expect(ids(fitColumns(400, layout))).toContain("title");
+});
+
+test("shifted keys move round the wheel", () => {
+  expect(shiftKey("Am", 2)).toBe("Bm");
+  expect(shiftKey("C", -1)).toBe("B");
+  expect(shiftKey("Ebm", 12)).toBe("Ebm");
+  expect(camelot(shiftKey("Am", 7))).toBe("9A"); // a fifth up: one step clockwise
+  expect(shiftKey(null, 3)).toBe(null);
 });

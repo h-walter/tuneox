@@ -15,7 +15,7 @@
 use std::path::PathBuf;
 
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tuneox_audio::{
     BendDirection, DeckState, Engine, LoadRequest, MemoryCueTarget, MixerSettingsUpdate,
     MixerState, PlayerStatus, PreviewRequest, PreviewState, ScrubAction, Source, SyncMode,
@@ -2469,5 +2469,153 @@ mod tests {
         ] {
             assert!(properties[key].is_object(), "schema has {key}");
         }
+    }
+}
+
+pub struct DeckKeyShift;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeckKeyShiftInput {
+    /// 1 or 2.
+    pub deck: u8,
+    /// Semitones, −12…12; 0 plays the track in its own key.
+    pub semitones: i8,
+}
+
+impl Command for DeckKeyShift {
+    const NAME: &'static str = "deck_key_shift";
+    const DESCRIPTION: &'static str = "Shifts a deck's key by semitones (−12…12, 0 resets) without changing its tempo, as rekordbox's KEY SHIFT. With master tempo off, the shift adds to the pitch change the tempo brings.";
+    const EFFECT: Effect = Effect::Playback;
+    const PLAYER: bool = true;
+    type Input = DeckKeyShiftInput;
+    type Output = DeckState;
+
+    fn run(ctx: &mut Context, input: DeckKeyShiftInput) -> Result<DeckState> {
+        if !(-12..=12).contains(&input.semitones) {
+            return Err(Error::InvalidInput("semitones must be −12…12".into()));
+        }
+        on_deck(ctx, input.deck, |e, d| e.set_key_shift(d, input.semitones))
+    }
+}
+
+/// The track's key as heard on a deck, in semitones above C major (a minor
+/// key counts as its relative major, which mixes with it), unrounded.
+fn heard_key(key: tuneox_core::MusicalKey, state: &DeckState) -> f64 {
+    let major = match key.mode {
+        tuneox_core::Mode::Major => key.tonic,
+        tuneox_core::Mode::Minor => key.tonic + 3,
+    } as f64;
+    let tempo = if state.master_tempo {
+        0.0
+    } else {
+        12.0 * (1.0 + state.tempo_percent / 100.0).log2()
+    };
+    major + state.key_shift as f64 + tempo
+}
+
+/// The key shift that brings `this` into `target`'s key (or its relative
+/// major/minor) the short way: −5…6 semitones.
+fn key_sync_shift(
+    this: tuneox_core::MusicalKey,
+    this_state: &DeckState,
+    target: tuneox_core::MusicalKey,
+    target_state: &DeckState,
+) -> i8 {
+    let unshifted = heard_key(this, this_state) - this_state.key_shift as f64;
+    let d = (heard_key(target, target_state) - unshifted).round() as i64;
+    let d = d.rem_euclid(12);
+    (if d > 6 { d - 12 } else { d }) as i8
+}
+
+pub struct DeckKeySync;
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct DeckKeySyncOutput {
+    pub deck: DeckState,
+    /// The deck whose key it matched.
+    pub matched_deck: u8,
+}
+
+impl Command for DeckKeySync {
+    const NAME: &'static str = "deck_key_sync";
+    const DESCRIPTION: &'static str = "Key sync, as rekordbox's KEY SYNC: shifts a deck's key (deck_key_shift) the short way to the other deck's key as heard (the sync master if it's the other deck), or to its relative major/minor, which mixes the same. Both tracks need a key.";
+    const EFFECT: Effect = Effect::Playback;
+    const PLAYER: bool = true;
+    type Input = DeckInput;
+    type Output = DeckKeySyncOutput;
+
+    fn run(ctx: &mut Context, input: DeckInput) -> Result<DeckKeySyncOutput> {
+        let deck = check_deck(input.deck)?;
+        let other = 3 - deck;
+        let (this, target) = {
+            let e = ctx.engine()?;
+            (e.deck(deck)?, e.deck(other)?)
+        };
+        let key = |s: &DeckState| -> Result<tuneox_core::MusicalKey> {
+            let id = s
+                .track_id
+                .ok_or_else(|| Error::InvalidInput(format!("deck {} has no track", s.deck)))?;
+            ctx.library
+                .track(id)?
+                .and_then(|t| t.info.key)
+                .ok_or_else(|| {
+                    Error::InvalidInput(format!(
+                        "deck {}'s track has no key; analyse it first",
+                        s.deck
+                    ))
+                })
+        };
+        let shift = key_sync_shift(key(&this)?, &this, key(&target)?, &target);
+        Ok(DeckKeySyncOutput {
+            deck: ctx.engine()?.set_key_shift(deck, shift)?,
+            matched_deck: other,
+        })
+    }
+}
+
+#[cfg(test)]
+mod key_sync_tests {
+    use super::*;
+    use tuneox_core::MusicalKey;
+
+    fn state(shift: i8, tempo: f64, lock: bool) -> DeckState {
+        let mut s = DeckState::empty(1);
+        (s.key_shift, s.tempo_percent, s.master_tempo) = (shift, tempo, lock);
+        s
+    }
+
+    #[test]
+    fn key_sync_takes_the_short_way_to_a_compatible_key() {
+        let k = |t: &str| MusicalKey::parse(t).unwrap();
+        let plain = state(0, 0.0, true);
+        assert_eq!(
+            key_sync_shift(k("8A"), &plain, k("8A"), &plain),
+            0,
+            "same key"
+        );
+        assert_eq!(
+            key_sync_shift(k("8A"), &plain, k("8B"), &plain),
+            0,
+            "relative major mixes already"
+        );
+        // Am → Bm: up 2; Am → Fm: down 4, not up 8.
+        assert_eq!(key_sync_shift(k("Am"), &plain, k("Bm"), &plain), 2);
+        assert_eq!(key_sync_shift(k("Am"), &plain, k("Fm"), &plain), -4);
+        // The target already shifted +1: follow it.
+        assert_eq!(
+            key_sync_shift(k("Am"), &plain, k("Am"), &state(1, 0.0, true)),
+            1
+        );
+        // This deck's own shift is replaced, not added to.
+        assert_eq!(
+            key_sync_shift(k("Am"), &state(5, 0.0, true), k("Am"), &plain),
+            0
+        );
+        // Without master tempo, +12.25% raises the target 2 semitones.
+        assert_eq!(
+            key_sync_shift(k("Am"), &plain, k("Am"), &state(0, 12.25, false)),
+            2
+        );
     }
 }
