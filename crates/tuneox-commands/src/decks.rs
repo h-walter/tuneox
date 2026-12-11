@@ -253,6 +253,15 @@ impl Command for DeckHotCue {
             };
             ctx.save(Save::AddCue { track, cue })?;
         }
+        // A Stem Cue sets the stems too, once they're separated.
+        if pressed
+            && !was_empty
+            && let Some(track) = state.track_id
+            && let Some(levels) = ctx.library.stem_cue(track, slot)?
+            && let Ok(with_stems) = crate::stems::set_levels(ctx, deck, levels.map(Some))
+        {
+            return Ok(with_stems);
+        }
         Ok(state)
     }
 }
@@ -2822,6 +2831,26 @@ mod tests {
         let ctx = &mut f.ctx;
         let deck = run(ctx, "deck_stem_set", json!({ "deck": 1, "drums": 0 }));
         assert_eq!(deck["stems"], json!([0.0, 0.0, 0.5, 1.0]));
+        // A Stem Cue: hot cue A (stored in the fixture) brings everything
+        // back but the bass.
+        let cues = run(
+            ctx,
+            "set_stem_cue",
+            json!({ "track_id": track, "slot": 0, "bass": 0 }),
+        );
+        assert_eq!(cues, json!([{ "slot": 0, "levels": [1.0, 1.0, 0.0, 1.0] }]));
+        let deck = run(
+            ctx,
+            "deck_hot_cue",
+            json!({ "deck": 1, "slot": 0, "action": "press" }),
+        );
+        assert_eq!(deck["stems"], json!([1.0, 1.0, 0.0, 1.0]));
+        let cues = run(
+            ctx,
+            "set_stem_cue",
+            json!({ "track_id": track, "slot": 0, "clear": true }),
+        );
+        assert_eq!(cues, json!([]));
         // Cached: asking again doesn't redo it.
         let again = run(ctx, "separate_stems", json!({ "track_ids": [track] }));
         assert_eq!(again[0]["state"], "done");

@@ -2,7 +2,7 @@
 
 use schemars::JsonSchema;
 use serde::Deserialize;
-use tuneox_audio::{AutomixSettings, AutomixState};
+use tuneox_audio::{AutomixSettings, AutomixState, MixLink};
 use tuneox_core::PlaylistId;
 
 use crate::{Command, Context, Effect, NoInput, Result};
@@ -97,4 +97,55 @@ impl Command for AutomixSet {
             sync: input.sync.unwrap_or(now.sync),
         }))
     }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MixPointLinkInput {
+    /// The playing deck (1–4) and its mix-out point, microseconds into its track.
+    #[serde(default)]
+    pub from_deck: Option<u8>,
+    #[serde(default)]
+    pub out_us: Option<i64>,
+    /// The deck to bring in (1–4) and its mix-in point.
+    #[serde(default)]
+    pub to_deck: Option<u8>,
+    #[serde(default)]
+    pub in_us: Option<i64>,
+    /// Beat-sync `to_deck` to `from_deck` when it starts (default on).
+    #[serde(default)]
+    pub sync: Option<bool>,
+    /// Disarm the link instead.
+    #[serde(default)]
+    pub clear: bool,
+}
+
+pub struct MixPointLink;
+
+impl Command for MixPointLink {
+    const NAME: &'static str = "player_mix_point_link";
+    const DESCRIPTION: &'static str = "MIX POINT LINK: cues `to_deck` at its mix-in point `in_us`; when `from_deck` plays through its mix-out point `out_us`, `to_deck` starts from the mix-in point (beat-synced unless `sync` is false), so the two points meet. Mix points are best on beats. Fires once; `clear` disarms it. Returns automix's state, whose `link` is the armed link.";
+    const EFFECT: Effect = Effect::Playback;
+    const PLAYER: bool = true;
+    type Input = MixPointLinkInput;
+    type Output = AutomixState;
+
+    fn run(ctx: &mut Context, input: MixPointLinkInput) -> Result<AutomixState> {
+        let engine = ctx.engine()?;
+        if input.clear {
+            return Ok(engine.mix_point_link(None)?);
+        }
+        let link = MixLink {
+            from_deck: need(input.from_deck, "from_deck")?,
+            out_us: need(input.out_us, "out_us")?,
+            to_deck: need(input.to_deck, "to_deck")?,
+            in_us: need(input.in_us, "in_us")?.max(0),
+            sync: input.sync.unwrap_or(true),
+        };
+        Ok(engine.mix_point_link(Some(link))?)
+    }
+}
+
+fn need<T>(v: Option<T>, name: &str) -> Result<T> {
+    v.ok_or_else(|| crate::Error::InvalidInput(format!("{name} is needed (or clear)")))
 }

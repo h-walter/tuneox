@@ -230,23 +230,87 @@ impl Command for DeckStemSet {
     type Output = DeckState;
 
     fn run(ctx: &mut Context, input: DeckStemSetInput) -> Result<DeckState> {
-        let engine = ctx.engine()?.clone();
-        let deck = engine.deck(input.deck)?;
-        let id = deck
-            .track_id
-            .ok_or_else(|| Error::InvalidInput(format!("deck {} is empty", input.deck)))?;
-        let gains = match deck.stems {
-            Some(gains) => gains,
-            None => {
-                let stems = files(&folder(ctx, id)?).ok_or_else(|| {
-                    Error::InvalidInput(format!("track {id} has no stems yet: run separate_stems"))
-                })?;
-                engine.deck_stems(input.deck, Some(stems.map(Source::File)))?;
-                [1.0; 4]
-            }
-        };
         let set = [input.vocals, input.drums, input.bass, input.other];
-        let gains: [f32; 4] = std::array::from_fn(|i| set[i].unwrap_or(gains[i]));
-        Ok(engine.set_stem_gains(input.deck, gains)?)
+        set_levels(ctx, input.deck, set)
+    }
+}
+
+/// Sets a deck's stem levels (`None` keeps one), attaching its track's
+/// stems the first time.
+pub(crate) fn set_levels(ctx: &mut Context, deck: u8, set: [Option<f32>; 4]) -> Result<DeckState> {
+    let engine = ctx.engine()?.clone();
+    let state = engine.deck(deck)?;
+    let id = state
+        .track_id
+        .ok_or_else(|| Error::InvalidInput(format!("deck {deck} is empty")))?;
+    let gains = match state.stems {
+        Some(gains) => gains,
+        None => {
+            let stems = files(&folder(ctx, id)?).ok_or_else(|| {
+                Error::InvalidInput(format!("track {id} has no stems yet: run separate_stems"))
+            })?;
+            engine.deck_stems(deck, Some(stems.map(Source::File)))?;
+            [1.0; 4]
+        }
+    };
+    let gains: [f32; 4] = std::array::from_fn(|i| set[i].map_or(gains[i], |g| g.clamp(0.0, 1.0)));
+    Ok(engine.set_stem_gains(deck, gains)?)
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetStemCueInput {
+    pub track_id: TrackId,
+    /// Hot cue pad 0 = A … 15 = P.
+    pub slot: u8,
+    /// Levels 0–1 the pad sets (0 mutes); left out, a stem plays at 1.
+    #[serde(default)]
+    pub vocals: Option<f32>,
+    #[serde(default)]
+    pub drums: Option<f32>,
+    #[serde(default)]
+    pub bass: Option<f32>,
+    #[serde(default)]
+    pub other: Option<f32>,
+    /// The pad stops setting stems.
+    #[serde(default)]
+    pub clear: bool,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct StemCue {
+    pub slot: u8,
+    /// Vocals, drums, bass, other.
+    pub levels: [f32; 4],
+}
+
+pub struct SetStemCue;
+
+impl Command for SetStemCue {
+    const NAME: &'static str = "set_stem_cue";
+    const DESCRIPTION: &'static str = "Stem Cue: makes a track's hot cue pad also set the deck's stem levels (vocals, drums, bass, other; 0–1, 0 mutes) when pressed, once the track's stems are separated. `clear` stops it. Saved in TuneOx's library. Returns the track's stem cues.";
+    const EFFECT: Effect = Effect::Edit;
+    type Input = SetStemCueInput;
+    type Output = Vec<StemCue>;
+
+    fn run(ctx: &mut Context, input: SetStemCueInput) -> Result<Vec<StemCue>> {
+        if ctx.library.track(input.track_id)?.is_none() {
+            return Err(Error::NotFound(format!("track {}", input.track_id)));
+        }
+        if input.slot > 15 {
+            return Err(Error::InvalidInput("slot is 0 (A) to 15 (P)".into()));
+        }
+        let levels = (!input.clear).then(|| {
+            [input.vocals, input.drums, input.bass, input.other]
+                .map(|g| g.unwrap_or(1.0).clamp(0.0, 1.0))
+        });
+        ctx.library
+            .set_stem_cue(input.track_id, input.slot, levels)?;
+        Ok(ctx
+            .library
+            .stem_cues(input.track_id)?
+            .into_iter()
+            .map(|(slot, levels)| StemCue { slot, levels })
+            .collect())
     }
 }

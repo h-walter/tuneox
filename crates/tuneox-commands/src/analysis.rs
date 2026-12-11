@@ -422,6 +422,92 @@ mod tests {
     }
 
     #[test]
+    fn suggests_cues_where_the_bass_comes_and_goes_or_from_phrases() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("track.wav");
+        // 120 BPM: hats on every beat, the kick only in bars 9–16 and 25–32.
+        write_signal(&path, 64.0, |t, i| {
+            let since = t % 0.5;
+            let noise = ((i.wrapping_mul(1_103_515_245).wrapping_add(12_345) >> 16) as f64
+                / 32_768.0)
+                - 1.0;
+            let kick = ((t / 16.0) as u32 % 2 == 1) as u8 as f64;
+            0.3 * noise * (-since * 60.0).exp()
+                + kick
+                    * 0.8
+                    * (-since * 25.0).exp()
+                    * (2.0 * std::f64::consts::PI * 55.0 * since).sin()
+        });
+        let db = dir.path().join("library.db");
+        let mut ctx = Context::new(Library::open(&db).unwrap(), Some(db.clone()));
+        ctx.music_folder = Some(dir.path().join("Music"));
+        run(&mut ctx, "add_files", json!({ "paths": [path] }));
+        run(&mut ctx, "analyze_tracks", json!({}));
+        let out = run(
+            &mut ctx,
+            "suggest_cues",
+            json!({ "track_id": 1, "apply": true }),
+        );
+        assert_eq!(out["from"], "bass", "{out}");
+        let got: Vec<(String, f64)> = out["suggestions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| {
+                (
+                    s["label"].as_str().unwrap().to_string(),
+                    s["start_us"].as_f64().unwrap() / 1e6,
+                )
+            })
+            .collect();
+        let want = [
+            ("Start", 0.0),
+            ("Drop", 16.0),
+            ("Break", 32.0),
+            ("Drop", 48.0),
+        ];
+        assert_eq!(got.len(), want.len(), "{out}");
+        for ((label, at), (want_label, want_at)) in got.iter().zip(want) {
+            assert!(label == want_label && (at - want_at).abs() < 0.6, "{out}");
+        }
+        assert_eq!(out["added"], 4);
+        let cues = ctx.library.cues(1).unwrap();
+        assert_eq!(
+            cues.iter()
+                .filter(|c| c.comment.as_deref() == Some("Drop"))
+                .count(),
+            2
+        );
+        // Again: nothing new to add.
+        assert_eq!(
+            run(
+                &mut ctx,
+                "suggest_cues",
+                json!({ "track_id": 1, "apply": true })
+            )["added"],
+            0
+        );
+        // With phrases, a cue at each change of phrase.
+        run(
+            &mut ctx,
+            "set_phrases",
+            json!({ "track_id": 1, "phrases": [
+            { "beat": 1, "label": "Intro" }, { "beat": 33, "label": "Up" },
+            { "beat": 49, "label": "Up" }, { "beat": 65, "label": "Chorus" },
+        ] }),
+        );
+        let out = run(&mut ctx, "suggest_cues", json!({ "track_id": 1 }));
+        assert_eq!(out["from"], "phrases");
+        let labels: Vec<_> = out["suggestions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["label"].clone())
+            .collect();
+        assert_eq!(labels, [json!("Intro"), json!("Up"), json!("Chorus")]);
+    }
+
+    #[test]
     fn computes_track_embeddings() {
         let dir = tempfile::tempdir().unwrap();
         let paths = ["a.wav", "b.wav", "pad.wav"].map(|n| dir.path().join(n));

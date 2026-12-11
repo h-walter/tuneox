@@ -32,6 +32,18 @@ impl Default for AutomixSettings {
     }
 }
 
+/// MIX POINT LINK: when `from_deck` reaches `out_us`, `to_deck` plays from
+/// `in_us`, so the two mix points meet.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, JsonSchema)]
+pub struct MixLink {
+    pub from_deck: u8,
+    pub out_us: i64,
+    pub to_deck: u8,
+    pub in_us: i64,
+    /// Beat-sync `to_deck` to `from_deck` when it starts.
+    pub sync: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct AutomixState {
     pub on: bool,
@@ -43,6 +55,8 @@ pub struct AutomixState {
     pub fading: bool,
     /// Tracks still to come, after the one waiting on the other deck.
     pub queued: Vec<Option<TrackId>>,
+    /// The armed MIX POINT LINK, if any.
+    pub link: Option<MixLink>,
 }
 
 #[derive(Default)]
@@ -58,6 +72,7 @@ pub(crate) struct Automix {
     next_ready: bool,
     /// When the crossfade began (engine clock, ms).
     fade_from: Option<f64>,
+    link: Option<MixLink>,
 }
 
 /// The crossfader's end for a deck.
@@ -83,6 +98,7 @@ impl Engine {
                 on: true,
                 settings,
                 queue: queue.into(),
+                link: a.link,
                 ..Default::default()
             };
             match playing {
@@ -117,12 +133,57 @@ impl Engine {
             deck: a.active as u8 + 1,
             fading: a.fade_from.is_some(),
             queued: a.queue.iter().map(|r| r.track_id).collect(),
+            link: a.link,
         }
+    }
+
+    /// Arms a MIX POINT LINK (cueing `to_deck` at its mix-in point), or with
+    /// `None` disarms it.
+    pub fn mix_point_link(&self, link: Option<MixLink>) -> crate::Result<AutomixState> {
+        if let Some(l) = link {
+            if l.from_deck == l.to_deck {
+                return Err(crate::Error::InvalidInput(
+                    "link two different decks".into(),
+                ));
+            }
+            self.deck(l.from_deck)?;
+            if self.deck(l.to_deck)?.playing {
+                self.pause(l.to_deck)?;
+            }
+            self.seek(l.to_deck, l.in_us)?;
+        }
+        lock(&self.inner.automix).link = link;
+        Ok(self.automix())
+    }
+
+    /// Fires the MIX POINT LINK once its deck reaches the mix-out point.
+    fn mix_link_tick(&self, a: &mut Automix) {
+        let Some(l) = a.link else { return };
+        let Ok(from) = self.deck(l.from_deck) else {
+            return;
+        };
+        if !from.playing || from.position_us < l.out_us {
+            return;
+        }
+        a.link = None;
+        if l.sync && from.bpm.is_some() {
+            let _ = self.set_master(l.from_deck);
+            let _ = self.sync(l.to_deck, SyncMode::Beat);
+        }
+        // The tick comes a little after the point: start as far in, at the
+        // speed `to_deck` will play (its rate is 0 while paused).
+        let speed = self
+            .deck(l.to_deck)
+            .map_or(1.0, |to| 1.0 + to.tempo_percent / 100.0);
+        let late_s = (from.position_us - l.out_us) as f64 / from.rate.max(0.01);
+        let _ = self.seek(l.to_deck, l.in_us + (late_s * speed) as i64);
+        let _ = self.play(l.to_deck);
     }
 
     /// One step of the automix.
     pub(crate) fn automix_tick(&self) {
         let mut a = lock(&self.inner.automix);
+        self.mix_link_tick(&mut a);
         if !a.on {
             return;
         }

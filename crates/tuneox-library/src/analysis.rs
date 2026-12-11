@@ -71,6 +71,71 @@ impl Library {
         Ok(())
     }
 
+    /// The stem levels (vocals, drums, bass, other) a track's hot cue sets.
+    pub fn stem_cue(&self, track: TrackId, hot_cue: u8) -> Result<Option<[f32; 4]>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT vocals, drums, bass, other FROM stem_cue WHERE track_id = ?1 AND hot_cue = ?2",
+                params![track, hot_cue],
+                |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?]),
+            )
+            .optional()?)
+    }
+
+    /// Every hot cue of a track that sets stem levels.
+    pub fn stem_cues(&self, track: TrackId) -> Result<Vec<(u8, [f32; 4])>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT hot_cue, vocals, drums, bass, other FROM stem_cue WHERE track_id = ?1 ORDER BY hot_cue",
+        )?;
+        let rows = stmt.query_map([track], |r| {
+            Ok((r.get(0)?, [r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?]))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Makes a hot cue set stem levels when pressed, or with `None` stops it.
+    pub fn set_stem_cue(
+        &self,
+        track: TrackId,
+        hot_cue: u8,
+        levels: Option<[f32; 4]>,
+    ) -> Result<()> {
+        match levels {
+            Some([v, d, b, o]) => self.conn.execute(
+                "INSERT OR REPLACE INTO stem_cue (track_id, hot_cue, vocals, drums, bass, other)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![track, hot_cue, v, d, b, o],
+            )?,
+            None => self.conn.execute(
+                "DELETE FROM stem_cue WHERE track_id = ?1 AND hot_cue = ?2",
+                params![track, hot_cue],
+            )?,
+        };
+        Ok(())
+    }
+
+    /// The Tag List: tracks put aside for the set, in order.
+    pub fn tag_list(&self) -> Result<Vec<TrackId>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT track_id FROM tag_list ORDER BY position")?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Replaces the Tag List (a track once, at its first place).
+    pub fn set_tag_list(&mut self, tracks: &[TrackId]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM tag_list", [])?;
+        let mut seen = std::collections::HashSet::new();
+        for &id in tracks.iter().filter(|id| seen.insert(**id)) {
+            tx.execute("INSERT INTO tag_list (track_id) VALUES (?1)", [id])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// A track's phrases as edited in TuneOx (JSON), if they were.
     pub fn phrases(&self, track: TrackId) -> Result<Option<String>> {
         Ok(self

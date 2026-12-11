@@ -31,6 +31,9 @@ const TRACKED: &[&str] = &[
     "my_tag",
     "my_tag_tombstone",
     "track_my_tag",
+    "track_phrase",
+    "stem_cue",
+    "tag_list",
 ];
 
 /// How many edits are kept, and at most how many bytes of them: a big

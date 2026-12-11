@@ -269,6 +269,15 @@ function BeatFxPanel() {
 const STEM_NAMES = ["vocals", "drums", "bass", "other"] as const;
 
 /** Stem mutes for one deck: click a stem to mute or bring it back. */
+function saveStemCue(trackId: number | null, levels: number[]) {
+  const pad = window.prompt("Save these stem levels to which hot cue? (A–P)", "A");
+  if (trackId == null || pad == null) return;
+  const slot = pad.trim().toUpperCase().charCodeAt(0) - 65;
+  if (!(slot >= 0 && slot < 16)) return toast(new Error("A hot cue is a letter from A to P"));
+  const [vocals, drums, bass, other] = levels;
+  run("set_stem_cue", { track_id: trackId, slot, vocals, drums, bass, other }).catch(toast);
+}
+
 function StemButtons({ deck }: { deck: DeckId }) {
   const { state } = useDeck(deck);
   const levels = state.stems ?? [1, 1, 1, 1];
@@ -285,6 +294,13 @@ function StemButtons({ deck }: { deck: DeckId }) {
           {name.slice(0, 3).toUpperCase()}
         </DeckButton>
       ))}
+      <DeckButton
+        disabled={state.track_id == null || state.stems == null}
+        title="Stem Cue: save these stem levels to a hot cue, which then sets them when pressed"
+        onClick={() => saveStemCue(state.track_id, levels)}
+      >
+        →CUE
+      </DeckButton>
     </span>
   );
 }

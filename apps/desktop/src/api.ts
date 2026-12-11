@@ -356,6 +356,8 @@ export const api = {
   mergePlaylists: (ids: number[], name: string) => run<PlaylistTracks>("merge_playlists", { ids, name }),
   reorderPlaylist: (id: number, positions: number[], to: number) =>
     run<PlaylistTracks>("reorder_playlist", { id, positions, to }),
+  tagListIds: () => run<{ id: number }[]>("get_tag_list").then((r) => r.map((t) => t.id)),
+  editTagList: (edit: { add?: number[]; remove?: number[] }) => run<{ id: number }[]>("set_tag_list", edit),
   playlistTrackIds: (id: number) =>
     run<{ track_ids: number[] }>("get_playlist", {
       id,

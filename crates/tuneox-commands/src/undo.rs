@@ -175,6 +175,55 @@ mod tests {
     use crate::{Context, run_json};
 
     #[test]
+    fn the_tag_list_is_edited_and_undone() {
+        let mut library = Library::open_in_memory().unwrap();
+        let import = library.import("test", "lib").unwrap();
+        for id in ["1", "2", "3"] {
+            let info = tuneox_core::TrackInfo {
+                path: format!("/{id}.mp3"),
+                title: id.into(),
+                ..Default::default()
+            };
+            import.upsert_track(id, &info, None).unwrap();
+        }
+        import.commit().unwrap();
+        let mut ctx = Context::new(library, None);
+        let titles = |v: serde_json::Value| -> Vec<String> {
+            v.as_array()
+                .unwrap()
+                .iter()
+                .map(|t| t["title"].as_str().unwrap().to_string())
+                .collect()
+        };
+        let ids: Vec<i64> = run_json(&mut ctx, "list_tracks", json!({})).unwrap()["tracks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["id"].as_i64().unwrap())
+            .collect();
+        let list = run_json(
+            &mut ctx,
+            "set_tag_list",
+            json!({ "track_ids": [ids[2], ids[0]] }),
+        )
+        .unwrap();
+        assert_eq!(titles(list), ["3", "1"]);
+        let list = run_json(
+            &mut ctx,
+            "set_tag_list",
+            json!({ "add": [ids[0], ids[1]], "remove": [ids[2]] }),
+        )
+        .unwrap();
+        assert_eq!(titles(list), ["1", "2"], "a track is on it once");
+        run_json(&mut ctx, "undo", json!({})).unwrap();
+        assert_eq!(
+            titles(run_json(&mut ctx, "get_tag_list", json!({})).unwrap()),
+            ["3", "1"]
+        );
+        assert!(run_json(&mut ctx, "set_tag_list", json!({ "add": [999] })).is_err());
+    }
+
+    #[test]
     fn any_edit_command_can_be_undone() {
         let mut ctx = Context::new(Library::open_in_memory().unwrap(), None);
         let made = run_json(&mut ctx, "create_playlist", json!({ "name": "Warm-up" })).unwrap();

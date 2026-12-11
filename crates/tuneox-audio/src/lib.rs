@@ -46,8 +46,8 @@ mod tempo;
 #[cfg(test)]
 mod tests;
 
-pub use analyze::{Analysis, COLUMNS_PER_SECOND, analyze_file};
-pub use automix::{AutomixSettings, AutomixState};
+pub use analyze::{Analysis, COLUMNS_PER_SECOND, analyze_file, bass_levels};
+pub use automix::{AutomixSettings, AutomixState, MixLink};
 pub use core::BeatFxUpdate;
 pub use deck::{
     MAX_BPM, MAX_LOOP_BEATS, MAX_SAVED_MEMORY_CUES, MIN_BPM, MIN_LOOP_BEATS, PITCH_BEND,

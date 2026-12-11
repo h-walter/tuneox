@@ -284,7 +284,7 @@ export default function App() {
 
   // Playlist, history and My Tag contents come from the core; everything else is local.
   useEffect(() => {
-    if (view.kind !== "playlist" && view.kind !== "history" && view.kind !== "my_tag") {
+    if (view.kind !== "playlist" && view.kind !== "history" && view.kind !== "my_tag" && view.kind !== "tag_list") {
       setPlaylistIds(null);
       return;
     }
@@ -294,7 +294,9 @@ export default function App() {
       ? api.playlistTrackIds(view.id)
       : view.kind === "history"
         ? api.historyTrackIds(view.id)
-        : api.myTagTrackIds(view.id)
+        : view.kind === "my_tag"
+          ? api.myTagTrackIds(view.id)
+          : api.tagListIds()
     )
       .then((ids) => current && setPlaylistIds(ids))
       .catch((e) => current && setError(String(e)));
@@ -549,6 +551,8 @@ export default function App() {
         addToStick(target.devicePath!, Number(target.playlistId), trackIds);
       } else if (target.trackDrop === "sampler") {
         samplerStore.load(Number(target.slot), trackIds[0]);
+      } else if (target.trackDrop === "tag_list") {
+        editTagList({ add: trackIds });
       } else if (target.trackDrop === "trash") {
         removeTracks(trackIds);
       } else if (target.trackDrop === "new") {
@@ -744,7 +748,7 @@ export default function App() {
       });
     }
     if (view.kind === "trash") return trash.map((row, i) => ({ row, position: i + 1 }));
-    if (view.kind === "playlist" || view.kind === "history" || view.kind === "my_tag") {
+    if (view.kind === "playlist" || view.kind === "history" || view.kind === "my_tag" || view.kind === "tag_list") {
       return (playlistIds ?? []).flatMap((id, i) => {
         const row = tracks.get(id);
         return row ? [{ row, position: i + 1 }] : [];
@@ -810,6 +814,10 @@ export default function App() {
     await refreshTrash();
     setSelectedKeys(new Set());
   };
+  // The Tag List: edited from the track menu or by dropping tracks on it.
+  const editTagList = (edit: { add?: number[]; remove?: number[] }) =>
+    api.editTagList(edit).then(() => setView((v) => (v.kind === "tag_list" ? { ...v } : v)), toast);
+
   const removeTracks = async (ids: number[]) => {
     const r = await attempt(api.removeTracks(ids));
     if (!r) return;
@@ -1154,6 +1162,8 @@ export default function App() {
           : `${deviceName} › ${(view.history ? usb?.library.histories : usb?.library.playlists)?.find((p) => p.id === view.playlist)?.name ?? ""}`
         : view.kind === "trash"
           ? "Trash"
+          : view.kind === "tag_list"
+            ? "Tag List"
           : view.kind === "history"
             ? (() => {
                 const h = histories.find((x) => x.id === view.id);
@@ -1354,6 +1364,22 @@ export default function App() {
     if (chosen.length === 1) items.push({ label: "Replace file…", onSelect: () => replaceFile(chosen[0]) });
     if (!onDevice)
       items.push({
+        label: "Suggest cues",
+        onSelect: async () => {
+          let added = 0;
+          for (const id of chosen) {
+            const r = await run<{ added: number }>("suggest_cues", { track_id: id, apply: true }).catch((e) => (toast(e), null));
+            added += r?.added ?? 0;
+          }
+          toast(added ? `Added ${added} memory cue${added > 1 ? "s" : ""} at phrase changes, drops and breaks` : "No new cues to suggest");
+          if (added) {
+            chosen.forEach((id) => trackData.forget(id));
+            setDetailVersion((v) => v + 1);
+          }
+        },
+      });
+    if (!onDevice)
+      items.push({
         label: "Separate stems",
         onSelect: () =>
           run("separate_stems", { track_ids: chosen }).then(
@@ -1431,6 +1457,13 @@ export default function App() {
     );
     if (myTags.some((t) => t.parent_id !== null)) {
       items.push({ label: `My Tags${plural}`, onSelect: () => {}, submenu: tagItems(chosen) });
+    }
+    if (!onDevice) {
+      items.push(
+        view.kind === "tag_list"
+          ? { label: `Remove from Tag List${plural}`, onSelect: () => editTagList({ remove: chosen }) }
+          : { label: `Add to Tag List${plural}`, onSelect: () => editTagList({ add: chosen }) },
+      );
     }
     if (editablePlaylist) {
       items.push({ label: `Remove from playlist${plural}`, danger: true, onSelect: () => removeSelected.current() });

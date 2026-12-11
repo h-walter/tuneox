@@ -145,6 +145,21 @@ CREATE TABLE IF NOT EXISTS track_embedding (
     vector   BLOB NOT NULL
 );
 
+-- Stem levels a hot cue sets when it's pressed (rekordbox's Stem Cue).
+CREATE TABLE IF NOT EXISTS stem_cue (
+    track_id INTEGER NOT NULL REFERENCES track (id) ON DELETE CASCADE,
+    hot_cue  INTEGER NOT NULL,
+    vocals   REAL NOT NULL,
+    drums    REAL NOT NULL,
+    bass     REAL NOT NULL,
+    other    REAL NOT NULL,
+    PRIMARY KEY (track_id, hot_cue)
+);
+CREATE TABLE IF NOT EXISTS tag_list (
+    position INTEGER PRIMARY KEY,
+    track_id INTEGER NOT NULL REFERENCES track (id) ON DELETE CASCADE
+);
+
 -- Phrases edited in TuneOx (JSON), used instead of rekordbox's.
 CREATE TABLE IF NOT EXISTS track_phrase (
     track_id INTEGER PRIMARY KEY REFERENCES track (id) ON DELETE CASCADE,

@@ -462,6 +462,10 @@ feature = "Layouts: split browser, playlist palette, tag list panel"
 rekordbox = "Five screen layouts; Playlist Palette; Tag List"
 priority = "P2"
 commands = ["get_tag_list", "set_tag_list"]
+ui = ["Tag List: tracks put aside for the set. Drop tracks here, or right-click › Add to Tag List."]
+tests = ["the_tag_list_is_edited_and_undone"]
+notes = "The Tag List (schema 26): tracks put aside while preparing a set, in order, each once. set_tag_list {track_ids | add | remove}; undoable. In the app: a Tag List entry pinned above the Trash (drop tracks on it), Add to / Remove from Tag List on the track menu. Not yet: rekordbox's split browser and Playlist Palette layouts, importing rekordbox's djmdSongTagList (M10)."
+manual = ["Drop three tracks on Tag List, open it, remove one from the track menu, then ⌘Z: it comes back"]
 
 [[item]]
 id = "B08"
@@ -821,6 +825,10 @@ feature = "Automatic cue suggestions (model-based in rekordbox; rule-based or LL
 rekordbox = "detect_cue_model; Intelligent Cue Creation (paid)"
 priority = "P2"
 commands = ["suggest_cues"]
+ui = ["Suggest cues"]
+tests = ["suggests_cues_where_the_bass_comes_and_goes_or_from_phrases"]
+notes = "suggest_cues {track_id, apply} suggests memory cues: at each change of phrase when the track has phrases (rekordbox's or set_phrases), otherwise Start on the first downbeat and Drop/Break where the bass (RMS below 150 Hz) rises or falls 6 dB between 8-bar spans of the beat grid. apply saves them as memory cues named after the suggestion, skipping places within 0.1 s of a cue, up to 10. Track menu: Suggest cues. On a real library copy: phrase-based cues matched rekordbox's phrases; bass-based ones on 6 local techno/house tracks landed on the audible drops and breakdowns. Not yet: a learned model (vocals, builds), hot cue suggestions."
+manual = ["Right-click a track without cues › Suggest cues: memory cues appear on the overview at the intro, drops and breakdowns"]
 
 [[item]]
 id = "C09"
@@ -1139,10 +1147,10 @@ feature = "Per-stem mute/solo/level/FX on decks; stem cues"
 rekordbox = "StemsPadView (mute/solo/FX), StemCue"
 priority = "P2"
 commands = ["deck_stem_set", "set_stem_cue"]
-ui = ["Stems: mute vocals, drums, bass or other"]
+ui = ["Stems: mute vocals, drums, bass or other", "Stem Cue: save these stem levels to a hot cue, which then sets them when pressed"]
 tests = ["stems_play_at_their_own_levels", "stems_are_separated_cached_and_played_at_their_levels"]
-notes = "deck_stem_set {deck, vocals, drums, bass, other} (levels 0–1) attaches the track's cached stems to the deck (decoded in the background like the track) and plays their gain-weighted sum through the deck's usual path (tempo, key lock, loops, scrubbing); with every stem at 1 the deck plays the track itself. Loading a new track drops the stems. In the app: VOC/DRU/BAS/OTH mute buttons per deck by the mixer. Not yet: set_stem_cue (rekordbox's Stem Cue), per-stem FX, solo."
-manual = ["With stems separated, load the track and mute VOC: the vocals drop out cleanly and come back on the beat"]
+notes = "deck_stem_set {deck, vocals, drums, bass, other} (levels 0–1) attaches the track's cached stems to the deck (decoded in the background like the track) and plays their gain-weighted sum through the deck's usual path (tempo, key lock, loops, scrubbing); with every stem at 1 the deck plays the track itself. Loading a new track drops the stems. In the app: VOC/DRU/BAS/OTH mute buttons per deck by the mixer. Stem Cue: set_stem_cue {track_id, slot, levels} makes a hot cue pad also set the stems when pressed (saved in the library, undoable); →CUE by the stem buttons saves the current levels to a pad. Not yet: per-stem FX, solo, importing rekordbox's djmdStemCue (M10)."
+manual = ["With stems separated, load the track and mute VOC: the vocals drop out cleanly and come back on the beat", "Mute DRU, press →CUE and save to pad B; bring the drums back, then press pad B: the deck jumps there with the drums muted"]
 
 [[item]]
 id = "S05"
@@ -1171,7 +1179,11 @@ area = "Automix"
 feature = "MIX POINT LINK (align a mix point between two tracks)"
 rekordbox = "rbxfrm::DjPlayerMixPointLink"
 priority = "P2"
-commands = ["mix_point_link"]
+commands = ["player_mix_point_link"]
+ui = ["MIX POINT LINK: the other deck comes in from where it's cued when this one reaches its next memory cue"]
+tests = ["mix_point_link_starts_the_next_deck_at_its_mix_in_point"]
+notes = "player_mix_point_link {from_deck, out_us, to_deck, in_us, sync} cues to_deck at its mix-in point; when from_deck plays through its mix-out point, to_deck starts from the mix-in point (beat-synced by default), started as far in as the tick came late so the points meet within ~15 ms. Mix points are best on beats (beat sync aligns phase). In the app, LINK on the automix strip uses the playing deck's next memory cue as the mix-out point and the other deck's cued position as the mix-in. Not yet: rekordbox's MIX POINT LINK screen (two waveforms aligned on the mix points, dragging them)."
+manual = ["Load two tracks; on deck A put a memory cue 16 bars before its end, cue deck B on its first downbeat; play A and press LINK: B starts exactly on A's memory cue, in time"]
 
 [[item]]
 id = "Y03"

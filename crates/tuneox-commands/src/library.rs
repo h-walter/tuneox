@@ -307,3 +307,64 @@ impl Command for GetBeatGrid {
         })
     }
 }
+pub struct GetTagList;
+
+impl Command for GetTagList {
+    const NAME: &'static str = "get_tag_list";
+    const DESCRIPTION: &'static str = "The Tag List: tracks put aside while preparing a set (rekordbox's Tag List panel), in order.";
+    const EFFECT: Effect = Effect::Read;
+    type Input = NoInput;
+    type Output = Vec<Track>;
+
+    fn run(ctx: &mut Context, _: NoInput) -> Result<Vec<Track>> {
+        tag_list(ctx)
+    }
+}
+
+fn tag_list(ctx: &mut Context) -> Result<Vec<Track>> {
+    let mut tracks = Vec::new();
+    for id in ctx.library.tag_list()? {
+        tracks.extend(ctx.library.track(id)?);
+    }
+    Ok(tracks)
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetTagListInput {
+    /// The whole list, in order (replaces it).
+    #[serde(default)]
+    pub track_ids: Option<Vec<TrackId>>,
+    /// Tracks to add at the end (ones already there stay where they are).
+    #[serde(default)]
+    pub add: Vec<TrackId>,
+    /// Tracks to take off.
+    #[serde(default)]
+    pub remove: Vec<TrackId>,
+}
+
+pub struct SetTagList;
+
+impl Command for SetTagList {
+    const NAME: &'static str = "set_tag_list";
+    const DESCRIPTION: &'static str = "Edits the Tag List: `track_ids` replaces it, then `add` appends tracks and `remove` takes them off. Each track is on it once. Returns the list.";
+    const EFFECT: Effect = Effect::Edit;
+    type Input = SetTagListInput;
+    type Output = Vec<Track>;
+
+    fn run(ctx: &mut Context, input: SetTagListInput) -> Result<Vec<Track>> {
+        let mut ids = match input.track_ids {
+            Some(ids) => ids,
+            None => ctx.library.tag_list()?,
+        };
+        ids.extend(input.add);
+        ids.retain(|id| !input.remove.contains(id));
+        for &id in &ids {
+            if ctx.library.track(id)?.is_none() {
+                return Err(Error::NotFound(format!("track {id}")));
+            }
+        }
+        ctx.library.set_tag_list(&ids)?;
+        tag_list(ctx)
+    }
+}

@@ -3084,6 +3084,61 @@ fn sampler_slots_play_one_shot_loop_gain_and_sync() {
 // Automix ----------------------------------------------------------------------
 
 #[test]
+fn mix_point_link_starts_the_next_deck_at_its_mix_in_point() {
+    use crate::MixLink;
+    let engine = Engine::offline(RATE);
+    let track = |id: i64, bpm: f64| LoadRequest {
+        track_id: Some(id),
+        ..samples(
+            RATE,
+            click_track(RATE, bpm, 0.0, 8.0),
+            Some(grid(0.0, bpm, (8.0 * bpm / 60.0) as usize)),
+            vec![],
+        )
+    };
+    engine.load(1, track(1, 120.0)).unwrap();
+    engine.load(2, track(2, 124.0)).unwrap();
+    render(&engine, 0.1);
+    let link = MixLink {
+        from_deck: 1,
+        out_us: 2_000_000,
+        to_deck: 2,
+        // Beat 9 of the 124 BPM track: mix points sit on beats.
+        in_us: 3_870_968,
+        sync: true,
+    };
+    assert_eq!(engine.mix_point_link(Some(link)).unwrap().link, Some(link));
+    assert_eq!(
+        engine.deck(2).unwrap().position_us,
+        3_870_968,
+        "cued at the mix-in point"
+    );
+    engine.play(1).unwrap();
+    render(&engine, 1.9);
+    assert!(
+        !engine.deck(2).unwrap().playing,
+        "waits for the mix-out point"
+    );
+    render(&engine, 0.6);
+    let (d1, d2) = (engine.deck(1).unwrap(), engine.deck(2).unwrap());
+    assert!(d2.playing && engine.automix().link.is_none(), "fired once");
+    // Both have moved on by the same time since the points met.
+    let since_out = (d1.position_us - 2_000_000) as f64 / d1.rate;
+    let since_in = (d2.position_us - 3_870_968) as f64 / d2.rate;
+    assert!(
+        (since_out - since_in).abs() < 15_000.0,
+        "{since_out} vs {since_in}"
+    );
+    assert!((d2.bpm.unwrap() - 120.0).abs() < 0.01, "synced");
+    // Linking a deck to itself is refused.
+    assert!(
+        engine
+            .mix_point_link(Some(MixLink { to_deck: 1, ..link }))
+            .is_err()
+    );
+}
+
+#[test]
 fn automix_plays_a_queue_through_with_beat_synced_crossfades() {
     use crate::AutomixSettings;
     let engine = Engine::offline(RATE);
