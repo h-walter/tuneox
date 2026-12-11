@@ -126,6 +126,61 @@ pub(crate) fn track_gain_db(
     }))
 }
 
+/// What a deck holding a track takes from the library: its cues, beat grid
+/// and auto gain.
+pub(crate) type DeckView = (Vec<Cue>, Option<tuneox_core::BeatGrid>, Option<f32>);
+
+/// The tracks on the decks, with what each takes from the library.
+pub(crate) fn deck_views(engine: &Engine, library: &Library) -> Vec<(TrackId, DeckView)> {
+    let mut out: Vec<(TrackId, DeckView)> = Vec::new();
+    for deck in 1..=4 {
+        let Some(track) = engine.deck(deck).ok().and_then(|d| d.track_id) else {
+            continue;
+        };
+        if out.iter().all(|(t, _)| *t != track)
+            && let Ok(view) = deck_view(library, track)
+        {
+            out.push((track, view));
+        }
+    }
+    out
+}
+
+pub(crate) fn deck_view(library: &Library, track: TrackId) -> Result<DeckView> {
+    let gain = match library.track(track)? {
+        Some(t) => track_gain_db(library, track, &t.info)?,
+        None => None,
+    };
+    Ok((library.cues(track)?, library.beat_grid(track)?, gain))
+}
+
+/// Shows on the decks whatever the library changed since `before`, so an
+/// edit made anywhere (a command, undo, analysis, an import) is on the
+/// decks at once. Only what changed is pushed: a deck edit still on its way
+/// to the library isn't overwritten by an unrelated edit.
+pub(crate) fn push_deck_views(engine: &Engine, library: &Library, before: &[(TrackId, DeckView)]) {
+    for (track, (cues, grid, gain)) in before {
+        let Ok((now_cues, now_grid, now_gain)) = deck_view(library, *track) else {
+            continue;
+        };
+        if now_cues != *cues {
+            let _ = engine.reset_cues(*track, &now_cues);
+        }
+        if now_grid != *grid {
+            let _ = engine.set_grid(*track, now_grid.as_ref());
+        }
+        if now_gain != *gain {
+            for deck in engine.decks_with(*track) {
+                let _ = engine.set_mixer(MixerSettingsUpdate {
+                    deck: Some(deck),
+                    auto_gain_db: Some(now_gain.unwrap_or(0.0)),
+                    ..Default::default()
+                });
+            }
+        }
+    }
+}
+
 /// A library track and its audio file.
 pub(crate) fn track_file(ctx: &Context, id: TrackId) -> Result<(TrackInfo, PathBuf)> {
     let track = ctx

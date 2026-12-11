@@ -74,6 +74,22 @@ class TrackDataCache {
     };
     this.entries.set(trackId, entry);
     while (this.entries.size > KEEP) this.entries.delete(this.entries.keys().next().value!);
+    this.load(trackId);
+    this.emit();
+    return entry;
+  }
+
+  /** Reads a cached track's details, grid and phrases again (the library
+   *  changed), keeping what's drawn until they arrive. */
+  refresh(trackId: number) {
+    if (this.entries.has(trackId)) this.load(trackId);
+  }
+
+  refreshAll() {
+    for (const trackId of this.entries.keys()) this.load(trackId);
+  }
+
+  private load(trackId: number) {
     api
       .track(trackId)
       .then((details) => this.change(trackId, (e) => ({ details, pending: without(e.pending, "details") })))
@@ -86,8 +102,6 @@ class TrackDataCache {
       .phrases(trackId)
       .then((phrases) => this.change(trackId, () => ({ phrases: phrases.phrases.length ? phrases : null })))
       .catch(() => {});
-    this.emit();
-    return entry;
   }
 
   /** The detail waveform to draw in `style`, falling back to another style the track has. */
@@ -166,3 +180,16 @@ function without<T>(set: ReadonlySet<T>, item: T): Set<T> {
 }
 
 export const trackData = new TrackDataCache();
+
+const edited = new Set<(ids: number[]) => void>();
+
+/** Says tracks' library data (cues, grid, tags) changed, so the app reads
+ *  them again everywhere they show. */
+export function tracksEdited(ids: number[]): void {
+  edited.forEach((listener) => listener(ids));
+}
+
+export function onTracksEdited(listener: (ids: number[]) => void): () => void {
+  edited.add(listener);
+  return () => edited.delete(listener);
+}
