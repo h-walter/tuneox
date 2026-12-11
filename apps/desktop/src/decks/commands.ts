@@ -1,7 +1,7 @@
 // Typed deck, mixer and waveform commands (spec part C) and the engine's
 // events. Everything goes through `run_command`, like the rest of the UI.
 
-import type { PhraseData } from "./phrases";
+import type { PhraseData, VocalRegion } from "./phrases";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { run } from "../api";
 import type { SaveFailure } from "./errors";
@@ -111,6 +111,7 @@ export const commands = {
   keyShift: (d: DeckId, semitones: number) => run<DeckState>("deck_key_shift", { deck: d, semitones }),
   keySync: (d: DeckId) => run<{ deck: DeckState }>("deck_key_sync", { deck: d }).then((r) => r.deck),
   phrases: (trackId: number) => run<PhraseData>("get_phrases", { track_id: trackId }),
+  vocals: (trackId: number) => run<{ regions: VocalRegion[] }>("get_vocal_regions", { track_id: trackId }),
   slip: (d: DeckId, on: boolean) => run<DeckState>("deck_slip", { deck: d, on }),
   reverse: (d: DeckId, on: boolean) => run<DeckState>("deck_reverse", { deck: d, on }),
   brake: (d: DeckId, spin_back: boolean) => run<DeckState>("deck_brake", { deck: d, spin_back }),

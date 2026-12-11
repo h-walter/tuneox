@@ -18,6 +18,12 @@ export interface PhraseData {
   phrases: Phrase[];
 }
 
+/** Where a track has vocals (get_vocal_regions). */
+export interface VocalRegion {
+  start_us: number;
+  end_us: number;
+}
+
 export interface PhraseSpan {
   start_us: number;
   end_us: number;

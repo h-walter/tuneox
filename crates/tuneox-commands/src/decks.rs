@@ -2727,6 +2727,62 @@ mod tests {
     }
 
     #[test]
+    fn sequencer_patterns_are_recorded_saved_and_loaded_again() {
+        let mut f = fixture();
+        let track = f.track;
+        let ctx = &mut f.ctx;
+        run(ctx, "sampler_load", json!({ "slot": 2, "track_id": track }));
+        let state = run(
+            ctx,
+            "sequencer_set",
+            json!({ "record": true, "bars": 2, "quantize_beats": 1 }),
+        );
+        assert_eq!(
+            (state["recording"].clone(), state["bars"].clone()),
+            (json!(true), json!(2))
+        );
+        render(&f.engine, 0.1);
+        let ctx = &mut f.ctx;
+        run(ctx, "sampler_play", json!({ "slot": 2, "action": "play" }));
+        let state = run(ctx, "sequencer_set", json!({ "record": false }));
+        assert_eq!(state["steps"], json!([{ "slot": 2, "beat": 0.0 }]));
+        assert!(
+            run_json(
+                ctx,
+                "sequencer_set",
+                json!({ "erase": 2, "erase_all": true })
+            )
+            .is_err()
+        );
+
+        let saved = run(ctx, "sequencer_save", json!({ "name": "Kick roll" }));
+        assert_eq!(saved["slots"], json!([{ "slot": 2, "track_id": track }]));
+        let id = saved["id"].as_i64().unwrap();
+        run(
+            ctx,
+            "sequencer_set",
+            json!({ "erase_all": true, "bars": 1 }),
+        );
+        run(ctx, "sampler_load", json!({ "slot": 2 }));
+
+        let list = run(ctx, "sequencer_list", json!({}));
+        assert_eq!(list["patterns"][0]["name"], "Kick roll");
+        let state = run(ctx, "sequencer_load", json!({ "id": id }));
+        assert_eq!(state["bars"], 2);
+        assert_eq!(state["steps"], json!([{ "slot": 2, "beat": 0.0 }]));
+        let sampler = run(ctx, "sampler_status", json!({}));
+        assert_eq!(
+            sampler["slots"][0]["track_id"],
+            json!(track),
+            "its sample is back"
+        );
+
+        let list = run(ctx, "sequencer_delete", json!({ "id": id }));
+        assert_eq!(list["patterns"], json!([]));
+        assert!(run_json(ctx, "sequencer_load", json!({ "id": id })).is_err());
+    }
+
+    #[test]
     fn automix_plays_a_playlist_on_the_decks() {
         let mut f = fixture();
         let (track, no_grid) = (f.track, f.no_grid);
@@ -2936,7 +2992,15 @@ mod tests {
         // Every deck, mixer, preview and player command runs on the player.
         for info in &catalog {
             let player = [
-                "deck_", "mixer_", "player_", "preview_", "fx_", "record_", "sampler_", "automix_",
+                "deck_",
+                "mixer_",
+                "player_",
+                "preview_",
+                "fx_",
+                "record_",
+                "sampler_",
+                "automix_",
+                "sequencer_",
             ]
             .iter()
             .any(|prefix| info.name.starts_with(prefix));

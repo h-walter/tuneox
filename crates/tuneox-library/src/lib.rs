@@ -12,7 +12,7 @@ use tuneox_core::{
 };
 
 const SCHEMA: &str = include_str!("schema.sql");
-const SCHEMA_VERSION: i64 = 26;
+const SCHEMA_VERSION: i64 = 27;
 
 /// Upgrades from each older schema version: `MIGRATIONS[n]` takes a library
 /// from version n + 1 to n + 2. New libraries get `schema.sql` directly.
@@ -214,6 +214,16 @@ CREATE TABLE IF NOT EXISTS hot_cue_bank_cue (
      CREATE TABLE IF NOT EXISTS tag_list (
          position INTEGER PRIMARY KEY,
          track_id INTEGER NOT NULL REFERENCES track (id) ON DELETE CASCADE
+     );",
+    // 26 → 27: saved sampler sequencer patterns; detected vocal regions.
+    "CREATE TABLE IF NOT EXISTS sequencer_pattern (
+         id      INTEGER PRIMARY KEY,
+         name    TEXT NOT NULL UNIQUE,
+         pattern TEXT NOT NULL
+     );
+     CREATE TABLE IF NOT EXISTS track_vocal (
+         track_id INTEGER PRIMARY KEY REFERENCES track (id) ON DELETE CASCADE,
+         regions  TEXT NOT NULL
      );",
 ];
 

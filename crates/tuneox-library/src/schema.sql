@@ -305,3 +305,16 @@ CREATE TABLE hot_cue_bank_cue (
     comment  TEXT,
     PRIMARY KEY (bank_id, slot)
 );
+
+-- Saved sampler sequencer patterns (JSON: bars, hits, the slots' tracks).
+CREATE TABLE sequencer_pattern (
+    id      INTEGER PRIMARY KEY,
+    name    TEXT NOT NULL UNIQUE,
+    pattern TEXT NOT NULL
+);
+
+-- Vocal regions TuneOx detected (JSON), for tracks without rekordbox's.
+CREATE TABLE track_vocal (
+    track_id INTEGER PRIMARY KEY REFERENCES track (id) ON DELETE CASCADE,
+    regions  TEXT NOT NULL
+);

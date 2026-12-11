@@ -76,6 +76,8 @@ pub(crate) enum Control {
         slot: Option<(usize, crate::SlotSettings)>,
         volume: Option<f32>,
     },
+    Sequencer(crate::sequencer::SequencerUpdate),
+    SequencerPattern(crate::sequencer::Pattern),
     /// Starts (Some) or stops recording the master.
     Record(Option<crate::record::Tap>),
     Release {
@@ -305,6 +307,7 @@ pub(crate) struct Snapshot {
     pub mixer: MixerSettings,
     pub levels: crate::mixer::Levels,
     pub sampler: crate::sampler::SamplerSnapshot,
+    pub sequencer: crate::sequencer::SequencerSnapshot,
     pub hot_cue_gate: bool,
     pub smart_cue: bool,
     pub auto_cue: crate::AutoCue,
@@ -346,6 +349,7 @@ pub(crate) struct Core {
     pub(crate) routing: crate::OutputRouting,
     recorder: Option<crate::record::Tap>,
     sampler: crate::sampler::Sampler,
+    sequencer: crate::sequencer::Sequencer,
     frames_rendered: u64,
 }
 
@@ -378,6 +382,7 @@ impl Core {
             routing: crate::OutputRouting::default(),
             recorder: None,
             sampler: Default::default(),
+            sequencer: Default::default(),
             frames_rendered: 0,
         };
         core.publish(0.0);
@@ -419,6 +424,8 @@ impl Core {
                 self.update_rates();
             }
             let rate = self.device_rate;
+            let clock = self.sequencer_clock();
+            let beat_from = clock.and_then(|d| bar_aligned_beat(&self.decks[d]));
             let (voices, preview) = self.voice_buffers.split_at_mut(2 * DECKS);
             for (deck, [l, r]) in self.decks.iter_mut().zip(voices.as_chunks_mut::<2>().0) {
                 deck.render(&mut l[..n], &mut r[..n], rate);
@@ -442,6 +449,9 @@ impl Core {
                 .master
                 .and_then(|m| bpm(&self.decks[m]))
                 .or_else(|| self.decks.iter().find_map(bpm));
+            let beats = beat_from.zip(clock.and_then(|d| bar_aligned_beat(&self.decks[d])));
+            self.sequencer
+                .advance(beats, master_bpm, n, rate, &mut self.sampler);
             self.sampler.render(lp, rp, rate, master_bpm);
             let mut bpms = [None; DECKS + 1];
             for (b, d) in bpms.iter_mut().zip(&self.decks) {
@@ -564,7 +574,14 @@ impl Core {
                     self.discard(Garbage::Track(old));
                 }
             }
-            Control::SamplerPlay { slot, play } => self.sampler.play(slot, play),
+            Control::SamplerPlay { slot, play } => {
+                self.sampler.play(slot, play);
+                if play && self.sampler.slots[slot].pcm.is_some() {
+                    self.sequencer.hit(slot);
+                }
+            }
+            Control::Sequencer(update) => self.sequencer.update(update),
+            Control::SequencerPattern(pattern) => self.sequencer.set_pattern(pattern),
             Control::SamplerSet { slot, volume } => {
                 if let Some((slot, settings)) = slot {
                     self.sampler.slots[slot].settings = settings;
@@ -970,6 +987,15 @@ impl Core {
         })
     }
 
+    /// The deck the sequencer follows: the sync master if it's playing,
+    /// else the first playing deck with a grid.
+    fn sequencer_clock(&self) -> Option<usize> {
+        let ok = |d: &Deck| d.moving() && d.grid.is_some();
+        self.master
+            .filter(|&m| ok(&self.decks[m]))
+            .or_else(|| self.decks.iter().position(ok))
+    }
+
     fn publish(&mut self, at_ms: f64) {
         let snapshot = Snapshot {
             decks: std::array::from_fn(|d| self.deck_snapshot(d)),
@@ -982,6 +1008,7 @@ impl Core {
             mixer: self.mixer.settings,
             levels: self.mixer.levels,
             sampler: self.sampler.snapshot(),
+            sequencer: self.sequencer.snapshot(),
             hot_cue_gate: self.hot_cue_gate,
             smart_cue: self.smart_cue,
             auto_cue: self.auto_cue,
@@ -1077,4 +1104,14 @@ struct SyncTarget {
     track_bpm: f64,
     /// Beats to move forward to be in phase, when phase locking applies.
     phase_error: Option<f64>,
+}
+
+/// The deck's beat counted so that whole multiples of 4 are downbeats.
+fn bar_aligned_beat(d: &Deck) -> Option<f64> {
+    let grid = d.grid.as_ref()?;
+    let beat = grid.beat_at(d.pos);
+    let shift = (grid.bar_beat_at(d.pos) - beat)
+        .round()
+        .rem_euclid(BEATS_PER_BAR);
+    Some(beat + shift)
 }

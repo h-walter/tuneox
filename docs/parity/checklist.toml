@@ -650,7 +650,11 @@ area = "Analysis"
 feature = "Vocal position detection"
 rekordbox = "VocalDetectView, vd_param.pb, PVDI in .2EX"
 priority = "P3"
-commands = ["get_vocal_regions"]
+commands = ["get_vocal_regions", "detect_vocals"]
+ui = ["get_vocal_regions"]
+tests = ["finds_vocals_during_analysis_and_prefers_rekordbox_s", "finds_the_sung_bars_over_drums_and_a_held_synth", "reads_vocal_detection"]
+notes = "rekordbox's PVDI (.2EX) decoded: a 0–4 level per 1024 samples at 22,050 Hz (research/vocal-detection.md); get_vocal_regions uses it (level ≥ 1) when present, else TuneOx's own detector, which analysis runs for tracks without PVDI (pitched frames whose pitch keeps moving, per beat, bar-smoothed; ~85 ms per 7-minute track). Drawn as cyan marks along the top of the deck overview. NOT measured against rekordbox: only 2 of 2,058 rekordbox .2EX files have PVDI and their audio is gone. Baselines from those two (per beat, level ≥ 1): all-vocal F1 0.76 / 0.63, ~50 % agreement. Synthetic test: 56/64 beats, no false positives. Known misses: rap/spoken vocals; synth leads with vibrato count as vocals. No vocal marks on the scrolling detail waveform yet."
+manual = ["Run rekordbox's vocal analysis on ~20 tracks that are in the TuneOx library, then compare get_vocal_regions (rekordbox) with detect_vocals per beat", "Load a vocal track on a deck: cyan vocal marks sit over the sung parts of the overview"]
 
 [[item]]
 id = "A10"
@@ -1135,7 +1139,11 @@ area = "Sampler"
 feature = "Sequencer: record, play, save patterns"
 rekordbox = "MidiSequencerAudioRecorderUnit (Sampler Sequencer save is paid)"
 priority = "P3"
-commands = ["sequencer_record", "sequencer_save"]
+commands = ["sequencer_set", "sequencer_status", "sequencer_save", "sequencer_load", "sequencer_list", "sequencer_delete"]
+ui = ["sequencer_set", "sequencer_save", "sequencer_load", "sequencer_delete"]
+tests = ["sequencer_records_pad_hits_and_plays_them_on_the_master_beat", "sequencer_runs_at_the_master_tempo_without_a_deck", "sequencer_patterns_are_recorded_saved_and_loaded_again", "render_path_does_not_allocate"]
+notes = "In the audio core (fixed-size, no allocation; covered by the render-path allocation test): REC records sampler pad presses quantized (off, 1/32–1/4) on the master deck's bar-aligned beat into a 1/2/4-bar pattern (up to 128 hits) that loops with that deck, or at 120 BPM/master tempo with no deck playing; each hit starts at its exact sample. A hit quantized forward isn't played twice. Per-slot mute and erase, erase all. Patterns save to the library with their slots' tracks (free; paid in rekordbox) and load back. UI: SEQ row under the sampler pads with a step lane. Offline tests: hits land within 0.5 ms of the deck's beats, follow a seek. Not done: per-step editing in the lane, rekordbox's pattern file format."
+manual = ["Load samples on pads, play a deck, REC and tap pads: the pattern loops in time with the deck by ear", "Save a pattern, restart the app, load it back"]
 
 [[item]]
 id = "S03"

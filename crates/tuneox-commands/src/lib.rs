@@ -42,6 +42,7 @@ mod record;
 mod related;
 mod sampler;
 mod saves;
+mod sequencer;
 pub(crate) mod stems;
 mod stick_cues;
 mod stick_home;
@@ -49,6 +50,7 @@ mod stick_manifest;
 mod suggest;
 mod trash;
 mod undo;
+mod vocals;
 mod waveform;
 
 use std::path::PathBuf;
@@ -188,6 +190,11 @@ pub use sampler::{
     SamplerSetInput, SamplerStatus,
 };
 pub use saves::{Save, SaveFailure, Saver};
+pub use sequencer::{
+    PatternSlot, SequencerDelete, SequencerList, SequencerListOutput, SequencerLoad,
+    SequencerPattern, SequencerPatternInput, SequencerSave, SequencerSaveInput, SequencerSet,
+    SequencerSetInput, SequencerStatus, SlotMute,
+};
 pub use stems::{DeckStemSet, SeparateStems, SetStemCue, SetStemCueInput, StemCue, StemsStatus};
 pub use stick_cues::{ImportUsbCues, ImportUsbCuesOutput};
 pub use stick_home::{Home, ImportUsbChanges, ImportUsbLibrary, ImportUsbLibraryOutput};
@@ -201,6 +208,10 @@ pub use trash::{
 };
 pub use undo::{
     Edit, ListEditsInput, ListEditsOutput, ListHistoryOfEdits, Redo, StepInput, StepOutput, Undo,
+};
+pub use vocals::{
+    DetectVocals, DetectVocalsInput, GetVocalRegions, GetVocalRegionsInput, VocalRegion,
+    VocalRegionsOutput,
 };
 pub use waveform::{
     GetPhrases, GetPhrasesInput, GetPhrasesOutput, GetWaveform, GetWaveformInput,
@@ -568,6 +579,14 @@ registry![
     SamplerPlay,
     SamplerSet,
     SamplerStatus,
+    SequencerSet,
+    SequencerStatus,
+    SequencerSave,
+    SequencerLoad,
+    SequencerList,
+    SequencerDelete,
+    GetVocalRegions,
+    DetectVocals,
     AutomixStart,
     AutomixStop,
     MixPointLink,
