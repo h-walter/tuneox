@@ -267,6 +267,10 @@ impl Command for SuggestCues {
                 memory += 1;
                 added += 1;
             }
+            // A deck holding the track shows the new cues too.
+            if let (true, Some(engine)) = (added > 0, ctx.running_engine()) {
+                engine.reset_cues(id, &ctx.library.cues(id)?)?;
+            }
         }
         Ok(SuggestCuesOutput {
             track_id: id,

@@ -85,6 +85,14 @@ pub(crate) fn step_files(
     undo: bool,
 ) -> Result<StepOutput> {
     let mut file_errors = Vec::new();
+    if let (Some(_), Some(engine)) = (&edit, ctx.running_engine()) {
+        // The edit may have changed the cues of a loaded track: show what the library has now.
+        for deck in 1..=4 {
+            if let Some(track) = engine.deck(deck).ok().and_then(|d| d.track_id) {
+                engine.reset_cues(track, &ctx.library.cues(track)?)?;
+            }
+        }
+    }
     if let Some(edit) = &edit {
         let mut writes = ctx.library.file_writes(edit.id)?;
         if undo {

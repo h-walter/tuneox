@@ -443,12 +443,17 @@ mod tests {
         ctx.music_folder = Some(dir.path().join("Music"));
         run(&mut ctx, "add_files", json!({ "paths": [path] }));
         run(&mut ctx, "analyze_tracks", json!({}));
+        let engine = tuneox_audio::Engine::offline(48_000);
+        let mut ctx = ctx.with_engine(engine.clone());
+        run(&mut ctx, "deck_load", json!({ "deck": 1, "track_id": 1 }));
         let out = run(
             &mut ctx,
             "suggest_cues",
             json!({ "track_id": 1, "apply": true }),
         );
         assert_eq!(out["from"], "bass", "{out}");
+        // The deck holding the track shows them at once.
+        assert_eq!(engine.deck(1).unwrap().memory_cues.len(), 4);
         let got: Vec<(String, f64)> = out["suggestions"]
             .as_array()
             .unwrap()
@@ -478,6 +483,11 @@ mod tests {
                 .count(),
             2
         );
+        // Undo takes them off the deck too; redo puts them back.
+        run(&mut ctx, "undo", json!({}));
+        assert_eq!(engine.deck(1).unwrap().memory_cues.len(), 0);
+        run(&mut ctx, "redo", json!({}));
+        assert_eq!(engine.deck(1).unwrap().memory_cues.len(), 4);
         // Again: nothing new to add.
         assert_eq!(
             run(
