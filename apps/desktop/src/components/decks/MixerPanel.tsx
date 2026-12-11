@@ -3,9 +3,10 @@
 // TuneOx's extras (EQ knobs, channel faders, master volume) live behind the
 // "Mixer" toggle.
 
+import { useEffect, useState } from "react";
 import { applyEngineMixer, mixerSet } from "../../decks/actions";
 import { meterFill } from "../../decks/meter";
-import { commands, type BeatFxInput } from "../../decks/commands";
+import { commands, type BeatFxInput, type Recording } from "../../decks/commands";
 import { toast } from "../../decks/toast";
 import { useLevels, useMixer, useTrackData, useDeck } from "../../decks/hooks";
 import type { BeatFx, ColorFx, DeckId, FxChannel } from "../../decks/types";
@@ -265,6 +266,51 @@ function BeatFxPanel() {
 }
 
 /** TuneOx extras beyond the DUAL PLAYER. */
+const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+/** REC: records the master; shows how long while it goes. */
+function RecordButton() {
+  const [recording, setRecording] = useState<Recording | null>(null);
+  const [last, setLast] = useState<Recording | null>(null);
+  useEffect(() => {
+    commands.recordStatus().then(setRecording, () => {});
+  }, []);
+  const going = recording !== null;
+  useEffect(() => {
+    if (!going) return;
+    const timer = setInterval(() => commands.recordStatus().then(setRecording, () => {}), 500);
+    return () => clearInterval(timer);
+  }, [going]);
+  const toggle = async () => {
+    try {
+      if (recording) {
+        const done = await commands.recordStop();
+        setRecording(null);
+        setLast(done);
+        if (done.error) toast(`Recording stopped early: ${done.error}`);
+      } else {
+        setRecording(await commands.recordStart());
+      }
+    } catch (e) {
+      toast(e);
+    }
+  };
+  return (
+    <DeckButton
+      className="rec"
+      active={recording !== null}
+      title={
+        recording
+          ? `Recording the master to ${recording.path} · click to stop`
+          : `Record the master${last ? ` (last: ${last.path}, ${clock(last.seconds)})` : ""}`
+      }
+      onClick={toggle}
+    >
+      {recording ? `● ${clock(recording.seconds)}` : "REC"}
+    </DeckButton>
+  );
+}
+
 export function MixerExtras() {
   const mixer = useMixer();
   const levels = useLevels();
@@ -292,6 +338,7 @@ export function MixerExtras() {
           >
             LIMIT
           </span>
+          <RecordButton />
         </div>
         <div className="phones">
           <Knob

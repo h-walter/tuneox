@@ -1247,6 +1247,10 @@ feature = "Record the master to WAV/AIFF; levels; disk-full handling"
 rekordbox = "rbxfrm::AudioRecorderUnit (notifyOfShortageInStorageCapacity)"
 priority = "P2"
 commands = ["record_start", "record_stop"]
+ui = ["Record the master"]
+tests = ["records_the_master_to_wav_and_aiff_files"]
+notes = "record_start {path?} records the master after the master volume and limiter (what the meters show) to 24-bit stereo WAV, or AIFF for .aif/.aiff, at the device rate; default the next free 'Recording N.wav' in ~/Music/TuneOx/Recordings. The audio thread queues blocks in a 10 s lock-free ring and a writer thread drains it, so a slow disk never stalls the audio; frames lost to a ring overflow are counted. A write error (disk full) stops writing, the file is finished so what's in it plays, and record_stop reports why; a file stops at 4 GB (about 4 h). Quitting while recording finishes the file. record_status gives the length so far. In the app: REC by the master meters, showing the time. Not yet: a free-space warning before the disk fills."
+manual = ["Press REC, play a mix for a minute, press it again: the file in Music/TuneOx/Recordings plays back as heard"]
 
 [[item]]
 id = "Q02"

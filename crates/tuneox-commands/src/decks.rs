@@ -2462,7 +2462,7 @@ mod tests {
         }
         // Every deck, mixer, preview and player command runs on the player.
         for info in &catalog {
-            let player = ["deck_", "mixer_", "player_", "preview_", "fx_"]
+            let player = ["deck_", "mixer_", "player_", "preview_", "fx_", "record_"]
                 .iter()
                 .any(|prefix| info.name.starts_with(prefix));
             assert_eq!(info.player, player, "{}", info.name);

@@ -33,6 +33,7 @@ mod player_settings;
 mod playlist_files;
 mod playlists;
 mod quality;
+mod record;
 mod related;
 mod saves;
 mod stick_cues;
@@ -154,6 +155,7 @@ pub use quality::{
     DismissTrackIssuesInput, DismissedIssue, FileQuality, ListTrackIssues, ListTrackIssuesOutput,
     Quality, TrackQuality,
 };
+pub use record::{RecordStart, RecordStartInput, RecordStatus, RecordStop};
 pub use related::{RelatedTracks, SaveRelatedTracksRule};
 pub use saves::{Save, SaveFailure, Saver};
 pub use stick_cues::{ImportUsbCues, ImportUsbCuesOutput};
@@ -497,6 +499,9 @@ registry![
     ListAudioDevices,
     SetAudioDevice,
     SetOutputRouting,
+    RecordStart,
+    RecordStop,
+    RecordStatus,
     RelatedTracks,
     SaveRelatedTracksRule,
     ListMissingFiles,

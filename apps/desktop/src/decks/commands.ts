@@ -66,6 +66,9 @@ export interface GridEdit {
 export const commands = {
   fxSet: (input: BeatFxInput) => run<MixerState>("fx_set", input),
   fxEnable: (on: boolean) => run<MixerState>("fx_enable", { on }),
+  recordStart: () => run<Recording>("record_start", {}),
+  recordStop: () => run<Recording>("record_stop"),
+  recordStatus: () => run<Recording | null>("record_status"),
   fxRelease: (deck: DeckId, fx: "vinyl_brake" | "backspin" | "echo_out") => run<DeckState>("fx_release", { deck, fx }),
   load: (d: DeckId, trackId: number) => run<DeckState>("deck_load", { deck: d, track_id: trackId }),
   play: deck("deck_play"),
@@ -145,6 +148,14 @@ export interface Levels {
   channels: [number, number];
   master: [number, number];
   limiter_db: number;
+}
+
+/** A recording of the master, finished or going. */
+export interface Recording {
+  path: string;
+  seconds: number;
+  dropped_frames: number;
+  error: string | null;
 }
 
 /** Beat FX settings to change; left out, a setting stays. */

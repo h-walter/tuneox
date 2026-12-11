@@ -37,6 +37,7 @@ mod output;
 mod pcm;
 mod preview;
 mod quality;
+mod record;
 mod state;
 mod tempo;
 
@@ -59,6 +60,7 @@ pub use mixer::Levels;
 pub use mixer::{AUTO_GAIN_MAX_DB, AUTO_GAIN_MIN_DB, EQ_KILL_DB, EQ_MAX_DB};
 pub use output::{MixerMode, OutputChoice, OutputDevice, OutputRouting, output_devices};
 pub use quality::{Bandwidth, bandwidth};
+pub use record::Recording;
 pub use state::{
     BendDirection, ChannelState, DeckEvent, DeckState, EngineEvent, HotCueState, LoopState,
     MemoryCueState, MixerState, OutputInfo, PlayerStatus, PreviewEvent, PreviewState, SyncMode,

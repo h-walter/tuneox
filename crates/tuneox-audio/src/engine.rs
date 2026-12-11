@@ -110,6 +110,7 @@ struct Inner {
     shared: Arc<Shared>,
     threads: Mutex<Vec<JoinHandle<()>>>,
     output: Option<Mutex<mpsc::Sender<OutputMessage>>>,
+    recording: Mutex<Option<crate::record::Writer>>,
 }
 
 pub(crate) enum Clock {
@@ -498,6 +499,7 @@ impl Engine {
                 shared,
                 threads: Mutex::new(vec![output_thread, events]),
                 output: Some(Mutex::new(output)),
+                recording: Mutex::new(None),
             }),
         })
     }
@@ -511,6 +513,7 @@ impl Engine {
                 shared: Shared::new(sample_rate, Clock::Virtual),
                 threads: Mutex::new(Vec::new()),
                 output: None,
+                recording: Mutex::new(None),
             }),
         }
     }
@@ -557,6 +560,37 @@ impl Engine {
     }
 
     /// The output sample rate.
+    /// Starts recording the master to `path` (24-bit; AIFF for `.aif`/`.aiff`,
+    /// else WAV).
+    pub fn record_start(&self, path: &std::path::Path) -> Result<crate::Recording> {
+        let mut recording = lock(&self.inner.recording);
+        if let Some(writer) = recording.as_ref() {
+            return Err(Error::InvalidInput(format!(
+                "already recording to {}",
+                writer.status().path
+            )));
+        }
+        let (tap, writer) = crate::record::start(path, self.sample_rate())?;
+        self.send(Control::Record(Some(tap)))?;
+        let status = writer.status();
+        *recording = Some(writer);
+        Ok(status)
+    }
+
+    /// Stops recording and finishes the file.
+    pub fn record_stop(&self) -> Result<crate::Recording> {
+        let writer = lock(&self.inner.recording)
+            .take()
+            .ok_or_else(|| Error::InvalidInput("not recording".into()))?;
+        self.send(Control::Record(None))?;
+        Ok(writer.finish(false))
+    }
+
+    /// The recording in progress, if any.
+    pub fn recording(&self) -> Option<crate::Recording> {
+        lock(&self.inner.recording).as_ref().map(|w| w.status())
+    }
+
     pub fn sample_rate(&self) -> u32 {
         self.inner.shared.device_rate.load(Ordering::Relaxed)
     }
@@ -1414,6 +1448,10 @@ pub struct MixerSettingsUpdate {
 
 impl Drop for Inner {
     fn drop(&mut self) {
+        // A recording still going is finished, so the file plays.
+        if let Some(writer) = lock(&self.recording).take() {
+            writer.finish(true);
+        }
         self.shared.shutdown.store(true, Ordering::Relaxed);
         if let Some(output) = &self.output {
             let _ = lock(output).send(OutputMessage::Stop);

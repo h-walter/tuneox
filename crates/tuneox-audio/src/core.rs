@@ -53,6 +53,8 @@ pub(crate) enum Control {
     Play(usize),
     Pause(usize),
     Routing(crate::OutputRouting),
+    /// Starts (Some) or stops recording the master.
+    Record(Option<crate::record::Tap>),
     Release {
         deck: usize,
         kind: crate::ReleaseFx,
@@ -286,6 +288,7 @@ pub(crate) struct Core {
     deck_block: Box<[f32]>,
     /// Where each signal goes on the device.
     pub(crate) routing: crate::OutputRouting,
+    recorder: Option<crate::record::Tap>,
     frames_rendered: u64,
 }
 
@@ -314,6 +317,7 @@ impl Core {
             cue_block: vec![0.0; MAX_BLOCK * 2].into_boxed_slice(),
             deck_block: vec![0.0; MAX_BLOCK * 4].into_boxed_slice(),
             routing: crate::OutputRouting::default(),
+            recorder: None,
             frames_rendered: 0,
         };
         core.publish(0.0);
@@ -390,6 +394,9 @@ impl Core {
             start += n;
         }
         self.frames_rendered += frames as u64;
+        if let Some(tap) = &mut self.recorder {
+            tap.push(&self.block[..2 * frames]);
+        }
         &self.block[..2 * frames]
     }
 
@@ -464,6 +471,8 @@ impl Core {
             }
             Control::Pause(deck) => self.decks[deck].pause(),
             Control::Routing(routing) => self.routing = routing,
+            // The old tap only lets go of the ring; the writer frees it.
+            Control::Record(tap) => self.recorder = tap,
             Control::Release { deck, kind, beats } => {
                 let d = &mut self.decks[deck];
                 let bpm = d.original_bpm().filter(|b| *b > 0.0).unwrap_or(120.0) * d.nominal_rate;

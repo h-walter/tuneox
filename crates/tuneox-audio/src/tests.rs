@@ -279,20 +279,6 @@ fn write_wav(path: &Path, sample_rate: u32, samples: &[f32]) {
     std::fs::write(path, file).unwrap();
 }
 
-/// 80-bit IEEE extended, as AIFF stores its sample rate.
-fn extended(value: u32) -> [u8; 10] {
-    let mut mantissa = value as u64;
-    let mut exponent: u16 = 16383 + 63;
-    while mantissa & (1 << 63) == 0 {
-        mantissa <<= 1;
-        exponent -= 1;
-    }
-    let mut out = [0u8; 10];
-    out[..2].copy_from_slice(&exponent.to_be_bytes());
-    out[2..].copy_from_slice(&mantissa.to_be_bytes());
-    out
-}
-
 fn write_aiff(path: &Path, sample_rate: u32, samples: &[f32]) {
     let data: Vec<u8> = samples
         .iter()
@@ -303,7 +289,7 @@ fn write_aiff(path: &Path, sample_rate: u32, samples: &[f32]) {
     comm.extend_from_slice(&2i16.to_be_bytes());
     comm.extend_from_slice(&frames.to_be_bytes());
     comm.extend_from_slice(&16i16.to_be_bytes());
-    comm.extend_from_slice(&extended(sample_rate));
+    comm.extend_from_slice(&crate::record::extended(sample_rate));
     let mut body = Vec::new();
     body.extend_from_slice(b"AIFF");
     body.extend_from_slice(b"COMM");
@@ -2852,4 +2838,63 @@ fn routing_sends_master_phones_booth_and_decks_to_their_outputs() {
     assert_eq!(four, [0.5, 0.6, 0.7, 0.8]);
     route(&mut two, &b, &ext);
     assert_eq!(two, [0.5, 0.6]);
+}
+
+// Recording --------------------------------------------------------------------
+
+#[test]
+fn records_the_master_to_wav_and_aiff_files() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["set.wav", "set.aiff"] {
+        let engine = Engine::offline(RATE);
+        deck_one_only(&engine);
+        click_deck(&engine, 1, 120.0, 0.0, vec![]);
+        engine.play(1).unwrap();
+        let path = dir.path().join("Recordings").join(name);
+        engine.record_start(&path).unwrap();
+        assert!(
+            engine.record_start(&path).is_err(),
+            "one recording at a time"
+        );
+        let heard = render(&engine, 2.0);
+        assert!(engine.recording().is_some());
+        let done = engine.record_stop().unwrap();
+        assert_eq!(done.error, None);
+        assert_eq!(done.dropped_frames, 0);
+        assert!((done.seconds - 2.0).abs() < 1e-3, "{}", done.seconds);
+        // It holds what was heard, to 24-bit precision…
+        let bytes = std::fs::read(&path).unwrap();
+        let aiff = name.ends_with(".aiff");
+        let data = &bytes[if aiff { 54 } else { 44 }..];
+        assert_eq!(data.len(), heard.len() * 3);
+        let back: Vec<f32> = data
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|b| {
+                let b = if aiff {
+                    [b[2], b[1], b[0]]
+                } else {
+                    [b[0], b[1], b[2]]
+                };
+                (i32::from_le_bytes([0, b[0], b[1], b[2]]) >> 8) as f32 / 8_388_607.0
+            })
+            .collect();
+        let worst = back
+            .iter()
+            .zip(&heard)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0f32, f32::max);
+        assert!(worst < 1e-5, "{name}: off by {worst}");
+        assert!(heard.iter().any(|x| x.abs() > 0.1), "something was playing");
+        assert!(engine.record_stop().is_err(), "not recording now");
+        // …and loads like any other file.
+        let player = Engine::offline(RATE);
+        player.load(1, file(&path)).unwrap();
+        let state = player
+            .wait_until_loaded(1, Duration::from_secs(10))
+            .unwrap();
+        assert_eq!(state.error, None, "{name}");
+        assert_eq!(state.duration_us, 2_000_000, "{name}");
+    }
 }
