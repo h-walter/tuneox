@@ -1503,7 +1503,12 @@ area = "Network"
 feature = "PRO DJ LINK: LINK EXPORT (players browse the computer library over Ethernet)"
 rekordbox = "LINK EXPORT; 7.2.20 security changes"
 priority = "P3"
-commands = ["link_export_start"]
+commands = ["link_export_start", "link_export_stop", "link_export_status"]
+ui = ["link_export_start", "link_export_stop", "link_export_status"]
+tests = ["messages_encode_as_players_expect", "players_browse_the_library", "players_get_metadata_cues_grid_and_waveforms", "players_read_audio_over_nfs", "keep_alives_and_media_answers", "commands_report_status_without_touching_the_network"]
+bun_tests = ["link export lists devices by role and number"]
+notes = "crates/tuneox-commands/src/link_export: keep-alives on UDP 50000 as a computer (device 0x11+, type 4, name TuneOx) and the devices seen; media answers on 50002; port discovery on TCP 12523; dbserver with root menu, playlist tree and tracks, genre/artist/album/key/BPM lists with drill-down, search, metadata, track info (path), artwork (embedded, 80/240 px), beat grid, classic and extended cue lists (colours, comments), waveform preview/detail and ANLZ tag sections (from rekordbox's ANLZ files, else ones built by the USB export's writer); portmapper + mount v1 + NFSv2 NULL/GETATTR/LOOKUP/READ over UDP serving only library tracks under /TuneOx/<id>.<ext>, read-only, bound to the chosen interface. Tests run everything on loopback with a client written in the test (port discovery, session, root menu, playlists, categories, search, metadata, cue lists, grid, waveforms, NFS mount/lookup/read, path escape refused). Not done: history/rating/colour/year menus, sort orders, key-distance step. Unknown until tried on hardware: exact 4001/4f02 framing players expect, mount path CDJs use, and whether firmware updated after rekordbox 7.2.20 refuses a computer without its new (unpublished) protection; see research/pro-dj-link.md. Port 111 must be free (status warns otherwise)."
+manual = ["CDJ-3000 on Ethernet with TuneOx's LINK EXPORT on: TuneOx appears as a computer and the player shows in TuneOx's list", "Browse PLAYLIST, ARTIST, KEY, BPM and SEARCH from the player", "Load and play a track: audio, hot cues (colours, comments), memory cues, beat grid and colour waveform shown", "Same on an XDJ (e.g. XDJ-XZ/RX3) and an older NXS2 player", "With player firmware released after Nov 2026: does it still load from TuneOx?"]
 
 [[item]]
 id = "N02"

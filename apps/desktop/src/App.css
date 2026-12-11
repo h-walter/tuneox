@@ -814,6 +814,29 @@ button {
   padding-right: 8px;
 }
 
+.link-export label.tree-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.link-export select {
+  max-width: 110px;
+  font-size: 11px;
+}
+
+.link-players {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 11.5px;
+}
+
+.link-warning {
+  font-size: 11px;
+}
+
 .device-row:hover {
   background: var(--panel-raised);
 }

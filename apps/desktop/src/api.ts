@@ -463,6 +463,31 @@ export const api = {
     }),
 };
 
+/** A device on the PRO DJ LINK network (`link_export_status`). */
+export interface LinkPlayer {
+  number: number;
+  name: string;
+  ip: string;
+  kind: "player" | "mixer" | "computer" | "other";
+}
+
+export interface LinkExportStatus {
+  running: boolean;
+  interface: string | null;
+  ip: string | null;
+  device_number: number | null;
+  players: LinkPlayer[];
+  interfaces: { name: string; ip: string }[];
+  warnings: string[];
+}
+
+export const linkExport = {
+  start: (iface: string | null) =>
+    run<LinkExportStatus>("link_export_start", iface ? { interface: iface } : {}),
+  stop: () => run<LinkExportStatus>("link_export_stop"),
+  status: () => run<LinkExportStatus>("link_export_status"),
+};
+
 export function onProgress(
   handler: (progress: Progress) => void,
 ): Promise<UnlistenFn> {

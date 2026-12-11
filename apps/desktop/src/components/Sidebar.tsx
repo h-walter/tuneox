@@ -3,6 +3,7 @@ import { automixStore } from "../decks/automix";
 import { samplerStore } from "../decks/sampler";
 import type { Device, HistorySession, MyTag, Playlist, UsbLibrary, UsbPlaylist } from "../api";
 import { clickSelection } from "../model";
+import { LinkExport } from "./LinkExport";
 import { ContextMenu, Dialog, type MenuItem } from "./decks/Overlays";
 
 export type View =
@@ -494,6 +495,7 @@ export function Sidebar({
               })}
             </ul>
           ))}
+        {!closedSections.has("devices") && <LinkExport />}
       </div>
       {/* Always in the same place, however long the tree gets. */}
       <div className="sidebar-pinned">
