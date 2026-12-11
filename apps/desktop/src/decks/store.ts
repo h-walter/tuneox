@@ -75,7 +75,7 @@ export class DeckStore {
     if (sentAtMs !== undefined) this.clock.observeEvent(sentAtMs, now);
     else this.clock.observeState(state.at_ms, now);
     const i = state.deck - 1;
-    if (i !== 0 && i !== 1) return;
+    if (!(i in this.auth)) return;
     if (state.at_ms < this.auth[i].at_ms) return;
     this.auth[i] = state;
     this.recompute(i);
