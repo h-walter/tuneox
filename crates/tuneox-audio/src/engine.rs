@@ -139,6 +139,23 @@ struct CueMeta {
     comment: Option<String>,
 }
 
+/// A sample for a sampler slot.
+pub struct SamplerRequest {
+    pub track_id: Option<TrackId>,
+    pub source: Source,
+    /// The sample's BPM, for sync.
+    pub bpm: Option<f64>,
+    pub duration_secs: Option<f64>,
+}
+
+#[derive(Default)]
+struct SlotMeta {
+    track_id: Option<TrackId>,
+    path: Option<PathBuf>,
+    bpm: Option<f64>,
+    pcm: Option<Arc<TrackPcm>>,
+}
+
 #[derive(Default)]
 pub(crate) struct PreviewMeta {
     pub load_id: u64,
@@ -157,6 +174,7 @@ pub(crate) struct Shared {
     garbage: Mutex<rtrb::Consumer<Garbage>>,
     decks: Mutex<[DeckMeta; 2]>,
     pub preview: Mutex<PreviewMeta>,
+    sampler: Mutex<[SlotMeta; crate::SAMPLER_SLOTS]>,
     pub clock: Clock,
     pub output_info: Mutex<Option<OutputInfo>>,
     /// Output latency the device last reported, in microseconds.
@@ -191,6 +209,7 @@ impl Shared {
             garbage: Mutex::new(garbage_rx),
             decks: Mutex::new(Default::default()),
             preview: Mutex::new(PreviewMeta::default()),
+            sampler: Mutex::new(Default::default()),
             clock,
             output_info: Mutex::new(None),
             latency_us: AtomicU64::new(0),
@@ -584,6 +603,110 @@ impl Engine {
             .ok_or_else(|| Error::InvalidInput("not recording".into()))?;
         self.send(Control::Record(None))?;
         Ok(writer.finish(false))
+    }
+
+    fn slot_index(slot: u8) -> Result<usize> {
+        match slot {
+            1..=16 => Ok(slot as usize - 1),
+            _ => Err(Error::InvalidInput(format!(
+                "sampler slots are 1–16, not {slot}"
+            ))),
+        }
+    }
+
+    /// Loads a sample into a slot (stopping it), or empties it with `None`.
+    pub fn sampler_load(
+        &self,
+        slot: u8,
+        request: Option<SamplerRequest>,
+    ) -> Result<crate::SamplerState> {
+        let index = Self::slot_index(slot)?;
+        let shared = &self.inner.shared;
+        let (pcm, bpm) = {
+            let decks = lock(&shared.decks);
+            let mut slots = lock(&shared.sampler);
+            let meta = &mut slots[index];
+            *meta = SlotMeta::default();
+            if let Some(request) = request {
+                let path = match &request.source {
+                    Source::File(path) => Some(path.clone()),
+                    Source::Samples { .. } => None,
+                };
+                let pcm = already_decoded(path.as_deref(), decks.iter().map(|d| (&d.path, &d.pcm)))
+                    .unwrap_or_else(|| decode_source(&request.source, request.duration_secs));
+                *meta = SlotMeta {
+                    track_id: request.track_id,
+                    path,
+                    bpm: request.bpm,
+                    pcm: Some(pcm),
+                };
+            }
+            (meta.pcm.clone(), meta.bpm)
+        };
+        self.send(Control::SamplerLoad {
+            slot: index,
+            pcm,
+            bpm,
+        })?;
+        Ok(self.sampler())
+    }
+
+    /// Plays a slot from the top (retriggering it if it's playing), or stops it.
+    pub fn sampler_play(&self, slot: u8, play: bool) -> Result<crate::SamplerState> {
+        let slot = Self::slot_index(slot)?;
+        self.send(Control::SamplerPlay { slot, play })?;
+        Ok(self.sampler())
+    }
+
+    /// Changes a slot's mode, gain or sync, and/or the sampler volume.
+    pub fn sampler_set(
+        &self,
+        slot: Option<u8>,
+        mode: Option<crate::SamplerMode>,
+        gain: Option<f32>,
+        sync: Option<bool>,
+        volume: Option<f32>,
+    ) -> Result<crate::SamplerState> {
+        if gain.into_iter().chain(volume).any(|v| !v.is_finite()) {
+            return Err(Error::InvalidInput("sampler levels must be numbers".into()));
+        }
+        let slot = match slot {
+            Some(slot) => {
+                let index = Self::slot_index(slot)?;
+                let mut settings = self.inner.shared.snapshot().sampler.slots[index].0;
+                settings.mode = mode.unwrap_or(settings.mode);
+                settings.gain = gain.map_or(settings.gain, |g| g.clamp(0.0, 1.0));
+                settings.sync = sync.unwrap_or(settings.sync);
+                Some((index, settings))
+            }
+            None if mode.is_some() || gain.is_some() || sync.is_some() => {
+                return Err(Error::InvalidInput("say which slot (1–16)".into()));
+            }
+            None => None,
+        };
+        self.send(Control::SamplerSet { slot, volume })?;
+        Ok(self.sampler())
+    }
+
+    pub fn sampler(&self) -> crate::SamplerState {
+        let snapshot = self.inner.shared.snapshot().sampler;
+        let slots = lock(&self.inner.shared.sampler);
+        crate::SamplerState {
+            volume: snapshot.volume,
+            slots: slots
+                .iter()
+                .enumerate()
+                .filter(|(_, m)| m.pcm.is_some())
+                .map(|(i, m)| crate::SamplerSlotState {
+                    slot: i as u8 + 1,
+                    track_id: m.track_id,
+                    path: m.path.as_ref().map(|p| p.display().to_string()),
+                    bpm: m.bpm,
+                    settings: snapshot.slots[i].0,
+                    playing: snapshot.slots[i].1,
+                })
+                .collect(),
+        }
     }
 
     /// The recording in progress, if any.

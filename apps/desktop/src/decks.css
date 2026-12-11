@@ -1310,3 +1310,49 @@ body.dragging-track * {
   font-weight: 600;
   cursor: pointer;
 }
+
+.sampler {
+  border-top: 1px solid var(--d-line);
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sampler-head,
+.sampler-slot {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sampler-pads {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 3px;
+}
+
+.sampler .pad {
+  height: 26px;
+  font-size: 9px;
+  overflow: hidden;
+  white-space: nowrap;
+  background: #1a1a1a;
+  color: #777;
+  border: 1px solid var(--d-line);
+  border-radius: 3px;
+}
+
+.sampler .pad.loaded {
+  color: #ddd;
+  background: #26303a;
+}
+
+.sampler .pad.playing {
+  background: #2f7fd0;
+  color: #fff;
+}
+
+.sampler .pad.selected {
+  outline: 1px solid #aaa;
+}

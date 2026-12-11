@@ -53,6 +53,19 @@ pub(crate) enum Control {
     Play(usize),
     Pause(usize),
     Routing(crate::OutputRouting),
+    SamplerLoad {
+        slot: usize,
+        pcm: Option<Arc<TrackPcm>>,
+        bpm: Option<f64>,
+    },
+    SamplerPlay {
+        slot: usize,
+        play: bool,
+    },
+    SamplerSet {
+        slot: Option<(usize, crate::SlotSettings)>,
+        volume: Option<f32>,
+    },
     /// Starts (Some) or stops recording the master.
     Record(Option<crate::record::Tap>),
     Release {
@@ -253,6 +266,7 @@ pub(crate) struct Snapshot {
     pub preview: PreviewSnapshot,
     pub mixer: MixerSettings,
     pub levels: crate::mixer::Levels,
+    pub sampler: crate::sampler::SamplerSnapshot,
     pub hot_cue_gate: bool,
     pub smart_cue: bool,
     pub quantize_beats: f64,
@@ -289,6 +303,7 @@ pub(crate) struct Core {
     /// Where each signal goes on the device.
     pub(crate) routing: crate::OutputRouting,
     recorder: Option<crate::record::Tap>,
+    sampler: crate::sampler::Sampler,
     frames_rendered: u64,
 }
 
@@ -318,6 +333,7 @@ impl Core {
             deck_block: vec![0.0; MAX_BLOCK * 4].into_boxed_slice(),
             routing: crate::OutputRouting::default(),
             recorder: None,
+            sampler: Default::default(),
             frames_rendered: 0,
         };
         core.publish(0.0);
@@ -373,17 +389,17 @@ impl Core {
                 let d = &mut self.deck_block[4 * (start + i)..4 * (start + i + 1)];
                 d.copy_from_slice(&[l0[i], r0[i], l1[i], r1[i]]);
             }
+            // The sync master's tempo, else the first deck that has one.
+            let master_bpm = self
+                .master
+                .and_then(|m| bpm(&self.decks[m]))
+                .or_else(|| bpm(&self.decks[0]))
+                .or_else(|| bpm(&self.decks[1]));
+            self.sampler
+                .render(&mut lp[..n], &mut rp[..n], rate, master_bpm);
             self.mixer.process(
                 [(&l0[..n], &r0[..n]), (&l1[..n], &r1[..n])],
-                [
-                    bpm(&self.decks[0]),
-                    bpm(&self.decks[1]),
-                    // The sync master's tempo, else the first deck that has one.
-                    self.master
-                        .and_then(|m| bpm(&self.decks[m]))
-                        .or_else(|| bpm(&self.decks[0]))
-                        .or_else(|| bpm(&self.decks[1])),
-                ],
+                [bpm(&self.decks[0]), bpm(&self.decks[1]), master_bpm],
                 (&lp[..n], &rp[..n]),
                 &mut self.block[2 * start..2 * (start + n)],
             );
@@ -471,6 +487,23 @@ impl Core {
             }
             Control::Pause(deck) => self.decks[deck].pause(),
             Control::Routing(routing) => self.routing = routing,
+            Control::SamplerLoad { slot, pcm, bpm } => {
+                let s = &mut self.sampler.slots[slot];
+                s.playing = false;
+                s.bpm = bpm;
+                if let Some(old) = std::mem::replace(&mut s.pcm, pcm) {
+                    self.discard(Garbage::Track(old));
+                }
+            }
+            Control::SamplerPlay { slot, play } => self.sampler.play(slot, play),
+            Control::SamplerSet { slot, volume } => {
+                if let Some((slot, settings)) = slot {
+                    self.sampler.slots[slot].settings = settings;
+                }
+                if let Some(volume) = volume {
+                    self.sampler.volume = volume.clamp(0.0, 1.0);
+                }
+            }
             // The old tap only lets go of the ring; the writer frees it.
             Control::Record(tap) => self.recorder = tap,
             Control::Release { deck, kind, beats } => {
@@ -861,6 +894,7 @@ impl Core {
             },
             mixer: self.mixer.settings,
             levels: self.mixer.levels,
+            sampler: self.sampler.snapshot(),
             hot_cue_gate: self.hot_cue_gate,
             smart_cue: self.smart_cue,
             quantize_beats: self.decks[0].quantize_beats,

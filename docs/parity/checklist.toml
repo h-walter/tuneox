@@ -1071,6 +1071,10 @@ feature = "Sampler: 16+ slots, banks, one-shot/loop, gain, sync, sampler playlis
 rekordbox = "Sampler; djmdSampler; updateSamplerGain"
 priority = "P2"
 commands = ["sampler_load", "sampler_play", "sampler_set"]
+ui = ["Sampler pad mode", "Sync the pad to the master tempo"]
+tests = ["sampler_slots_play_one_shot_loop_gain_and_sync", "sampler_slots_fill_from_playlists_and_come_back_at_launch"]
+notes = "16 slots (two banks of 8 in the app), mixed into the master bus before the master volume (so they're recorded and limited). sampler_load {slot, track_id | playlist_id} loads a track, or fills slots from `slot` on with a playlist's tracks (a sampler playlist); sampler_play {slot, play|stop} starts from the top (retriggers) or stops with a 128-sample fade; sampler_set {slot?, mode one_shot|loop, gain 0–1, sync, volume}; sampler_status. Sync plays at master BPM ÷ the track's BPM (by speed: the pitch follows). Slots and settings are saved in settings.json (`sampler`) and loaded again when the player starts. In the app: a SAMPLER strip under the mixer extras: drop a track on a pad, click to play, mode/gain/sync/✕ for the selected pad. Not yet: per-pad key lock, pads quantized to the beat, rekordbox's own sampler banks import."
+manual = ["Drop a short sample on pad 1 and a loop on pad 2 (set LOOP, SYNC): pad 1 plays once per click, pad 2 loops in time with the playing deck until clicked again"]
 
 [[item]]
 id = "S02"

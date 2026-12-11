@@ -2898,3 +2898,99 @@ fn records_the_master_to_wav_and_aiff_files() {
         assert_eq!(state.duration_us, 2_000_000, "{name}");
     }
 }
+
+// Sampler ----------------------------------------------------------------------
+
+fn sample(seconds: f64, bpm: Option<f64>) -> crate::SamplerRequest {
+    crate::SamplerRequest {
+        track_id: None,
+        source: Source::Samples {
+            sample_rate: RATE,
+            channels: 2,
+            samples: tones(RATE, seconds, &[(440.0, 0.5)]),
+        },
+        bpm,
+        duration_secs: None,
+    }
+}
+
+/// Seconds into `out` the last sound is heard.
+fn last_sound(out: &[f32]) -> f64 {
+    let i = left(out)
+        .iter()
+        .rposition(|x| x.abs() > 1e-3)
+        .map_or(0, |i| i + 1);
+    i as f64 / RATE as f64
+}
+
+#[test]
+fn sampler_slots_play_one_shot_loop_gain_and_sync() {
+    use crate::SamplerMode;
+    let engine = Engine::offline(RATE);
+    let state = engine
+        .sampler_load(1, Some(sample(0.25, Some(60.0))))
+        .unwrap();
+    assert_eq!(state.slots.len(), 1);
+    assert_eq!(state.slots[0].slot, 1);
+    assert!(engine.sampler_load(17, None).is_err());
+
+    // One-shot: plays its 0.25 s once.
+    engine.sampler_play(1, true).unwrap();
+    let out = render(&engine, 0.6);
+    assert!(
+        (last_sound(&out) - 0.25).abs() < 0.01,
+        "{}",
+        last_sound(&out)
+    );
+    assert!(!engine.sampler().slots[0].playing, "done");
+
+    // Loop: still going a second later, until stopped.
+    engine
+        .sampler_set(Some(1), Some(SamplerMode::Loop), None, None, None)
+        .unwrap();
+    engine.sampler_play(1, true).unwrap();
+    let out = render(&engine, 1.0);
+    assert!(last_sound(&out) > 0.99);
+    engine.sampler_play(1, false).unwrap();
+    let out = render(&engine, 0.2);
+    assert!(last_sound(&out) < 0.01, "stopped with a short fade");
+
+    // Gain 0 is silent; the sampler volume scales every slot.
+    engine
+        .sampler_set(Some(1), Some(SamplerMode::OneShot), Some(0.0), None, None)
+        .unwrap();
+    engine.sampler_play(1, true).unwrap();
+    assert_eq!(last_sound(&render(&engine, 0.3)), 0.0);
+    engine
+        .sampler_set(Some(1), None, Some(1.0), None, Some(0.5))
+        .unwrap();
+    engine.sampler_play(1, true).unwrap();
+    let peak = left(&render(&engine, 0.2))
+        .iter()
+        .fold(0f32, |m, x| m.max(x.abs()));
+    assert!((peak - 0.25).abs() < 0.01, "0.5 × 0.5: {peak}");
+
+    // Sync: a 60 BPM sample with a 120 BPM deck plays twice as fast.
+    click_deck(&engine, 2, 120.0, 0.0, vec![]);
+    engine
+        .set_mixer(MixerSettingsUpdate {
+            deck: Some(2),
+            volume: Some(0.0),
+            ..Default::default()
+        })
+        .unwrap();
+    engine
+        .sampler_set(Some(1), None, None, Some(true), Some(1.0))
+        .unwrap();
+    render(&engine, 0.3);
+    engine.sampler_play(1, true).unwrap();
+    let out = render(&engine, 0.5);
+    assert!(
+        (last_sound(&out) - 0.125).abs() < 0.01,
+        "{}",
+        last_sound(&out)
+    );
+
+    // Emptied.
+    assert!(engine.sampler_load(1, None).unwrap().slots.is_empty());
+}

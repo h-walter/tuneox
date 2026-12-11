@@ -127,7 +127,7 @@ pub(crate) fn track_gain_db(
 }
 
 /// A library track and its audio file.
-fn track_file(ctx: &Context, id: TrackId) -> Result<(TrackInfo, PathBuf)> {
+pub(crate) fn track_file(ctx: &Context, id: TrackId) -> Result<(TrackInfo, PathBuf)> {
     let track = ctx
         .library
         .track(id)?
@@ -2447,6 +2447,70 @@ mod tests {
     }
 
     #[test]
+    fn sampler_slots_fill_from_playlists_and_come_back_at_launch() {
+        let mut f = fixture();
+        let (track, no_grid) = (f.track, f.no_grid);
+        let ctx = &mut f.ctx;
+        let state = run(ctx, "sampler_load", json!({ "slot": 3, "track_id": track }));
+        assert_eq!(state["slots"][0]["slot"], 3);
+        assert_eq!(state["slots"][0]["bpm"], 120.0);
+        run(
+            ctx,
+            "sampler_set",
+            json!({ "slot": 3, "mode": "loop", "gain": 0.5, "sync": true, "volume": 0.6 }),
+        );
+        let state = run(ctx, "sampler_play", json!({ "slot": 3, "action": "play" }));
+        assert_eq!(state["slots"][0]["playing"], true);
+        render(&f.engine, 0.1);
+        let ctx = &mut f.ctx;
+        run(ctx, "sampler_play", json!({ "slot": 3, "action": "stop" }));
+
+        // A sampler playlist fills slots 9 and 10.
+        let list = run(ctx, "create_playlist", json!({ "name": "Samples" }));
+        let id = list["id"].as_i64().unwrap();
+        run(
+            ctx,
+            "add_to_playlist",
+            json!({ "id": id, "track_ids": [no_grid, track] }),
+        );
+        let state = run(ctx, "sampler_load", json!({ "slot": 9, "playlist_id": id }));
+        let slots: Vec<_> = state["slots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| (s["slot"].clone(), s["track_id"].clone()))
+            .collect();
+        assert_eq!(
+            slots,
+            [
+                (json!(3), json!(track)),
+                (json!(9), json!(no_grid)),
+                (json!(10), json!(track))
+            ]
+        );
+        run(ctx, "sampler_load", json!({ "slot": 10 }));
+
+        // The next launch loads them again, settings and all.
+        let engine = Engine::offline(RATE);
+        let next = Context::new(
+            Library::open(&f.library_path).unwrap(),
+            Some(f.library_path.clone()),
+        );
+        crate::sampler::restore(&next, &engine);
+        let state = engine.sampler();
+        assert_eq!(state.volume, 0.6);
+        assert_eq!(
+            state.slots.iter().map(|s| s.slot).collect::<Vec<_>>(),
+            [3, 9]
+        );
+        let three = &state.slots[0].settings;
+        assert_eq!(
+            (three.mode, three.gain, three.sync),
+            (tuneox_audio::SamplerMode::Loop, 0.5, true)
+        );
+    }
+
+    #[test]
     fn deck_commands_are_playback_commands() {
         let catalog = catalog();
         let effect = |name: &str| catalog.iter().find(|c| c.name == name).unwrap().effect;
@@ -2462,9 +2526,11 @@ mod tests {
         }
         // Every deck, mixer, preview and player command runs on the player.
         for info in &catalog {
-            let player = ["deck_", "mixer_", "player_", "preview_", "fx_", "record_"]
-                .iter()
-                .any(|prefix| info.name.starts_with(prefix));
+            let player = [
+                "deck_", "mixer_", "player_", "preview_", "fx_", "record_", "sampler_",
+            ]
+            .iter()
+            .any(|prefix| info.name.starts_with(prefix));
             assert_eq!(info.player, player, "{}", info.name);
         }
         for name in [

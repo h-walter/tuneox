@@ -35,6 +35,7 @@ mod playlists;
 mod quality;
 mod record;
 mod related;
+mod sampler;
 mod saves;
 mod stick_cues;
 mod stick_home;
@@ -157,6 +158,10 @@ pub use quality::{
 };
 pub use record::{RecordStart, RecordStartInput, RecordStatus, RecordStop};
 pub use related::{RelatedTracks, SaveRelatedTracksRule};
+pub use sampler::{
+    SamplerAction, SamplerLoad, SamplerLoadInput, SamplerPlay, SamplerPlayInput, SamplerSet,
+    SamplerSetInput, SamplerStatus,
+};
 pub use saves::{Save, SaveFailure, Saver};
 pub use stick_cues::{ImportUsbCues, ImportUsbCuesOutput};
 pub use stick_home::{Home, ImportUsbChanges, ImportUsbLibrary, ImportUsbLibraryOutput};
@@ -293,7 +298,9 @@ impl Context {
     /// asked to play.
     pub fn engine(&mut self) -> Result<&Engine> {
         if self.engine.is_none() {
-            self.engine = Some(Engine::start_with(audio_device::saved(self))?);
+            let engine = Engine::start_with(audio_device::saved(self))?;
+            sampler::restore(self, &engine);
+            self.engine = Some(engine);
         }
         Ok(self.engine.as_ref().expect("just started"))
     }
@@ -502,6 +509,10 @@ registry![
     RecordStart,
     RecordStop,
     RecordStatus,
+    SamplerLoad,
+    SamplerPlay,
+    SamplerSet,
+    SamplerStatus,
     RelatedTracks,
     SaveRelatedTracksRule,
     ListMissingFiles,

@@ -61,6 +61,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { copyCues, loadToFreeDeck, loadTrack, setQuantizeValue, setSmartCue, setSyncPhase } from "./decks/actions";
 import { beginTrackDrag, setTrackDropHandler } from "./decks/drag";
+import { samplerStore } from "./decks/sampler";
 import { useDeckEngine, useSettings } from "./decks/hooks";
 import { useDeckKeys } from "./decks/keyboard";
 import { settings as deckSettings, type QuantizeValue } from "./decks/settings";
@@ -529,6 +530,8 @@ export default function App() {
         addTracksRef.current(Number(target.playlistId), trackIds);
       } else if (target.trackDrop === "device-playlist") {
         addToStick(target.devicePath!, Number(target.playlistId), trackIds);
+      } else if (target.trackDrop === "sampler") {
+        samplerStore.load(Number(target.slot), trackIds[0]);
       } else if (target.trackDrop === "trash") {
         removeTracks(trackIds);
       } else if (target.trackDrop === "new") {

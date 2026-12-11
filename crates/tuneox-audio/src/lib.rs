@@ -38,6 +38,7 @@ mod pcm;
 mod preview;
 mod quality;
 mod record;
+mod sampler;
 mod state;
 mod tempo;
 
@@ -50,6 +51,7 @@ pub use deck::{
     MAX_BPM, MAX_LOOP_BEATS, MAX_SAVED_MEMORY_CUES, MIN_BPM, MIN_LOOP_BEATS, PITCH_BEND,
 };
 pub use decode::{embedded_artwork, mp3_lead_in_frames, read_tags};
+pub use engine::SamplerRequest;
 pub use engine::{
     Engine, LoadRequest, MemoryCueTarget, MixerSettingsUpdate, OFFLINE_SAMPLE_RATE, PreviewRequest,
     QUANTIZE_BEAT_VALUES, ScrubAction, Source, TEMPO_RANGES,
@@ -61,6 +63,7 @@ pub use mixer::{AUTO_GAIN_MAX_DB, AUTO_GAIN_MIN_DB, EQ_KILL_DB, EQ_MAX_DB};
 pub use output::{MixerMode, OutputChoice, OutputDevice, OutputRouting, output_devices};
 pub use quality::{Bandwidth, bandwidth};
 pub use record::Recording;
+pub use sampler::{SAMPLER_SLOTS, SamplerMode, SamplerSlotState, SamplerState, SlotSettings};
 pub use state::{
     BendDirection, ChannelState, DeckEvent, DeckState, EngineEvent, HotCueState, LoopState,
     MemoryCueState, MixerState, OutputInfo, PlayerStatus, PreviewEvent, PreviewState, SyncMode,
