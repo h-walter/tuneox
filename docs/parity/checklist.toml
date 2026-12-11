@@ -1044,6 +1044,10 @@ feature = "Release FX (vinyl brake, echo out, backspin) and Pad FX"
 rekordbox = "ReleaseFxVinylBrake, ReleaseFxVinylBrakeEchoOut"
 priority = "P2"
 commands = ["fx_release"]
+ui = ["Release FX: vinyl brake, backspin, echo out"]
+tests = ["vinyl_brake_and_backspin_slow_to_a_stop_and_pause", "echo_out_stops_the_deck_and_its_echoes_ring_on_then_fade"]
+notes = "fx_release {deck, fx, beats}: vinyl_brake (speed falls linearly to 0 over `beats`, then the deck pauses), backspin (starts at 3× backwards, slowing quadratically to 0; stops at the track start) and echo_out (a ½-beat echo comes on, the deck stops after `beats`, the echoes ring on for 8 beats and fade). Beats are at the deck's tempo (120 BPM without a grid). In the app: BRK / SPIN / ECHO buttons for each deck in the BEAT FX row. Not yet: Pad FX (rekordbox's Pad FX banks)."
+manual = ["Play a track and press BRK, SPIN and ECHO on it: each sounds natural and leaves the deck paused"]
 
 [[item]]
 id = "F04"

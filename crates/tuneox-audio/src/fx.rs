@@ -291,6 +291,45 @@ pub enum BeatFx {
     Trans,
 }
 
+/// Release FX: one press that ends the deck.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ReleaseFx {
+    /// Slows to a stop, like a turntable switched off.
+    VinylBrake,
+    /// Spins back fast, slowing to a stop.
+    Backspin,
+    /// Echoes on, the deck stops, the echoes fade out.
+    EchoOut,
+}
+
+/// How long echo out's echoes ring on after the deck stops, in beats.
+pub(crate) const ECHO_OUT_TAIL_BEATS: f64 = 8.0;
+
+impl BeatUnit {
+    /// Starts echo out's echo, ringing for `frames`.
+    pub(crate) fn echo_out(&mut self, frames: u32) {
+        self.settings = BeatFxSettings {
+            fx: BeatFx::Echo,
+            beats: 0.5,
+            level: 0.8,
+            on: true,
+            channel: FxChannel::Master,
+        };
+        self.left = frames;
+    }
+
+    /// Counts down a timed effect and turns it off at the end.
+    pub(crate) fn tick(&mut self, frames: u32) {
+        if self.left > 0 {
+            self.left = self.left.saturating_sub(frames);
+            if self.left == 0 {
+                self.settings.on = false;
+            }
+        }
+    }
+}
+
 /// Where the Beat FX plays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -352,6 +391,8 @@ pub(crate) struct BeatUnit {
     roll_len: usize,
     roll_pos: usize,
     gate: f32,
+    /// Frames left of a timed effect (echo out); 0 if untimed.
+    left: u32,
 }
 
 impl BeatUnit {
@@ -371,6 +412,7 @@ impl BeatUnit {
             roll_len: 0,
             roll_pos: 0,
             gate: 1.0,
+            left: 0,
         }
     }
 
@@ -383,9 +425,9 @@ impl BeatUnit {
         let s = self.settings;
         if s.fx != self.kind {
             // A new effect starts clean.
-            let settings = self.settings;
+            let (settings, left) = (self.settings, self.left);
             *self = Self::new(self.sample_rate);
-            self.settings = settings;
+            (self.settings, self.left) = (settings, left);
             self.kind = s.fx;
         }
         if self.idle() {

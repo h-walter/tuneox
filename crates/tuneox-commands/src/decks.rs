@@ -1034,6 +1034,35 @@ impl Command for FxEnable {
     }
 }
 
+pub struct FxRelease;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FxReleaseInput {
+    /// 1 or 2.
+    pub deck: u8,
+    /// vinyl_brake, backspin or echo_out.
+    pub fx: tuneox_audio::ReleaseFx,
+    /// How long it takes to stop, in beats (¼–16); default 1.
+    #[serde(default)]
+    pub beats: Option<f64>,
+}
+
+impl Command for FxRelease {
+    const NAME: &'static str = "fx_release";
+    const DESCRIPTION: &'static str = "Release FX on a playing deck, ending with it paused: vinyl_brake (slows to a stop), backspin (spins back, slowing to a stop) or echo_out (echoes on, the deck stops after `beats`, the echoes ring on for 8 beats). `beats` (default 1) is the time to stop at the deck's tempo.";
+    const EFFECT: Effect = Effect::Playback;
+    const PLAYER: bool = true;
+    type Input = FxReleaseInput;
+    type Output = DeckState;
+
+    fn run(ctx: &mut Context, input: FxReleaseInput) -> Result<DeckState> {
+        Ok(ctx
+            .engine()?
+            .release(input.deck, input.fx, input.beats.unwrap_or(1.0))?)
+    }
+}
+
 pub struct PreviewPlay;
 
 #[derive(Debug, Deserialize, JsonSchema)]

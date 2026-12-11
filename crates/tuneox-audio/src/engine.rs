@@ -769,6 +769,12 @@ impl Engine {
         self.deck(deck)
     }
 
+    /// Plays a Release FX over `beats`, ending with the deck paused.
+    pub fn release(&self, deck: u8, kind: crate::ReleaseFx, beats: f64) -> Result<DeckState> {
+        let beats = beats.clamp(0.25, 16.0);
+        self.on_track(deck, |deck| Control::Release { deck, kind, beats })
+    }
+
     pub fn play(&self, deck: u8) -> Result<DeckState> {
         self.on_track(deck, Control::Play)
     }

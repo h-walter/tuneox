@@ -231,7 +231,7 @@ fn cascade([a, b]: &mut [Biquad; 2], x: f64) -> f64 {
 
 impl Isolator {}
 
-struct Channel {
+pub(crate) struct Channel {
     filters: [Isolator; 2],
     /// Band gains as applied at the end of the last block.
     bands: [f32; 3],
@@ -239,12 +239,15 @@ struct Channel {
     wet: f32,
     gain: f32,
     color: ColorUnit,
+    /// Echo out's echo.
+    pub(crate) release: BeatUnit,
 }
 
 impl Channel {
     fn new(sample_rate: f64) -> Self {
         Self {
             color: ColorUnit::new(sample_rate as f32),
+            release: BeatUnit::new(sample_rate as f32),
             filters: [Isolator::new(sample_rate); 2],
             bands: [1.0; 3],
             wet: 0.0,
@@ -255,7 +258,7 @@ impl Channel {
 
 pub(crate) struct Mixer {
     pub settings: MixerSettings,
-    channels: [Channel; 2],
+    pub(crate) channels: [Channel; 2],
     master: f32,
     sample_rate: f32,
     /// The limiter's current gain (1 = not limiting).
@@ -295,6 +298,7 @@ impl Mixer {
         for channel in &mut self.channels {
             channel.filters = [Isolator::new(sample_rate); 2];
             channel.color = ColorUnit::new(sample_rate as f32);
+            channel.release = BeatUnit::new(sample_rate as f32);
         }
         self.beat = BeatUnit::new(sample_rate as f32);
     }
@@ -370,6 +374,12 @@ impl Mixer {
                 channel
                     .color
                     .process(&mut sl[..frames], &mut sr[..frames], bpms[d]);
+                if !channel.release.idle() {
+                    channel
+                        .release
+                        .process(&mut sl[..frames], &mut sr[..frames], bpms[d]);
+                    channel.release.tick(frames as u32);
+                }
                 if beat_on == d {
                     self.beat
                         .process(&mut sl[..frames], &mut sr[..frames], bpms[d]);

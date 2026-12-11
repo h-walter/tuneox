@@ -2735,3 +2735,62 @@ fn switches_output_device() {
         "back to the rate it had"
     );
 }
+
+// Release FX -------------------------------------------------------------------
+
+#[test]
+fn vinyl_brake_and_backspin_slow_to_a_stop_and_pause() {
+    use crate::ReleaseFx;
+    let engine = Engine::offline(RATE);
+    click_deck(&engine, 1, 120.0, 0.0, vec![]);
+    engine.play(1).unwrap();
+    render(&engine, 1.0);
+    // Brake over one beat (0.5 s): speed falls 1 → 0, so it travels 0.25 s.
+    engine.release(1, ReleaseFx::VinylBrake, 1.0).unwrap();
+    render(&engine, 1.0);
+    let state = engine.deck(1).unwrap();
+    assert!(!state.playing, "the brake ends paused");
+    assert_near(state.position_us, us(1.25), 5_000.0, "after the brake");
+
+    engine.seek(1, us(2.0)).unwrap();
+    engine.play(1).unwrap();
+    // Backspin over two beats (1 s): −3·t² from t = 1 to 0, so 1 s back.
+    engine.release(1, ReleaseFx::Backspin, 2.0).unwrap();
+    render(&engine, 1.5);
+    let state = engine.deck(1).unwrap();
+    assert!(!state.playing, "the backspin ends paused");
+    assert_near(state.position_us, us(1.0), 10_000.0, "after the backspin");
+}
+
+#[test]
+fn echo_out_stops_the_deck_and_its_echoes_ring_on_then_fade() {
+    use crate::ReleaseFx;
+    let engine = Engine::offline(RATE);
+    deck_one_only(&engine);
+    click_deck(&engine, 1, 120.0, 0.0, vec![]);
+    engine.play(1).unwrap();
+    render(&engine, 1.0);
+    engine.release(1, ReleaseFx::EchoOut, 1.0).unwrap();
+    render(&engine, 0.6);
+    let state = engine.deck(1).unwrap();
+    assert!(!state.playing, "the deck stops after a beat");
+    assert_near(
+        state.position_us,
+        us(1.5),
+        5_000.0,
+        "stopped after one beat",
+    );
+    // The echoes go on with the deck stopped…
+    let ringing = render(&engine, 1.0);
+    assert!(
+        ringing.iter().any(|x| x.abs() > 0.02),
+        "echoes after the stop"
+    );
+    // …and are gone once the tail's over (8 beats = 4 s).
+    render(&engine, 4.0);
+    let after = render(&engine, 0.5);
+    assert!(
+        after.iter().all(|x| x.abs() < 1e-4),
+        "silent after the tail"
+    );
+}

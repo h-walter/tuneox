@@ -62,6 +62,7 @@ export interface GridEdit {
 export const commands = {
   fxSet: (input: BeatFxInput) => run<MixerState>("fx_set", input),
   fxEnable: (on: boolean) => run<MixerState>("fx_enable", { on }),
+  fxRelease: (deck: DeckId, fx: "vinyl_brake" | "backspin" | "echo_out") => run<DeckState>("fx_release", { deck, fx }),
   load: (d: DeckId, trackId: number) => run<DeckState>("deck_load", { deck: d, track_id: trackId }),
   play: deck("deck_play"),
   pause: deck("deck_pause"),

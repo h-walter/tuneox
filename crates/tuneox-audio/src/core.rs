@@ -52,6 +52,11 @@ pub(crate) enum Control {
     },
     Play(usize),
     Pause(usize),
+    Release {
+        deck: usize,
+        kind: crate::ReleaseFx,
+        beats: f64,
+    },
     Cue {
         deck: usize,
         press: bool,
@@ -340,6 +345,9 @@ impl Core {
             let rate = self.device_rate;
             self.decks[0].render(&mut l0[..n], &mut r0[..n], rate);
             self.decks[1].render(&mut l1[..n], &mut r1[..n], rate);
+            for deck in &mut self.decks {
+                deck.tick_release(n as u32);
+            }
             lp[..n].fill(0.0);
             rp[..n].fill(0.0);
             self.preview.render(&mut lp[..n], &mut rp[..n], rate);
@@ -423,6 +431,16 @@ impl Core {
                 }
             }
             Control::Pause(deck) => self.decks[deck].pause(),
+            Control::Release { deck, kind, beats } => {
+                let d = &mut self.decks[deck];
+                let bpm = d.original_bpm().filter(|b| *b > 0.0).unwrap_or(120.0) * d.nominal_rate;
+                let beat = 60.0 / bpm * self.device_rate;
+                d.start_release(kind, (beats * beat) as u32);
+                if kind == crate::ReleaseFx::EchoOut && d.release.is_some() {
+                    let tail = (beats + crate::fx::ECHO_OUT_TAIL_BEATS) * beat;
+                    self.mixer.channels[deck].release.echo_out(tail as u32);
+                }
+            }
             Control::Cue { deck, press } => {
                 if press {
                     self.decks[deck].cue_press();

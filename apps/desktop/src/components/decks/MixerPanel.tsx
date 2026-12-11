@@ -244,6 +244,20 @@ function BeatFxPanel() {
       >
         ON
       </DeckButton>
+      {([1, 2] as DeckId[]).map((deck) => (
+        <span key={deck} className="release-fx" title="Release FX: vinyl brake, backspin, echo out">
+          {deck}
+          <DeckButton title={`Vinyl brake deck ${deck}`} onClick={() => commands.fxRelease(deck, "vinyl_brake").catch(toast)}>
+            BRK
+          </DeckButton>
+          <DeckButton title={`Backspin deck ${deck}`} onClick={() => commands.fxRelease(deck, "backspin").catch(toast)}>
+            SPIN
+          </DeckButton>
+          <DeckButton title={`Echo out deck ${deck}`} onClick={() => commands.fxRelease(deck, "echo_out").catch(toast)}>
+            ECHO
+          </DeckButton>
+        </span>
+      ))}
     </div>
   );
 }

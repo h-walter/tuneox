@@ -88,11 +88,12 @@ pub use decks::{
     DeckScrub, DeckScrubInput, DeckSeek, DeckSeekInput, DeckSetBpm, DeckSetBpmInput, DeckSetMaster,
     DeckSetMasterTempo, DeckSetMasterTempoInput, DeckSetQuantize, DeckSetQuantizeInput,
     DeckSetTempo, DeckSetTempoInput, DeckSetTempoRange, DeckSetTempoRangeInput, DeckSync,
-    DeckSyncInput, DeckTempoReset, FxEnable, FxEnableInput, FxSet, FxSetColor, FxSetColorInput,
-    FxSetInput, GetPlayerStatus, LoopFactor, MemoryCueAction, MemoryCueStep, MemoryCueTargetInput,
-    MixerSet, MixerSetInput, PlayerSetHotCueGate, PlayerSetHotCueGateInput, PlayerSetQuantizeValue,
-    PlayerSetQuantizeValueInput, PlayerSetSmartCue, PlayerSetSyncPhase, PlayerSetSyncPhaseInput,
-    PreviewPlay, PreviewPlayInput, PreviewStop, ScrubActionInput, SyncType,
+    DeckSyncInput, DeckTempoReset, FxEnable, FxEnableInput, FxRelease, FxReleaseInput, FxSet,
+    FxSetColor, FxSetColorInput, FxSetInput, GetPlayerStatus, LoopFactor, MemoryCueAction,
+    MemoryCueStep, MemoryCueTargetInput, MixerSet, MixerSetInput, PlayerSetHotCueGate,
+    PlayerSetHotCueGateInput, PlayerSetQuantizeValue, PlayerSetQuantizeValueInput,
+    PlayerSetSmartCue, PlayerSetSyncPhase, PlayerSetSyncPhaseInput, PreviewPlay, PreviewPlayInput,
+    PreviewStop, ScrubActionInput, SyncType,
 };
 pub use device_playlists::*;
 pub use devices::{
@@ -589,6 +590,7 @@ registry![
     FxSetColor,
     FxSet,
     FxEnable,
+    FxRelease,
     PreviewPlay,
     PreviewStop,
     GetPlayerStatus,
