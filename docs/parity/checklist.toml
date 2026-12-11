@@ -640,8 +640,9 @@ area = "Analysis"
 feature = "Phrase analysis (intro/verse/chorus/…) with mood; editable"
 rekordbox = "analyzer::PhraseInfo, PSSI in .EXT, phrase_data"
 priority = "P2"
-commands = ["get_phrases", "set_phrases"]
-notes = "get_phrases reads rekordbox's phrase analysis; set_phrases {track_id, mood, phrases [{beat, label, fill}], end_beat} saves an edit in TuneOx's library (names checked against the mood's), used instead of rekordbox's, which isn't changed; reset goes back. Checked on a real rekordbox-analysed track: edit, read back, reset to its 17 phrases. Not yet: TuneOx's own phrase detection, a phrase editor in the window, writing edited phrases to exported sticks."
+commands = ["get_phrases", "set_phrases", "detect_phrases"]
+tests = ["names_spans_by_their_bass", "suggests_cues_where_the_bass_comes_and_goes_or_from_phrases"]
+notes = "get_phrases reads rekordbox's phrase analysis; set_phrases {track_id, mood, phrases [{beat, label, fill}], end_beat} saves an edit in TuneOx's library (names checked against the mood's), used instead of rekordbox's, which isn't changed; reset goes back. Checked on a real rekordbox-analysed track: edit, read back, reset to its 17 phrases. TuneOx's own phrase detection (detect_phrases; analysis runs it for tracks without rekordbox's phrases): 4-bar spans named by their low-band level against the track's loud parts, high-mood names. On 147 rekordbox-analysed tracks (2026-12-11) it names 76.9% of beats as rekordbox does and finds its phrase changes with 58% F1 (within half a bar); Up vs Chorus is where it differs most. Not yet: mid/low moods, a learned model, a phrase editor in the window, writing edited phrases to exported sticks."
 
 [[item]]
 id = "A09"

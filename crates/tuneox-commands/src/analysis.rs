@@ -67,6 +67,10 @@ fn analyze_one(library: &Library, id: TrackId, redo_grid: bool) -> bool {
         }
         Err(e) => library.save_analysis(id, None, None, &[], None, None, Some(e), false),
     };
+    // Phrases from the new grid and waveform, unless it has some.
+    if result.is_ok() && analysis.is_ok() {
+        let _ = crate::phrase_detect::detect_missing(library, id);
+    }
     result.is_ok() && analysis.is_ok()
 }
 
@@ -450,6 +454,27 @@ mod tests {
         ctx.music_folder = Some(dir.path().join("Music"));
         run(&mut ctx, "add_files", json!({ "paths": [path] }));
         run(&mut ctx, "analyze_tracks", json!({}));
+        // Analysis found phrases: the drop (bar 9) is a Chorus.
+        let found = run(&mut ctx, "get_phrases", json!({ "track_id": 1 }));
+        let at: Vec<_> = found["phrases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| {
+                (
+                    p["beat"].as_u64().unwrap(),
+                    p["label"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect();
+        assert_eq!(at[0], (1, "Intro".to_string()), "{found}");
+        assert!(at.contains(&(33, "Chorus".to_string())), "{found}");
+        // Without phrases, cues come from the bass.
+        run(
+            &mut ctx,
+            "set_phrases",
+            json!({ "track_id": 1, "reset": true }),
+        );
         let engine = tuneox_audio::Engine::offline(48_000);
         let mut ctx = ctx.with_engine(engine.clone());
         run(&mut ctx, "deck_load", json!({ "deck": 1, "track_id": 1 }));

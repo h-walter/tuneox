@@ -33,6 +33,7 @@ mod library;
 pub mod midi;
 mod missing;
 mod my_tags;
+mod phrase_detect;
 mod player_settings;
 mod playlist_files;
 mod playlists;
@@ -162,6 +163,7 @@ pub use my_tags::{
     MoveMyTag, MoveMyTagInput, MyTagIdInput, MyTagInfo, RenameMyTag, RenameMyTagInput, TagTracks,
     TagTracksInput, TrackMyTag, TracksMyTagsInput, TracksMyTagsOutput, UntagTracks,
 };
+pub use phrase_detect::{DetectPhrases, DetectPhrasesInput};
 pub use player_settings::{GetPlayerSettings, SetPlayerSettings};
 pub use playlist_files::{
     ExportPlaylistFile, ExportPlaylistFileInput, ExportPlaylistFileOutput, ImportM3u,
@@ -582,6 +584,7 @@ registry![
     DeckStemSet,
     SuggestTracks,
     SetPhrases,
+    DetectPhrases,
     RelatedTracks,
     SaveRelatedTracksRule,
     ListMissingFiles,
