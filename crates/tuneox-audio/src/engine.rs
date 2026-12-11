@@ -458,6 +458,7 @@ pub(crate) fn mixer_state(settings: &MixerSettings) -> MixerState {
         channels: [channel(0), channel(1)],
         crossfader: settings.crossfader,
         master_volume: settings.master_volume,
+        beat_fx: settings.beat_fx,
     }
 }
 
@@ -1326,6 +1327,8 @@ impl Engine {
             update.color,
             update.crossfader,
             update.master_volume,
+            update.beat_fx.beats,
+            update.beat_fx.level,
         ];
         if finite.iter().flatten().any(|v| !v.is_finite()) {
             return Err(Error::InvalidInput("mixer values must be numbers".into()));
@@ -1340,6 +1343,7 @@ impl Engine {
             color: update.color,
             crossfader: update.crossfader,
             master_volume: update.master_volume,
+            beat_fx: update.beat_fx,
         }))?;
         Ok(self.mixer())
     }
@@ -1374,6 +1378,8 @@ pub struct MixerSettingsUpdate {
     pub color: Option<f32>,
     pub crossfader: Option<f32>,
     pub master_volume: Option<f32>,
+    /// Beat FX changes.
+    pub beat_fx: crate::BeatFxUpdate,
 }
 
 impl Drop for Inner {

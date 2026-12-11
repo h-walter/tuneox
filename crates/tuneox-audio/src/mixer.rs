@@ -7,7 +7,7 @@
 
 use std::f64::consts::PI;
 
-use crate::fx::{ColorFx, ColorUnit};
+use crate::fx::{BeatFxSettings, BeatUnit, ColorFx, ColorUnit, FxChannel};
 
 /// Low/mid crossover. A DJM-style isolator split; to be confirmed against
 /// rekordbox (research part A).
@@ -103,6 +103,7 @@ pub(crate) struct MixerSettings {
     /// −1 = only deck 1, 0 = both, 1 = only deck 2.
     pub crossfader: f32,
     pub master_volume: f32,
+    pub beat_fx: BeatFxSettings,
 }
 
 impl Default for MixerSettings {
@@ -111,6 +112,7 @@ impl Default for MixerSettings {
             channels: [ChannelSettings::default(); 2],
             crossfader: 0.0,
             master_volume: 1.0,
+            beat_fx: BeatFxSettings::default(),
         }
     }
 }
@@ -262,6 +264,7 @@ pub(crate) struct Mixer {
     /// A channel's signal between the EQ and the fader (sized for the
     /// largest block, so the audio thread doesn't allocate).
     scratch: [Vec<f32>; 2],
+    beat: BeatUnit,
 }
 
 impl Mixer {
@@ -278,6 +281,7 @@ impl Mixer {
                 vec![0.0; crate::core::MAX_BLOCK],
                 vec![0.0; crate::core::MAX_BLOCK],
             ],
+            beat: BeatUnit::new(sample_rate as f32),
         };
         let xf = crossfader_gains(settings.crossfader);
         for (channel, xf) in mixer.channels.iter_mut().zip(xf) {
@@ -292,17 +296,18 @@ impl Mixer {
             channel.filters = [Isolator::new(sample_rate); 2];
             channel.color = ColorUnit::new(sample_rate as f32);
         }
+        self.beat = BeatUnit::new(sample_rate as f32);
     }
 
     /// Mixes the two decks' stereo signals into `out` (interleaved stereo).
     /// `decks[d]` is `(left, right)` for deck `d`, each `out.len() / 2` long.
     /// `bus` (the preview player, already at its own gain) joins after the
-    /// channels, before the master volume. `bpms` are the decks' tempos,
-    /// for effects that follow the beat.
+    /// channels, before the master volume. `bpms` are decks 1 and 2's
+    /// tempos and the master tempo, for effects that follow the beat.
     pub(crate) fn process(
         &mut self,
         decks: [(&[f32], &[f32]); 2],
-        bpms: [Option<f64>; 2],
+        bpms: [Option<f64>; 3],
         bus: (&[f32], &[f32]),
         out: &mut [f32],
     ) {
@@ -311,6 +316,12 @@ impl Mixer {
         let fall = 10f32.powf(-METER_FALL_DB_S * frames as f32 / self.sample_rate / 20.0);
         let floor = |x: f32| if x < 1e-4 { 0.0 } else { x };
         let mut peaks = [0f32; 2];
+        self.beat.settings = self.settings.beat_fx;
+        let beat_on = match self.settings.beat_fx.channel {
+            FxChannel::Deck1 => 0,
+            FxChannel::Deck2 => 1,
+            FxChannel::Master => 2,
+        };
         if self.scratch[0].len() < frames {
             self.scratch = [vec![0.0; frames], vec![0.0; frames]];
         }
@@ -359,6 +370,10 @@ impl Mixer {
                 channel
                     .color
                     .process(&mut sl[..frames], &mut sr[..frames], bpms[d]);
+                if beat_on == d {
+                    self.beat
+                        .process(&mut sl[..frames], &mut sr[..frames], bpms[d]);
+                }
                 for i in 0..frames {
                     let t = ((i + 1) as f32 / RAMP as f32).min(1.0);
                     let gain = start_gain + (target_gain - start_gain) * t;
@@ -384,6 +399,17 @@ impl Mixer {
         }
         for (level, peak) in self.levels.channels.iter_mut().zip(peaks) {
             *level = floor(peak.max(*level * fall));
+        }
+        if beat_on == 2 && !self.beat.idle() {
+            let [sl, sr] = &mut self.scratch;
+            for (i, frame) in out.as_chunks::<2>().0.iter().enumerate() {
+                (sl[i], sr[i]) = (frame[0], frame[1]);
+            }
+            self.beat
+                .process(&mut sl[..frames], &mut sr[..frames], bpms[2]);
+            for (i, frame) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+                (frame[0], frame[1]) = (sl[i], sr[i]);
+            }
         }
         let target_master = self.settings.master_volume.clamp(0.0, 1.0);
         let start_master = self.master;
@@ -434,7 +460,7 @@ mod tests {
         mixer.settings.crossfader = 0.0;
         mixer.process(
             [(&tone, &tone), (&tone, &tone)],
-            [None; 2],
+            [None; 3],
             (&silence, &silence),
             &mut out,
         );
@@ -452,7 +478,7 @@ mod tests {
         for _ in 0..50 {
             mixer.process(
                 [(&silence, &silence), (&silence, &silence)],
-                [None; 2],
+                [None; 3],
                 (&silence, &silence),
                 &mut out,
             );
@@ -475,7 +501,7 @@ mod tests {
             for _ in 0..20 {
                 mixer.process(
                     [(&low, &low), (&silence, &silence)],
-                    [None; 2],
+                    [None; 3],
                     (&silence, &silence),
                     &mut out,
                 );
@@ -489,6 +515,46 @@ mod tests {
         assert!(filtered < dry * 0.01, "{filtered} vs {dry}");
         mixer.settings.channels[0].color = 0.0;
         assert!((run(&mut mixer) - dry).abs() < dry * 0.01, "back to dry");
+    }
+
+    #[test]
+    fn beat_fx_plays_on_the_channel_or_master_it_is_assigned_to() {
+        use crate::fx::{BeatFx, FxChannel};
+        // A steady signal on deck 1 only; Trans at 120 BPM shuts the second half of each beat.
+        let n = 1024;
+        let steady = vec![0.5f32; n];
+        let silence = vec![0.0; n];
+        let mut out = vec![0.0; 2 * n];
+        let quiet_blocks = |mixer: &mut Mixer, out: &mut Vec<f32>, deck: usize| {
+            let mut quiet = 0;
+            for _ in 0..47 {
+                // ~1 s at 48 kHz.
+                let decks = if deck == 0 {
+                    [(&steady[..], &steady[..]), (&silence[..], &silence[..])]
+                } else {
+                    [(&silence[..], &silence[..]), (&steady[..], &steady[..])]
+                };
+                mixer.process(decks, [Some(120.0); 3], (&silence, &silence), out);
+                quiet += (out[2 * n - 2].abs() < 0.01) as usize;
+            }
+            quiet
+        };
+        for (channel, deck, cut) in [
+            (FxChannel::Master, 0, true),
+            (FxChannel::Deck1, 0, true),
+            (FxChannel::Deck2, 0, false),
+        ] {
+            let mut mixer = Mixer::new(48_000.0);
+            mixer.settings.beat_fx = BeatFxSettings {
+                fx: BeatFx::Trans,
+                beats: 1.0,
+                level: 1.0,
+                on: true,
+                channel,
+            };
+            let quiet = quiet_blocks(&mut mixer, &mut out, deck);
+            assert_eq!(quiet > 15, cut, "{channel:?}: {quiet} quiet blocks");
+        }
     }
 
     #[test]

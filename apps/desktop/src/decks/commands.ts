@@ -5,7 +5,9 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { run } from "../api";
 import type { SaveFailure } from "./errors";
 import type {
+  BeatFx,
   ColorFx,
+  FxChannel,
   Beat,
   BendDirection,
   ButtonAction,
@@ -58,6 +60,8 @@ export interface GridEdit {
 }
 
 export const commands = {
+  fxSet: (input: BeatFxInput) => run<MixerState>("fx_set", input),
+  fxEnable: (on: boolean) => run<MixerState>("fx_enable", { on }),
   load: (d: DeckId, trackId: number) => run<DeckState>("deck_load", { deck: d, track_id: trackId }),
   play: deck("deck_play"),
   pause: deck("deck_pause"),
@@ -136,6 +140,14 @@ export interface Levels {
   channels: [number, number];
   master: [number, number];
   limiter_db: number;
+}
+
+/** Beat FX settings to change; left out, a setting stays. */
+export interface BeatFxInput {
+  fx?: BeatFx;
+  beats?: number;
+  level?: number;
+  channel?: FxChannel;
 }
 
 export function onLevelsEvent(handler: (levels: Levels) => void): Promise<UnlistenFn> {

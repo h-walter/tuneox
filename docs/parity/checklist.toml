@@ -1020,6 +1020,10 @@ feature = "Beat FX (delay, echo, reverb, flanger, phaser, filter, roll, trans, �
 rekordbox = "Beat FX (414 effect classes)"
 priority = "P2"
 commands = ["fx_set", "fx_enable"]
+ui = ["Beat FX on/off"]
+tests = ["beat_fx_off_leaves_the_signal_alone", "every_beat_fx_changes_the_sound_and_stays_bounded", "the_delay_repeats_after_the_set_beats", "roll_loops_what_played_since_it_came_on", "trans_cuts_on_the_beat", "beat_fx_plays_on_the_channel_or_master_it_is_assigned_to"]
+notes = "Eight Beat FX timed in beats (1/16–16) of the assigned deck's tempo, or on master the sync master's (else the first deck with one; 120 BPM if none): DELAY (one repeat), ECHO (fading repeats), REVERB, FLANGER, PHASER and FILTER (one LFO cycle per setting), ROLL (loops what played since it came on) and TRANS (gate). Level/depth 0–1; fades in and out over 256 samples. Assignable to channel 1 or 2 (after its Colour FX, before the fader) or the master (before the master volume and limiter; the preview player isn't affected). fx_set / fx_enable; mixer state reports beat_fx. In the app: a BEAT FX row in the mixer extras. Not yet: LFOs and the gate start when the effect comes on, not on the grid's downbeat; no X-PAD or per-beat release. Not checked by ear."
+manual = ["Play a track with a grid and try each Beat FX at 1 beat on MST, CH 1 and CH 2: delay/echo repeats land on the beat, roll loops a beat cleanly, trans cuts in time"]
 
 [[item]]
 id = "F02"

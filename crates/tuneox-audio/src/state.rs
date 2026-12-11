@@ -210,6 +210,9 @@ pub struct MixerState {
     pub crossfader: f32,
     /// 0–1 (linear gain).
     pub master_volume: f32,
+    /// The Beat FX.
+    #[serde(default)]
+    pub beat_fx: crate::BeatFxSettings,
 }
 
 /// The audio output the engine plays through.

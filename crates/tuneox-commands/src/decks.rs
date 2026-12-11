@@ -913,6 +913,7 @@ impl Command for MixerSet {
             color: input.color,
             crossfader: input.crossfader,
             master_volume: input.master_volume,
+            beat_fx: Default::default(),
         };
         let engine = ctx.engine()?.clone();
         let mixer = engine.set_mixer(update)?;
@@ -960,6 +961,74 @@ impl Command for FxSetColor {
             deck: Some(deck),
             color_fx: input.fx,
             color: input.knob,
+            ..Default::default()
+        })?)
+    }
+}
+
+pub struct FxSet;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FxSetInput {
+    /// delay, echo, reverb, flanger, phaser, filter, roll or trans.
+    #[serde(default)]
+    pub fx: Option<tuneox_audio::BeatFx>,
+    /// Effect time in beats of the channel's tempo, 1/16 to 16 (e.g. 0.25, 0.5, 0.75, 1, 2, 4).
+    #[serde(default)]
+    pub beats: Option<f32>,
+    /// Level/depth, 0–1.
+    #[serde(default)]
+    pub level: Option<f32>,
+    /// "1", "2" or "master".
+    #[serde(default)]
+    pub channel: Option<tuneox_audio::FxChannel>,
+}
+
+impl Command for FxSet {
+    const NAME: &'static str = "fx_set";
+    const DESCRIPTION: &'static str = "Sets the Beat FX: effect (delay, echo, reverb, flanger, phaser, filter, roll, trans), time in beats (1/16–16, of the assigned deck's tempo, or the sync master's on master), level/depth 0–1 and channel (\"1\", \"2\" or \"master\"). Left out, a setting doesn't change. fx_enable turns it on and off.";
+    const EFFECT: Effect = Effect::Playback;
+    const PLAYER: bool = true;
+    type Input = FxSetInput;
+    type Output = MixerState;
+
+    fn run(ctx: &mut Context, input: FxSetInput) -> Result<MixerState> {
+        Ok(ctx.engine()?.set_mixer(MixerSettingsUpdate {
+            beat_fx: tuneox_audio::BeatFxUpdate {
+                fx: input.fx,
+                beats: input.beats,
+                level: input.level,
+                channel: input.channel,
+                on: None,
+            },
+            ..Default::default()
+        })?)
+    }
+}
+
+pub struct FxEnable;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FxEnableInput {
+    pub on: bool,
+}
+
+impl Command for FxEnable {
+    const NAME: &'static str = "fx_enable";
+    const DESCRIPTION: &'static str = "Turns the Beat FX on or off (its effect, beats, level and channel are set with fx_set). Roll captures from the moment it's turned on.";
+    const EFFECT: Effect = Effect::Playback;
+    const PLAYER: bool = true;
+    type Input = FxEnableInput;
+    type Output = MixerState;
+
+    fn run(ctx: &mut Context, input: FxEnableInput) -> Result<MixerState> {
+        Ok(ctx.engine()?.set_mixer(MixerSettingsUpdate {
+            beat_fx: tuneox_audio::BeatFxUpdate {
+                on: Some(input.on),
+                ..Default::default()
+            },
             ..Default::default()
         })?)
     }

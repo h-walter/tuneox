@@ -3,9 +3,11 @@
 // TuneOx's extras (EQ knobs, channel faders, master volume) live behind the
 // "Mixer" toggle.
 
-import { mixerSet } from "../../decks/actions";
+import { applyEngineMixer, mixerSet } from "../../decks/actions";
+import { commands, type BeatFxInput } from "../../decks/commands";
+import { toast } from "../../decks/toast";
 import { useLevels, useMixer, useTrackData, useDeck } from "../../decks/hooks";
-import type { ColorFx, DeckId } from "../../decks/types";
+import type { BeatFx, ColorFx, DeckId, FxChannel } from "../../decks/types";
 import { DeckButton, Fader, Knob } from "./controls";
 
 /** A-GAIN range: what the spec lets a track's gain apply. */
@@ -178,6 +180,74 @@ function ExtrasChannel({ deck }: { deck: DeckId }) {
   );
 }
 
+const BEAT_FX: Record<BeatFx, string> = {
+  delay: "DELAY",
+  echo: "ECHO",
+  reverb: "REVERB",
+  flanger: "FLANGER",
+  phaser: "PHASER",
+  filter: "FILTER",
+  roll: "ROLL",
+  trans: "TRANS",
+};
+const FX_BEATS = [1 / 16, 1 / 8, 1 / 4, 1 / 2, 3 / 4, 1, 2, 4, 8, 16];
+const beatLabel = (b: number) => (b >= 1 ? String(b) : b === 0.75 ? "3/4" : `1/${Math.round(1 / b)}`);
+
+const fxSet = (input: BeatFxInput) => commands.fxSet(input).then(applyEngineMixer, toast);
+
+/** Beat FX: effect, time in beats, channel, level and ON, as a DJM's Beat FX section. */
+function BeatFxPanel() {
+  const { beat_fx: fx } = useMixer();
+  return (
+    <div className="beat-fx">
+      <span className="strip-label">BEAT FX</span>
+      <select value={fx.fx} title="Beat FX" onChange={(e) => fxSet({ fx: e.target.value as BeatFx })}>
+        {(Object.keys(BEAT_FX) as BeatFx[]).map((k) => (
+          <option key={k} value={k}>
+            {BEAT_FX[k]}
+          </option>
+        ))}
+      </select>
+      <select
+        value={fx.beats}
+        title="Beat FX time, in beats"
+        disabled={fx.fx === "reverb"}
+        onChange={(e) => fxSet({ beats: Number(e.target.value) })}
+      >
+        {FX_BEATS.map((b) => (
+          <option key={b} value={b}>
+            {beatLabel(b)}
+          </option>
+        ))}
+      </select>
+      <select value={fx.channel} title="Beat FX channel" onChange={(e) => fxSet({ channel: e.target.value as FxChannel })}>
+        <option value="1">CH 1</option>
+        <option value="2">CH 2</option>
+        <option value="master">MST</option>
+      </select>
+      <Knob
+        className="fx-level"
+        size={24}
+        label="LEVEL"
+        value={fx.level}
+        min={0}
+        max={1}
+        title={`Beat FX level/depth ${Math.round(fx.level * 100)} %`}
+        onChange={(v) => fxSet({ level: Math.round(v * 100) / 100 })}
+        onReset={() => fxSet({ level: 0.5 })}
+      />
+      <DeckButton
+        className="fx-on"
+        active={fx.on}
+        title="Beat FX on/off"
+        onClick={() => commands.fxEnable(!fx.on).then(applyEngineMixer, toast)}
+      >
+        ON
+      </DeckButton>
+    </div>
+  );
+}
+
 /** TuneOx extras beyond the DUAL PLAYER. */
 export function MixerExtras() {
   const mixer = useMixer();
@@ -208,6 +278,7 @@ export function MixerExtras() {
           </span>
         </div>
       </div>
+      <BeatFxPanel />
       <ExtrasChannel deck={2} />
     </div>
   );

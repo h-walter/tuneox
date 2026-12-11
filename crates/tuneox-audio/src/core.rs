@@ -174,6 +174,17 @@ pub struct MixerUpdate {
     pub color: Option<f32>,
     pub crossfader: Option<f32>,
     pub master_volume: Option<f32>,
+    pub beat_fx: BeatFxUpdate,
+}
+
+/// Beat FX changes; `None` leaves a setting alone.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct BeatFxUpdate {
+    pub fx: Option<crate::BeatFx>,
+    pub beats: Option<f32>,
+    pub level: Option<f32>,
+    pub on: Option<bool>,
+    pub channel: Option<crate::FxChannel>,
 }
 
 /// Things to free off the audio thread.
@@ -335,7 +346,15 @@ impl Core {
             let bpm = |d: &Deck| d.original_bpm().map(|b| b * d.nominal_rate);
             self.mixer.process(
                 [(&l0[..n], &r0[..n]), (&l1[..n], &r1[..n])],
-                [bpm(&self.decks[0]), bpm(&self.decks[1])],
+                [
+                    bpm(&self.decks[0]),
+                    bpm(&self.decks[1]),
+                    // The sync master's tempo, else the first deck that has one.
+                    self.master
+                        .and_then(|m| bpm(&self.decks[m]))
+                        .or_else(|| bpm(&self.decks[0]))
+                        .or_else(|| bpm(&self.decks[1])),
+                ],
                 (&lp[..n], &rp[..n]),
                 &mut self.block[2 * start..2 * (start + n)],
             );
@@ -631,6 +650,22 @@ impl Core {
         }
         if let Some(volume) = update.master_volume {
             settings.master_volume = volume.clamp(0.0, 1.0);
+        }
+        let (fx, b) = (&mut settings.beat_fx, update.beat_fx);
+        if let Some(kind) = b.fx {
+            fx.fx = kind;
+        }
+        if let Some(beats) = b.beats {
+            fx.beats = beats.clamp(crate::MIN_FX_BEATS, crate::MAX_FX_BEATS);
+        }
+        if let Some(level) = b.level {
+            fx.level = level.clamp(0.0, 1.0);
+        }
+        if let Some(on) = b.on {
+            fx.on = on;
+        }
+        if let Some(channel) = b.channel {
+            fx.channel = channel;
         }
     }
 

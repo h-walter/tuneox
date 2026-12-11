@@ -131,7 +131,21 @@ export interface ChannelState {
   color: number;
 }
 
+export type BeatFx = "delay" | "echo" | "reverb" | "flanger" | "phaser" | "filter" | "roll" | "trans";
+export type FxChannel = "1" | "2" | "master";
+
+export interface BeatFxState {
+  fx: BeatFx;
+  /** 1/16 … 16 beats. */
+  beats: number;
+  /** Level/depth 0–1. */
+  level: number;
+  on: boolean;
+  channel: FxChannel;
+}
+
 export interface MixerState {
+  beat_fx: BeatFxState;
   channels: [ChannelState, ChannelState];
   /** −1 = deck 1 only … 1 = deck 2 only. */
   crossfader: number;
@@ -239,7 +253,12 @@ export function emptyMixer(): MixerState {
     color_fx: "filter",
     color: 0,
   });
-  return { channels: [channel(1), channel(2)], crossfader: 0, master_volume: 1 };
+  return {
+    channels: [channel(1), channel(2)],
+    crossfader: 0,
+    master_volume: 1,
+    beat_fx: { fx: "delay", beats: 1, level: 0.5, on: false, channel: "master" },
+  };
 }
 
 export const deckLetter = (deck: DeckId) => (deck === 1 ? "A" : "B");

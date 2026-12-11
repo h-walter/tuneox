@@ -500,6 +500,17 @@
   align-self: stretch;
 }
 
+.beat-fx {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 4px;
+  border-bottom: 1px solid var(--d-line);
+}
+
+.beat-fx select,
 .color-fx {
   width: 52px;
   font-size: 9px;

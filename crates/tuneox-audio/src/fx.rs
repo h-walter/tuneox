@@ -266,6 +266,234 @@ impl ColorUnit {
     }
 }
 
+// ── Beat FX ─────────────────────────────────────────────────────────────────
+
+/// The Beat FX, timed in beats of the assigned channel's tempo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BeatFx {
+    /// One repeat, `beats` later.
+    #[default]
+    Delay,
+    /// Repeats every `beats`, fading.
+    Echo,
+    /// Reverb (the beat setting doesn't apply).
+    Reverb,
+    /// A jet sweep: a short modulated delay, one cycle per `beats`.
+    Flanger,
+    /// A swirl of all-pass stages, one cycle per `beats`.
+    Phaser,
+    /// A filter sweeping up and down, one cycle per `beats`.
+    Filter,
+    /// Loops the `beats` played since it was turned on.
+    Roll,
+    /// Cuts the sound in and out, `beats` per cut.
+    Trans,
+}
+
+/// Where the Beat FX plays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FxChannel {
+    #[serde(rename = "1")]
+    Deck1,
+    #[serde(rename = "2")]
+    Deck2,
+    #[default]
+    Master,
+}
+
+/// Shortest and longest beat settings.
+pub const MIN_FX_BEATS: f32 = 1.0 / 16.0;
+pub const MAX_FX_BEATS: f32 = 16.0;
+/// Longest delay, echo or roll the buffers hold, in seconds.
+const BEAT_FX_MAX_S: f32 = 8.0;
+/// Tempo used when the channel's isn't known.
+const DEFAULT_BPM: f64 = 120.0;
+
+/// The Beat FX settings, as the engine reports them.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct BeatFxSettings {
+    pub fx: BeatFx,
+    /// 1/16 … 16 beats.
+    pub beats: f32,
+    /// Level/depth, 0–1.
+    pub level: f32,
+    pub on: bool,
+    pub channel: FxChannel,
+}
+
+impl Default for BeatFxSettings {
+    fn default() -> Self {
+        Self {
+            fx: BeatFx::Delay,
+            beats: 1.0,
+            level: 0.5,
+            on: false,
+            channel: FxChannel::Master,
+        }
+    }
+}
+
+/// The Beat FX unit.
+pub(crate) struct BeatUnit {
+    pub settings: BeatFxSettings,
+    sample_rate: f32,
+    kind: BeatFx,
+    mix: f32,
+    buffer: [Vec<f32>; 2],
+    write: usize,
+    /// Samples since it was turned on: the LFOs' and the gate's clock.
+    clock: u64,
+    reverbs: [Reverb; 2],
+    filters: [Svf; 2],
+    allpass: [[f32; 4]; 2],
+    /// Roll: the captured slice's length and where it's played from.
+    roll_len: usize,
+    roll_pos: usize,
+    gate: f32,
+}
+
+impl BeatUnit {
+    pub(crate) fn new(sample_rate: f32) -> Self {
+        let len = (BEAT_FX_MAX_S * sample_rate) as usize + 1;
+        Self {
+            settings: BeatFxSettings::default(),
+            sample_rate,
+            kind: BeatFx::Delay,
+            mix: 0.0,
+            buffer: [vec![0.0; len], vec![0.0; len]],
+            write: 0,
+            clock: 0,
+            reverbs: [Reverb::new(sample_rate, 0), Reverb::new(sample_rate, 23)],
+            filters: Default::default(),
+            allpass: [[0.0; 4]; 2],
+            roll_len: 0,
+            roll_pos: 0,
+            gate: 1.0,
+        }
+    }
+
+    pub(crate) fn idle(&self) -> bool {
+        !self.settings.on && self.mix == 0.0
+    }
+
+    /// Processes a block in place; `bpm` is the assigned channel's tempo.
+    pub(crate) fn process(&mut self, left: &mut [f32], right: &mut [f32], bpm: Option<f64>) {
+        let s = self.settings;
+        if s.fx != self.kind {
+            // A new effect starts clean.
+            let settings = self.settings;
+            *self = Self::new(self.sample_rate);
+            self.settings = settings;
+            self.kind = s.fx;
+        }
+        if self.idle() {
+            self.clock = 0;
+            self.roll_len = 0;
+            return;
+        }
+        let sr = self.sample_rate;
+        let len = self.buffer[0].len();
+        let beat_s = 60.0 / bpm.filter(|b| *b > 0.0).unwrap_or(DEFAULT_BPM) as f32;
+        let period_s = beat_s * s.beats.clamp(MIN_FX_BEATS, MAX_FX_BEATS);
+        let period = ((period_s * sr) as usize).clamp(1, len - 1);
+        let level = s.level.clamp(0.0, 1.0);
+        for i in 0..left.len() {
+            self.mix = if s.on {
+                (self.mix + 1.0 / FADE).min(1.0)
+            } else {
+                (self.mix - 1.0 / FADE).max(0.0)
+            };
+            if self.mix == 0.0 {
+                // Faded out: reset so the next start is fresh.
+                self.clock = 0;
+                self.roll_len = 0;
+                continue;
+            }
+            let dry = [left[i], right[i]];
+            let mut wet = dry;
+            let lfo = (self.clock as f32 / period as f32 * 2.0 * PI).sin() * 0.5 + 0.5;
+            match self.kind {
+                BeatFx::Delay | BeatFx::Echo => {
+                    let read = (self.write + len - period) % len;
+                    for c in 0..2 {
+                        let delayed = self.buffer[c][read];
+                        let feedback = if self.kind == BeatFx::Echo { 0.6 } else { 0.0 };
+                        self.buffer[c][self.write] = dry[c] + delayed * feedback;
+                        wet[c] = dry[c] + delayed * level;
+                    }
+                }
+                BeatFx::Reverb => {
+                    for c in 0..2 {
+                        wet[c] = dry[c] + self.reverbs[c].run(dry[c]) * level * 2.0;
+                    }
+                }
+                BeatFx::Flanger => {
+                    // 0.5–7 ms, with feedback.
+                    let delay = ((0.0005 + 0.0065 * lfo) * sr) as usize + 1;
+                    let read = (self.write + len - delay) % len;
+                    for c in 0..2 {
+                        let delayed = self.buffer[c][read];
+                        self.buffer[c][self.write] = dry[c] + delayed * 0.6;
+                        wet[c] = dry[c] * (1.0 - 0.5 * level) + delayed * 0.5 * level;
+                    }
+                }
+                BeatFx::Phaser => {
+                    // Four first-order all-passes, swept 200 Hz–4 kHz.
+                    let f = 200.0 * 20f32.powf(lfo);
+                    let t = (PI * f / sr).tan();
+                    let a = (t - 1.0) / (t + 1.0);
+                    for c in 0..2 {
+                        let mut x = dry[c];
+                        for z in &mut self.allpass[c] {
+                            let y = a * x + *z;
+                            *z = x - a * y;
+                            x = y;
+                        }
+                        wet[c] = dry[c] * (1.0 - 0.5 * level) + x * 0.5 * level;
+                    }
+                }
+                BeatFx::Filter => {
+                    let freq = 150.0 * 50f32.powf(lfo);
+                    for c in 0..2 {
+                        let (low, _) = self.filters[c].run(dry[c], freq, 2.0, sr);
+                        wet[c] = dry[c] + (low - dry[c]) * level;
+                    }
+                }
+                BeatFx::Roll => {
+                    if self.roll_len == 0 {
+                        self.roll_len = period;
+                        self.roll_pos = 0;
+                    }
+                    for c in 0..2 {
+                        if self.clock < self.roll_len as u64 {
+                            // The first pass is played and captured.
+                            self.buffer[c][self.roll_pos] = dry[c];
+                        } else {
+                            wet[c] = dry[c] + (self.buffer[c][self.roll_pos] - dry[c]) * level;
+                        }
+                    }
+                    self.roll_pos = (self.roll_pos + 1) % self.roll_len;
+                }
+                BeatFx::Trans => {
+                    let phase = (self.clock % period as u64) as f32 / period as f32;
+                    let target = if phase < 0.5 { 1.0 } else { 1.0 - level };
+                    // ~2 ms edges, so the cuts don't click.
+                    self.gate += (target - self.gate) * (1.0 - (-1.0 / (0.002 * sr)).exp());
+                    for c in 0..2 {
+                        wet[c] = dry[c] * self.gate;
+                    }
+                }
+            }
+            self.write = (self.write + 1) % len;
+            self.clock += 1;
+            left[i] = dry[0] + (wet[0] - dry[0]) * self.mix;
+            right[i] = dry[1] + (wet[1] - dry[1]) * self.mix;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -362,5 +590,119 @@ mod tests {
             .max_by(|&a, &b| l[a].abs().total_cmp(&l[b].abs()))
             .unwrap();
         assert!((peak as i64 - 18_000).abs() < 50, "{peak}");
+    }
+
+    fn beat(fx: BeatFx, beats: f32, level: f32) -> BeatUnit {
+        let mut unit = BeatUnit::new(48_000.0);
+        unit.settings = BeatFxSettings {
+            fx,
+            beats,
+            level,
+            on: true,
+            channel: FxChannel::Master,
+        };
+        unit
+    }
+
+    #[test]
+    fn beat_fx_off_leaves_the_signal_alone() {
+        for fx in [
+            BeatFx::Delay,
+            BeatFx::Echo,
+            BeatFx::Reverb,
+            BeatFx::Flanger,
+            BeatFx::Phaser,
+            BeatFx::Filter,
+            BeatFx::Roll,
+            BeatFx::Trans,
+        ] {
+            let mut unit = beat(fx, 1.0, 1.0);
+            unit.settings.on = false;
+            let (mut l, mut r) = (tone(440.0, 4800), tone(440.0, 4800));
+            unit.process(&mut l, &mut r, Some(120.0));
+            assert_eq!(l, tone(440.0, 4800), "{fx:?}");
+        }
+    }
+
+    #[test]
+    fn every_beat_fx_changes_the_sound_and_stays_bounded() {
+        let dry = tone(440.0, 96_000);
+        for fx in [
+            BeatFx::Delay,
+            BeatFx::Echo,
+            BeatFx::Reverb,
+            BeatFx::Flanger,
+            BeatFx::Phaser,
+            BeatFx::Filter,
+            BeatFx::Roll,
+            BeatFx::Trans,
+        ] {
+            // A tone that changes halfway, so a delay or roll is heard against it.
+            let input: Vec<f32> = dry
+                .iter()
+                .enumerate()
+                .map(|(i, x)| if i < 30_000 { *x } else { x * 0.2 })
+                .collect();
+            let mut unit = beat(fx, 0.5, 1.0);
+            let (mut l, mut r) = (input.clone(), input.clone());
+            unit.process(&mut l, &mut r, Some(120.0));
+            let diff: Vec<f32> = l.iter().zip(&input).map(|(w, d)| w - d).collect();
+            assert!(l.iter().all(|x| x.is_finite() && x.abs() < 4.0), "{fx:?}");
+            assert!(
+                rms(&diff[30_000..]) > 0.01,
+                "{fx:?} changes the sound: {}",
+                rms(&diff[30_000..])
+            );
+        }
+    }
+
+    #[test]
+    fn the_delay_repeats_after_the_set_beats() {
+        // Half a beat at 120 BPM = 0.25 s = 12 000 samples.
+        let mut unit = beat(BeatFx::Delay, 0.5, 1.0);
+        let (mut l, mut r) = (vec![0.0; 1000], vec![0.0; 1000]);
+        unit.process(&mut l, &mut r, Some(120.0));
+        let mut l = vec![0.0; 24_000];
+        l[0] = 1.0;
+        let mut r = l.clone();
+        unit.process(&mut l, &mut r, Some(120.0));
+        let peak = (100..24_000)
+            .max_by(|&a, &b| l[a].abs().total_cmp(&l[b].abs()))
+            .unwrap();
+        assert_eq!(peak, 12_000);
+    }
+
+    #[test]
+    fn roll_loops_what_played_since_it_came_on() {
+        // A ramp: after one beat (24 000 samples at 120 BPM) the roll plays it again.
+        let mut unit = beat(BeatFx::Roll, 1.0, 1.0);
+        let ramp: Vec<f32> = (0..72_000)
+            .map(|i| (i % 10_000) as f32 / 20_000.0)
+            .collect();
+        let (mut l, mut r) = (ramp.clone(), ramp.clone());
+        unit.process(&mut l, &mut r, Some(120.0));
+        for i in [24_000 + 500, 24_000 + 7_000, 48_000 + 3_000] {
+            assert!(
+                (l[i] - ramp[i % 24_000]).abs() < 1e-6,
+                "{i}: {} vs {}",
+                l[i],
+                ramp[i % 24_000]
+            );
+        }
+    }
+
+    #[test]
+    fn trans_cuts_on_the_beat() {
+        let mut unit = beat(BeatFx::Trans, 1.0, 1.0);
+        let (mut l, mut r) = (vec![0.5; 48_000], vec![0.5; 48_000]);
+        unit.process(&mut l, &mut r, Some(120.0));
+        // First half of each beat open, second half shut.
+        assert!(
+            l[6_000] > 0.49 && l[18_000] < 0.01 && l[30_000] > 0.49,
+            "{} {} {}",
+            l[6_000],
+            l[18_000],
+            l[30_000]
+        );
     }
 }
