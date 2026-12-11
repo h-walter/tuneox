@@ -23,6 +23,7 @@ tuneox-core.workspace = true
 tuneox-library.workspace = true
 tuneox-pioneer.workspace = true
 lofty = "0.26.0"
+plist = { version = "1.10", default-features = false }
 libc = "0.2"
 midir = "0.11"
 

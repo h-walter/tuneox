@@ -4,6 +4,8 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::deck::DECKS;
+
 /// One deck, as of `at_ms` on the engine clock.
 ///
 /// The playhead is a clock, not a stream of positions: the deck was at
@@ -12,7 +14,7 @@ use serde::{Deserialize, Serialize};
 /// `position_us + (now_ms − at_ms) × 1000 × rate` every frame.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct DeckState {
-    /// 1 or 2.
+    /// 1–4.
     pub deck: u8,
     pub track_id: Option<i64>,
     /// The track is still being decoded. Playback can start before it ends.
@@ -26,7 +28,7 @@ pub struct DeckState {
     /// Engine clock (monotonic milliseconds) when `position_us` was heard.
     pub at_ms: f64,
     /// Track microseconds per real microsecond; 0 when paused or waiting for
-    /// the decoder.
+    /// the decoder, negative in reverse.
     pub rate: f64,
     /// Track length; an estimate while `loading`.
     pub duration_us: i64,
@@ -55,6 +57,23 @@ pub struct DeckState {
     /// Levels of the deck's stems (vocals, drums, bass, other), once its
     /// track's stems are attached.
     pub stems: Option<[f32; 4]>,
+    /// SLIP: reverse, scratching, pausing and beat loops leave the track
+    /// running underneath; playback picks up there when they end.
+    #[serde(default)]
+    pub slip: bool,
+    /// REV: playing backwards.
+    #[serde(default)]
+    pub reverse: bool,
+    /// During a slip move (or loop roll): where the track running
+    /// underneath has got to, where playback will pick up.
+    #[serde(default)]
+    pub slip_position_us: Option<i64>,
+    /// A loop roll is held.
+    #[serde(default)]
+    pub loop_roll: bool,
+    /// A brake or spin-back is slowing the deck to a stop.
+    #[serde(default)]
+    pub braking: bool,
     /// A pitch bend button held right now.
     pub pitch_bend: Option<BendDirection>,
     /// The cue point; none until one is set (a freshly loaded deck has none).
@@ -100,6 +119,19 @@ pub enum SyncPhase {
     #[default]
     Beat,
     Bar,
+}
+
+/// Where a deck parks when a track loads (rekordbox's Auto Cue).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AutoCue {
+    /// 0:00, as rekordbox's EXPORT mode (the default).
+    #[default]
+    Off,
+    /// The grid's first beat.
+    FirstBeat,
+    /// The first memory cue (armed if it's a loop), else the first beat.
+    MemoryCue,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -169,6 +201,11 @@ impl DeckState {
             master_tempo: false,
             key_shift: 0,
             stems: None,
+            slip: false,
+            reverse: false,
+            slip_position_us: None,
+            loop_roll: false,
+            braking: false,
             pitch_bend: None,
             cue_us: None,
             cue_hot_cue: None,
@@ -184,7 +221,7 @@ impl DeckState {
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ChannelState {
-    /// 1 or 2.
+    /// 1–4.
     pub deck: u8,
     /// Channel fader, 0–1 (linear gain).
     pub volume: f32,
@@ -211,9 +248,10 @@ pub struct ChannelState {
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct MixerState {
-    /// Channels for decks 1 and 2.
-    pub channels: [ChannelState; 2],
-    /// −1 = deck 1 only, 0 = both, 1 = deck 2 only (constant-power curve).
+    /// Channels for decks 1–4.
+    pub channels: [ChannelState; DECKS],
+    /// −1 = A side only (decks 1 and 3), 0 = both, 1 = B side only (2 and
+    /// 4); constant-power curve.
     pub crossfader: f32,
     /// 0–1 (linear gain).
     pub master_volume: f32,
@@ -251,8 +289,8 @@ pub struct OutputInfo {
 pub struct PlayerStatus {
     /// False until a deck command starts the engine.
     pub running: bool,
-    /// Decks 1 and 2.
-    pub decks: [DeckState; 2],
+    /// Decks 1–4.
+    pub decks: [DeckState; DECKS],
     pub mixer: MixerState,
     /// "Gate playback during Pause": a hot cue pressed while paused plays
     /// only while held. Off by default (it jumps and plays).
@@ -260,7 +298,14 @@ pub struct PlayerStatus {
     /// rekordbox's Smart Cue: a hot cue press also moves the cue point
     /// there. Off by default.
     pub smart_cue: bool,
-    /// Quantize resolution in beats for both decks: 0.125, 0.25, 0.5 or 1
+    /// Where a deck parks when a track loads.
+    #[serde(default)]
+    pub auto_cue: AutoCue,
+    /// Loading a track fills the pads with its hot cues (default). Off: the
+    /// pads start empty and pressing one recalls the saved hot cue for it.
+    #[serde(default = "yes")]
+    pub hot_cue_auto_load: bool,
+    /// Quantize resolution in beats for all decks: 0.125, 0.25, 0.5 or 1
     /// (rekordbox EXPORT's "Quantize Beat Value"; default 1).
     pub quantize_beats: f64,
     /// What beat sync aligns: `beat` (rekordbox) or `bar` (a TuneOx extra).
@@ -275,10 +320,12 @@ impl PlayerStatus {
     pub fn idle() -> Self {
         Self {
             running: false,
-            decks: [DeckState::empty(1), DeckState::empty(2)],
+            decks: std::array::from_fn(|d| DeckState::empty(d as u8 + 1)),
             mixer: crate::Engine::default_mixer_state(),
             hot_cue_gate: false,
             smart_cue: false,
+            auto_cue: AutoCue::Off,
+            hot_cue_auto_load: true,
             quantize_beats: 1.0,
             sync_phase: SyncPhase::Beat,
             preview: PreviewState::idle(),
@@ -357,4 +404,8 @@ pub enum EngineEvent {
     Preview(Box<PreviewEvent>),
     /// Meter levels, about 20 times a second while there's signal.
     Levels(crate::mixer::Levels),
+}
+
+fn yes() -> bool {
+    true
 }

@@ -1,4 +1,4 @@
-//! The DSP core: two decks, sync and the mixer. It runs on the audio thread
+//! The DSP core: four decks, sync and the mixer. It runs on the audio thread
 //! (or the caller's thread for the offline engine) and talks to the rest of
 //! the engine only through lock-free queues and a triple buffer:
 //!
@@ -14,7 +14,7 @@ use std::sync::Arc;
 use rtrb::{Consumer, Producer};
 
 use crate::deck::{
-    Deck, HOT_CUES, HotCue, LoadedTrack, Loop, MAX_BPM, MEMORY_CUES, MIN_BPM, MemoryTarget,
+    DECKS, Deck, HOT_CUES, HotCue, LoadedTrack, Loop, MAX_BPM, MEMORY_CUES, MIN_BPM, MemoryTarget,
     ScrubPhase, SyncMode,
 };
 use crate::grid::{BEATS_PER_BAR, Grid, wrap_phase, wrap_to};
@@ -177,13 +177,33 @@ pub(crate) enum Control {
         deck: usize,
         semitones: i8,
     },
+    Slip {
+        deck: usize,
+        on: bool,
+    },
+    Reverse {
+        deck: usize,
+        on: bool,
+    },
+    Brake {
+        deck: usize,
+        seconds: f64,
+        spin_back: bool,
+    },
+    LoopRoll {
+        deck: usize,
+        beats: f64,
+        press: bool,
+    },
     Quantize {
         deck: usize,
         on: bool,
     },
     HotCueGate(bool),
     SmartCue(bool),
-    /// Quantize resolution in beats, both decks.
+    AutoCue(crate::AutoCue),
+    HotCueAutoLoad(bool),
+    /// Quantize resolution in beats, all decks.
     QuantizeBeats(f64),
     /// Beat sync aligns bars (true) or beats.
     SyncBars(bool),
@@ -249,6 +269,11 @@ pub(crate) struct DeckSnapshot {
     pub key_shift: i8,
     pub stems: bool,
     pub stem_gains: [f32; 4],
+    pub slip: bool,
+    pub reverse: bool,
+    pub slip_position: Option<f64>,
+    pub rolling: bool,
+    pub braking: bool,
     pub bend: i8,
     pub cue: Option<f64>,
     pub cue_hot_cue: Option<u8>,
@@ -275,13 +300,15 @@ pub(crate) struct PreviewSnapshot {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct Snapshot {
-    pub decks: [DeckSnapshot; 2],
+    pub decks: [DeckSnapshot; DECKS],
     pub preview: PreviewSnapshot,
     pub mixer: MixerSettings,
     pub levels: crate::mixer::Levels,
     pub sampler: crate::sampler::SamplerSnapshot,
     pub hot_cue_gate: bool,
     pub smart_cue: bool,
+    pub auto_cue: crate::AutoCue,
+    pub hot_cue_auto_load: bool,
     pub quantize_beats: f64,
     pub sync_bars: bool,
     /// Sequence number of the last command applied.
@@ -291,7 +318,7 @@ pub(crate) struct Snapshot {
 }
 
 pub(crate) struct Core {
-    decks: [Deck; 2],
+    decks: [Deck; DECKS],
     preview: PreviewVoice,
     mixer: Mixer,
     master: Option<usize>,
@@ -300,6 +327,8 @@ pub(crate) struct Core {
     /// rekordbox's Smart Cue (off by default): a hot cue press also moves
     /// the cue point there.
     smart_cue: bool,
+    auto_cue: crate::AutoCue,
+    hot_cue_auto_load: bool,
     /// Beat sync aligns the bar, not just the beat (a TuneOx extra).
     sync_bars: bool,
     device_rate: f64,
@@ -307,8 +336,8 @@ pub(crate) struct Core {
     garbage: Producer<Garbage>,
     state: triple_buffer::Input<Snapshot>,
     applied_seq: u64,
-    /// Left/right for deck 1, deck 2 and the preview voice.
-    voice_buffers: [[f32; SUB_BLOCK]; 6],
+    /// Left/right for each deck, then the preview voice.
+    voice_buffers: [[f32; SUB_BLOCK]; 2 * DECKS + 2],
     block: Box<[f32]>,
     /// The cue bus and the unmixed decks for the same frames.
     cue_block: Box<[f32]>,
@@ -328,22 +357,24 @@ impl Core {
         state: triple_buffer::Input<Snapshot>,
     ) -> Self {
         let mut core = Self {
-            decks: [Deck::default(), Deck::default()],
+            decks: std::array::from_fn(|_| Deck::default()),
             preview: PreviewVoice::default(),
             mixer: Mixer::new(device_rate as f64),
             master: None,
             hot_cue_gate: false,
             smart_cue: false,
+            auto_cue: crate::AutoCue::Off,
+            hot_cue_auto_load: true,
             sync_bars: false,
             device_rate: device_rate as f64,
             commands,
             garbage,
             state,
             applied_seq: 0,
-            voice_buffers: [[0.0; SUB_BLOCK]; 6],
+            voice_buffers: [[0.0; SUB_BLOCK]; 2 * DECKS + 2],
             block: vec![0.0; MAX_BLOCK * 2].into_boxed_slice(),
             cue_block: vec![0.0; MAX_BLOCK * 2].into_boxed_slice(),
-            deck_block: vec![0.0; MAX_BLOCK * 4].into_boxed_slice(),
+            deck_block: vec![0.0; MAX_BLOCK * 2 * DECKS].into_boxed_slice(),
             routing: crate::OutputRouting::default(),
             recorder: None,
             sampler: Default::default(),
@@ -387,33 +418,42 @@ impl Core {
             if start > 0 {
                 self.update_rates();
             }
-            let [l0, r0, l1, r1, lp, rp] = &mut self.voice_buffers;
             let rate = self.device_rate;
-            self.decks[0].render(&mut l0[..n], &mut r0[..n], rate);
-            self.decks[1].render(&mut l1[..n], &mut r1[..n], rate);
-            for deck in &mut self.decks {
+            let (voices, preview) = self.voice_buffers.split_at_mut(2 * DECKS);
+            for (deck, [l, r]) in self.decks.iter_mut().zip(voices.as_chunks_mut::<2>().0) {
+                deck.render(&mut l[..n], &mut r[..n], rate);
                 deck.tick_release(n as u32);
             }
-            lp[..n].fill(0.0);
-            rp[..n].fill(0.0);
-            self.preview.render(&mut lp[..n], &mut rp[..n], rate);
-            let bpm = |d: &Deck| d.original_bpm().map(|b| b * d.nominal_rate);
+            let (lp, rp) = preview.split_at_mut(1);
+            let (lp, rp) = (&mut lp[0][..n], &mut rp[0][..n]);
+            lp.fill(0.0);
+            rp.fill(0.0);
+            self.preview.render(lp, rp, rate);
             for i in 0..n {
-                let d = &mut self.deck_block[4 * (start + i)..4 * (start + i + 1)];
-                d.copy_from_slice(&[l0[i], r0[i], l1[i], r1[i]]);
+                let at = 2 * DECKS * (start + i);
+                for d in 0..DECKS {
+                    self.deck_block[at + 2 * d] = voices[2 * d][i];
+                    self.deck_block[at + 2 * d + 1] = voices[2 * d + 1][i];
+                }
             }
+            let bpm = |d: &Deck| d.original_bpm().map(|b| b * d.nominal_rate);
             // The sync master's tempo, else the first deck that has one.
             let master_bpm = self
                 .master
                 .and_then(|m| bpm(&self.decks[m]))
-                .or_else(|| bpm(&self.decks[0]))
-                .or_else(|| bpm(&self.decks[1]));
-            self.sampler
-                .render(&mut lp[..n], &mut rp[..n], rate, master_bpm);
+                .or_else(|| self.decks.iter().find_map(bpm));
+            self.sampler.render(lp, rp, rate, master_bpm);
+            let mut bpms = [None; DECKS + 1];
+            for (b, d) in bpms.iter_mut().zip(&self.decks) {
+                *b = bpm(d);
+            }
+            bpms[DECKS] = master_bpm;
+            let decks: [(&[f32], &[f32]); DECKS] =
+                std::array::from_fn(|d| (&voices[2 * d][..n], &voices[2 * d + 1][..n]));
             self.mixer.process(
-                [(&l0[..n], &r0[..n]), (&l1[..n], &r1[..n])],
-                [bpm(&self.decks[0]), bpm(&self.decks[1]), master_bpm],
-                (&lp[..n], &rp[..n]),
+                &decks,
+                bpms,
+                (lp, rp),
                 &mut self.block[2 * start..2 * (start + n)],
             );
             self.cue_block[2 * start..2 * (start + n)].copy_from_slice(&self.mixer.cue[..2 * n]);
@@ -432,11 +472,11 @@ impl Core {
     /// Frame `i` of the last rendered block, on every bus.
     pub(crate) fn buses(&self, i: usize) -> crate::output::Buses {
         let s = &self.mixer.settings;
-        let d = &self.deck_block[4 * i..4 * i + 4];
+        let d = &self.deck_block[2 * DECKS * i..2 * DECKS * (i + 1)];
         crate::output::Buses {
             master: [self.block[2 * i], self.block[2 * i + 1]],
             cue: [self.cue_block[2 * i], self.cue_block[2 * i + 1]],
-            decks: [[d[0], d[1]], [d[2], d[3]]],
+            decks: std::array::from_fn(|k| [d[2 * k], d[2 * k + 1]]),
             cue_mix: s.cue_mix,
             phones_level: s.phones_level,
             booth_level: s.booth_level,
@@ -486,6 +526,7 @@ impl Core {
                 if let Some(stems) = self.decks[deck].stems.take() {
                     self.discard(Garbage::Stems(stems));
                 }
+                self.decks[deck].after_load(self.auto_cue, self.hot_cue_auto_load);
                 if let Some(pcm) = pcm {
                     self.discard(Garbage::Track(pcm));
                 }
@@ -648,8 +689,18 @@ impl Core {
             Control::KeyShift { deck, semitones } => {
                 self.decks[deck].key_shift = semitones.clamp(-12, 12)
             }
+            Control::Slip { deck, on } => self.decks[deck].set_slip(on),
+            Control::Reverse { deck, on } => self.decks[deck].set_reverse(on),
+            Control::Brake {
+                deck,
+                seconds,
+                spin_back,
+            } => self.decks[deck].brake(seconds, spin_back),
+            Control::LoopRoll { deck, beats, press } => self.decks[deck].loop_roll(beats, press),
             Control::HotCueGate(on) => self.hot_cue_gate = on,
             Control::SmartCue(on) => self.smart_cue = on,
+            Control::AutoCue(mode) => self.auto_cue = mode,
+            Control::HotCueAutoLoad(on) => self.hot_cue_auto_load = on,
             Control::QuantizeBeats(beats) => {
                 for deck in &mut self.decks {
                     deck.quantize_beats = beats;
@@ -681,12 +732,19 @@ impl Core {
         }
     }
 
-    /// The master's track was replaced: master passes to the other deck.
+    /// Another loaded deck to take over as master: a playing one first.
+    fn other_master(&self, deck: usize) -> Option<usize> {
+        let others = || (0..DECKS).filter(move |&d| d != deck && self.decks[d].loaded());
+        others()
+            .find(|&d| self.decks[d].play_latched)
+            .or_else(|| others().next())
+    }
+
+    /// The master's track was replaced: master passes to another deck.
     fn on_track_changed(&mut self, deck: usize) {
         if self.master == Some(deck) {
-            let other = 1 - deck;
             self.master = None;
-            if self.decks[other].loaded() {
+            if let Some(other) = self.other_master(deck) {
                 // It was following the old track: keep the tempo it had.
                 let d = &mut self.decks[other];
                 if d.sync != SyncMode::Off {
@@ -708,9 +766,10 @@ impl Core {
         }
         self.decks[deck].sync = mode;
         if self.master.is_none_or(|m| !self.decks[m].loaded()) {
-            let other = 1 - deck;
-            let other_playing = self.decks[other].loaded() && self.decks[other].play_latched;
-            self.make_master(if other_playing { other } else { deck });
+            let playing = self
+                .other_master(deck)
+                .filter(|&d| self.decks[d].play_latched);
+            self.make_master(playing.unwrap_or(deck));
         }
     }
 
@@ -741,7 +800,7 @@ impl Core {
 
     fn update_mixer(&mut self, update: MixerUpdate) {
         let settings = &mut self.mixer.settings;
-        if let Some(deck) = update.deck.filter(|&d| d < 2) {
+        if let Some(deck) = update.deck.filter(|&d| d < DECKS) {
             let channel = &mut settings.channels[deck];
             if let Some(volume) = update.volume {
                 channel.volume = volume.clamp(0.0, 1.0);
@@ -807,7 +866,7 @@ impl Core {
     /// small phase correction or a jump for large errors, times any pitch
     /// bend. Effective tempos stay within 40–499 BPM.
     fn update_rates(&mut self) {
-        for deck in 0..2 {
+        for deck in 0..DECKS {
             let fader = self.decks[deck].fader_rate();
             let follow = self
                 .master
@@ -913,7 +972,7 @@ impl Core {
 
     fn publish(&mut self, at_ms: f64) {
         let snapshot = Snapshot {
-            decks: [self.deck_snapshot(0), self.deck_snapshot(1)],
+            decks: std::array::from_fn(|d| self.deck_snapshot(d)),
             preview: PreviewSnapshot {
                 load_id: self.preview.load_id,
                 playing: self.preview.playing,
@@ -925,6 +984,8 @@ impl Core {
             sampler: self.sampler.snapshot(),
             hot_cue_gate: self.hot_cue_gate,
             smart_cue: self.smart_cue,
+            auto_cue: self.auto_cue,
+            hot_cue_auto_load: self.hot_cue_auto_load,
             quantize_beats: self.decks[0].quantize_beats,
             sync_bars: self.sync_bars,
             applied_seq: self.applied_seq,
@@ -943,7 +1004,7 @@ impl Core {
             position: d.pos,
             rate: match d.scrub_velocity() {
                 Some(velocity) => velocity,
-                None if d.moving() && !d.stalled => d.nominal_rate * d.bend_factor(),
+                None if d.moving() && !d.stalled => d.nominal_rate * d.bend_factor() * d.speed(),
                 None => 0.0,
             },
             tempo_percent: if following || d.nominal_rate != d.fader_rate() {
@@ -962,6 +1023,11 @@ impl Core {
             key_shift: d.key_shift,
             stems: d.stems.is_some(),
             stem_gains: d.stem_gains,
+            slip: d.slip,
+            reverse: d.reverse,
+            slip_position: d.slip_position(),
+            rolling: d.rolling,
+            braking: d.braking(),
             bend: d.bend,
             cue: d.cue,
             cue_hot_cue: d.cue_hot_cue,

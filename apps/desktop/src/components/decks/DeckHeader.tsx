@@ -139,6 +139,10 @@ function Overview({ deck }: { deck: DeckId }) {
   );
 }
 
+/** Loop roll pad sizes, as rekordbox's roll pads. */
+const ROLL_BEATS = [0.25, 0.5, 1, 2];
+const ROLL_LABELS: Record<number, string> = { 0.25: "¼", 0.5: "½" };
+
 function FunctionRow({ deck, state, onGrid }: { deck: DeckId; state: DeckState; onGrid: () => void }) {
   const settings = useSettings();
   const size = settings.loopBeats[deck - 1];
@@ -185,6 +189,17 @@ function FunctionRow({ deck, state, onGrid }: { deck: DeckId; state: DeckState; 
         </DeckButton>
         <DeckButton className="arrow" disabled={!loaded} title="Double the loop size" onClick={() => act.loopSize(deck, "double")}>
           ›
+        </DeckButton>
+      </div>
+      <DeckButton className="txt" disabled={!loaded} title="Make the beat at the playhead beat 1 of a bar, moving nothing (1.1 Bars)" onClick={() => act.gridShiftBars(deck)}>
+        1.1
+      </DeckButton>
+      <div className="group">
+        <DeckButton className="arrow" disabled={!loaded} title="Shrink the beat interval 0.1 ms (⇧-click: 1 ms); the beat at the playhead stays" onClick={(e) => act.gridStretch(deck, e.shiftKey ? -1 : -0.1)}>
+          ⇤
+        </DeckButton>
+        <DeckButton className="arrow" disabled={!loaded} title="Widen the beat interval 0.1 ms (⇧-click: 1 ms); the beat at the playhead stays" onClick={(e) => act.gridStretch(deck, e.shiftKey ? 1 : 0.1)}>
+          ⇥
         </DeckButton>
       </div>
       <div className="group tempo">
@@ -256,6 +271,37 @@ function FunctionRow({ deck, state, onGrid }: { deck: DeckId; state: DeckState; 
       >
         Q
       </DeckButton>
+      <div className="group slip">
+        <DeckButton
+          className="txt"
+          active={state.slip}
+          title="SLIP: reverse, scratching, pausing and loops leave the track running underneath; playback picks up there"
+          onClick={() => act.slip(deck)}
+        >
+          SLIP
+        </DeckButton>
+        <DeckButton className="txt" disabled={!loaded} active={state.reverse} title="REV: play backwards" onClick={() => act.reverse(deck)}>
+          REV
+        </DeckButton>
+        <DeckButton className="txt" disabled={!loaded || !state.playing} active={state.braking} title="Brake to a stop, like a turntable switched off (⌥-click: spin back)" onClick={(e) => act.brake(deck, e.altKey)}>
+          BRAKE
+        </DeckButton>
+      </div>
+      <div className="group roll" title="Loop roll: loops while held, then playback picks up where the track would have been">
+        {ROLL_BEATS.map((beats) => (
+          <HoldButton
+            key={beats}
+            className="txt"
+            disabled={!loaded || state.bpm == null}
+            active={state.loop_roll && state.loop?.beats != null && Math.abs(state.loop.beats - beats) < 1e-6}
+            title={`Roll ${formatBeats(beats)} beat${beats > 1 ? "s" : ""} while held`}
+            onPress={() => act.loopRoll(deck, beats, "press")}
+            onRelease={() => act.loopRoll(deck, beats, "release")}
+          >
+            {ROLL_LABELS[beats] ?? beats}
+          </HoldButton>
+        ))}
+      </div>
     </div>
   );
 }

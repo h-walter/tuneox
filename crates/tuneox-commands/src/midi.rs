@@ -176,7 +176,7 @@ pub(crate) fn translate(
     steps: i32,
     status: &Value,
 ) -> Option<(&'static str, Value)> {
-    let deck = b.deck.clamp(1, 2);
+    let deck = b.deck.clamp(1, 4);
     let d = &status["decks"][deck as usize - 1];
     let ch = &status["mixer"]["channels"][deck as usize - 1];
     let action = if pressed { "press" } else { "release" };
@@ -195,7 +195,7 @@ pub(crate) fn translate(
                 json!({ "deck": deck, "slot": n - 1, "action": action }),
             )),
             "Sampler" => {
-                let slot = (deck as usize - 1) * 8 + n;
+                let slot = (deck as usize - 1) % 2 * 8 + n;
                 pressed.then(|| {
                     (
                         "sampler_play",
@@ -323,7 +323,7 @@ pub(crate) fn translate(
 
 /// Whether a binding's LED should be lit.
 fn lit(b: &Binding, status: &Value) -> Option<bool> {
-    let deck = b.deck.clamp(1, 2) as usize - 1;
+    let deck = b.deck.clamp(1, 4) as usize - 1;
     let d = &status["decks"][deck];
     let f = b.function.as_str();
     if let Some((pad, "HotCue")) = f.strip_prefix("PAD").and_then(|r| r.split_once('_')) {
@@ -381,7 +381,7 @@ struct State {
     /// 14-bit controls' last MSB, by (status, number).
     msb: HashMap<(u8, u8), u8>,
     /// When each deck's jog last turned (its pitch bend ends after a pause).
-    bends: [Option<Instant>; 2],
+    bends: [Option<Instant>; 4],
     leds: HashMap<[u8; 2], bool>,
     inputs: Vec<(String, MidiInputConnection<()>)>,
     output: Option<(String, MidiOutputConnection)>,
@@ -430,7 +430,7 @@ impl MidiHost {
                     learning: None,
                     status: Value::Null,
                     msb: HashMap::new(),
-                    bends: [None; 2],
+                    bends: [None; 4],
                     leds: HashMap::new(),
                     inputs: Vec::new(),
                     output: None,
@@ -463,7 +463,7 @@ impl MidiHost {
                     learning: None,
                     status: json!({}),
                     msb: HashMap::new(),
-                    bends: [None; 2],
+                    bends: [None; 4],
                     leds: HashMap::new(),
                     inputs: Vec::new(),
                     output: None,
@@ -615,7 +615,7 @@ impl MidiHost {
                 }
             };
             let steps = data2 as i32 - 64;
-            if binding.kind == Kind::Jog && (1..=2).contains(&binding.deck) {
+            if binding.kind == Kind::Jog && (1..=4).contains(&binding.deck) {
                 s.bends[binding.deck as usize - 1] = Some(Instant::now());
             }
             translate(&binding, data2 > 0, value, steps, &s.status)

@@ -5,6 +5,7 @@
 
 import { EngineClock } from "./clock";
 import {
+  DECKS,
   emptyDeck,
   emptyMixer,
   type DeckId,
@@ -44,15 +45,12 @@ function isAtCue(state: DeckState): boolean {
 
 export class DeckStore {
   readonly clock = new EngineClock();
-  private auth: [DeckState, DeckState] = [emptyDeck(1), emptyDeck(2)];
-  private patches: [Map<number, Partial<DeckState>>, Map<number, Partial<DeckState>>] = [new Map(), new Map()];
-  private effective: [DeckState, DeckState] = [this.auth[0], this.auth[1]];
-  private views: [DeckView, DeckView] = [
-    { state: this.auth[0], atCue: false },
-    { state: this.auth[1], atCue: false },
-  ];
-  private keys: [string, string] = [viewKey(this.auth[0]), viewKey(this.auth[1])];
-  private deckListeners: [Set<Listener>, Set<Listener>] = [new Set(), new Set()];
+  private auth: DeckState[] = DECKS.map(emptyDeck);
+  private patches: Map<number, Partial<DeckState>>[] = DECKS.map(() => new Map());
+  private effective: DeckState[] = [...this.auth];
+  private views: DeckView[] = this.auth.map((state) => ({ state, atCue: false }));
+  private keys: string[] = this.auth.map(viewKey);
+  private deckListeners: Set<Listener>[] = DECKS.map(() => new Set());
   private frameListeners = new Set<(deck: DeckId) => void>();
   private mixerListeners = new Set<Listener>();
   private nextPatch = 1;

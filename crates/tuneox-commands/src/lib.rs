@@ -9,6 +9,7 @@
 mod add_files;
 mod analysis;
 mod app_settings;
+mod apple_music;
 mod artwork;
 mod audio_device;
 mod automix;
@@ -26,6 +27,7 @@ mod file_tags;
 mod grid_edit;
 mod history;
 pub mod host;
+mod hot_cue_banks;
 mod import_rekordbox;
 mod library;
 pub mod midi;
@@ -59,13 +61,15 @@ use tuneox_library::Library;
 pub use add_files::{
     AddFailure, AddFiles, AddFilesInput, AddFilesOutput, AddFolder, AddFolderInput,
     ConsolidateTracks, ConsolidateTracksInput, ConsolidateTracksOutput, ReplaceTrackFile,
-    ReplaceTrackFileInput, ReplaceTrackFileOutput,
+    ReplaceTrackFileInput, ReplaceTrackFileOutput, ScanWatchFolders, SetWatchFolders,
+    SetWatchFoldersInput, WatchFoldersOutput,
 };
 pub use analysis::{
     AnalysisStatus, AnalysisStatusInput, AnalysisStatusOutput, AnalyzeTracks, AnalyzeTracksInput,
     Analyzer, CancelAnalysis, SetAnalysisLock,
 };
 pub use app_settings::{GetSettings, SetSettings};
+pub use apple_music::{ImportAppleMusic, ImportAppleMusicInput, ImportAppleMusicOutput};
 pub use artwork::{
     ArtworkGroup, FindTracksWithoutArtwork, FindTracksWithoutArtworkInput,
     FindTracksWithoutArtworkOutput, GetArtwork, GetArtworkInput, GetArtworkOutput, SetArtwork,
@@ -85,21 +89,23 @@ pub use cue_edit::{
     SetCueColorInput, SetCueComment, SetCueCommentInput, SetCues, SetCuesInput,
 };
 pub use decks::{
-    ButtonAction, DeckBeatJump, DeckBeatJumpInput, DeckCue, DeckCueInput, DeckHotCue,
-    DeckHotCueDelete, DeckHotCueDeleteInput, DeckHotCueInput, DeckInput, DeckKeyShift,
-    DeckKeyShiftInput, DeckKeySync, DeckKeySyncOutput, DeckLoad, DeckLoadInput, DeckLoop,
-    DeckLoopExit, DeckLoopIn, DeckLoopInput, DeckLoopOut, DeckLoopResize, DeckLoopResizeInput,
-    DeckMemoryCue, DeckMemoryCueDelete, DeckMemoryCueDeleteInput, DeckMemoryCueInput,
-    DeckMemoryCueSet, DeckPause, DeckPitchBend, DeckPitchBendInput, DeckPlay, DeckReloop,
-    DeckScrub, DeckScrubInput, DeckSeek, DeckSeekInput, DeckSetBpm, DeckSetBpmInput, DeckSetMaster,
-    DeckSetMasterTempo, DeckSetMasterTempoInput, DeckSetQuantize, DeckSetQuantizeInput,
-    DeckSetTempo, DeckSetTempoInput, DeckSetTempoRange, DeckSetTempoRangeInput, DeckSync,
-    DeckSyncInput, DeckTempoReset, FxEnable, FxEnableInput, FxRelease, FxReleaseInput, FxSet,
-    FxSetColor, FxSetColorInput, FxSetInput, GetPlayerStatus, LoopFactor, MemoryCueAction,
+    ButtonAction, DeckBeatJump, DeckBeatJumpInput, DeckBrake, DeckBrakeInput, DeckCue,
+    DeckCueInput, DeckHotCue, DeckHotCueDelete, DeckHotCueDeleteInput, DeckHotCueInput, DeckInput,
+    DeckKeyShift, DeckKeyShiftInput, DeckKeySync, DeckKeySyncOutput, DeckLoad, DeckLoadInput,
+    DeckLoop, DeckLoopExit, DeckLoopIn, DeckLoopInput, DeckLoopOut, DeckLoopResize,
+    DeckLoopResizeInput, DeckLoopRoll, DeckLoopRollInput, DeckMemoryCue, DeckMemoryCueDelete,
+    DeckMemoryCueDeleteInput, DeckMemoryCueInput, DeckMemoryCueSet, DeckPause, DeckPitchBend,
+    DeckPitchBendInput, DeckPlay, DeckReloop, DeckReverse, DeckScrub, DeckScrubInput, DeckSeek,
+    DeckSeekInput, DeckSetBpm, DeckSetBpmInput, DeckSetMaster, DeckSetMasterTempo,
+    DeckSetMasterTempoInput, DeckSetQuantize, DeckSetQuantizeInput, DeckSetTempo,
+    DeckSetTempoInput, DeckSetTempoRange, DeckSetTempoRangeInput, DeckSlip, DeckSwitchInput,
+    DeckSync, DeckSyncInput, DeckTempoReset, FxEnable, FxEnableInput, FxRelease, FxReleaseInput,
+    FxSet, FxSetColor, FxSetColorInput, FxSetInput, GetPlayerStatus, LoopFactor, MemoryCueAction,
     MemoryCueStep, MemoryCueTargetInput, MixerSet, MixerSetCue, MixerSetCueInput, MixerSetInput,
-    PlayerSetHotCueGate, PlayerSetHotCueGateInput, PlayerSetQuantizeValue,
-    PlayerSetQuantizeValueInput, PlayerSetSmartCue, PlayerSetSyncPhase, PlayerSetSyncPhaseInput,
-    PreviewPlay, PreviewPlayInput, PreviewStop, ScrubActionInput, SyncType,
+    PlayerSetAutoCue, PlayerSetAutoCueInput, PlayerSetHotCueAutoLoad, PlayerSetHotCueGate,
+    PlayerSetHotCueGateInput, PlayerSetQuantizeValue, PlayerSetQuantizeValueInput,
+    PlayerSetSmartCue, PlayerSetSyncPhase, PlayerSetSyncPhaseInput, PreviewPlay, PreviewPlayInput,
+    PreviewStop, ScrubActionInput, SyncType,
 };
 pub use device_playlists::*;
 pub use devices::{
@@ -115,16 +121,23 @@ pub use export_usb::{
     SyncUsbSticksOutput, SyncedStick,
 };
 pub use file_tags::{
-    Field, FileChange, FileFailure, ReadFileTags, ReadFileTagsInput, ReadFileTagsOutput, Values,
-    WriteFileTags, WriteFileTagsInput, WriteFileTagsOutput,
+    Field, FileChange, FileFailure, ReadFileTags, ReadFileTagsInput, ReadFileTagsOutput,
+    ReloadTags, ReloadTagsInput, ReloadTagsOutput, Values, WriteFileTags, WriteFileTagsInput,
+    WriteFileTagsOutput,
 };
 pub use grid_edit::{
     GridDouble, GridEditOutput, GridHalve, GridSetBpm, GridSetBpmInput, GridSetDownbeat, GridShift,
-    GridShiftInput, SetBeatGrid, SetBeatGridInput, SetBeatGridOutput,
+    GridShiftBars, GridShiftInput, GridStretch, GridStretchInput, SetBeatGrid, SetBeatGridInput,
+    SetBeatGridOutput,
 };
 pub use history::{
     GetHistory, GetHistoryInput, GetHistoryOutput, HistoryPlay, HistorySession, ImportUsbHistory,
     ImportUsbHistoryOutput, ListHistory, ListHistoryOutput,
+};
+pub use hot_cue_banks::{
+    AddToHotCueBankList, AddToHotCueBankListInput, BankList, BankListsOutput, BankPad,
+    CreateHotCueBankList, CreateHotCueBankListInput, DeckLoadHotCueBank, DeckLoadHotCueBankInput,
+    EditHotCueBankListInput, ListHotCueBankLists, RemoveFromHotCueBankList,
 };
 pub use import_rekordbox::{
     ExportRekordboxXml, ImportCounts, ImportRekordbox, ImportRekordboxInput, ImportRekordboxXml,
@@ -178,7 +191,10 @@ pub use trash::{
 pub use undo::{
     Edit, ListEditsInput, ListEditsOutput, ListHistoryOfEdits, Redo, StepInput, StepOutput, Undo,
 };
-pub use waveform::{GetWaveform, GetWaveformInput, GetWaveformOutput};
+pub use waveform::{
+    GetPhrases, GetPhrasesInput, GetPhrasesOutput, GetWaveform, GetWaveformInput,
+    GetWaveformOutput, PhraseOut,
+};
 
 /// What running a command can change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
@@ -477,6 +493,7 @@ registry![
     GetTrack,
     GetBeatGrid,
     GetWaveform,
+    GetPhrases,
     GetArtwork,
     ImportRekordbox,
     ImportRekordboxXml,
@@ -486,6 +503,9 @@ registry![
     GetSmartPlaylist,
     AddFiles,
     AddFolder,
+    SetWatchFolders,
+    ImportAppleMusic,
+    ScanWatchFolders,
     ConsolidateTracks,
     ReplaceTrackFile,
     UpdateTracks,
@@ -562,6 +582,7 @@ registry![
     ListHistoryOfEdits,
     ReadFileTags,
     WriteFileTags,
+    ReloadTags,
     FindTracksWithoutArtwork,
     SetArtwork,
     CheckAudioQuality,
@@ -577,6 +598,8 @@ registry![
     GridSetBpm,
     GridDouble,
     GridHalve,
+    GridStretch,
+    GridShiftBars,
     SetBeatGrid,
     SetCueColor,
     SetCueComment,
@@ -584,6 +607,11 @@ registry![
     SetCues,
     ConvertCues,
     CopyCues,
+    ListHotCueBankLists,
+    CreateHotCueBankList,
+    AddToHotCueBankList,
+    RemoveFromHotCueBankList,
+    DeckLoadHotCueBank,
     ImportUsbCues,
     DeckLoad,
     DeckPlay,
@@ -614,8 +642,14 @@ registry![
     DeckSetMasterTempo,
     DeckKeyShift,
     DeckKeySync,
+    DeckSlip,
+    DeckReverse,
+    DeckBrake,
+    DeckLoopRoll,
     PlayerSetHotCueGate,
     PlayerSetSmartCue,
+    PlayerSetAutoCue,
+    PlayerSetHotCueAutoLoad,
     PlayerSetQuantizeValue,
     PlayerSetSyncPhase,
     MixerSet,

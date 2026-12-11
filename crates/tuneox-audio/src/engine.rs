@@ -11,7 +11,7 @@ use tuneox_core::{BeatGrid, Cue, TrackId};
 
 use crate::core::{Control, Core, Garbage, MixerUpdate, Snapshot};
 use crate::deck::{
-    HOT_CUES, HotCue, LoadedTrack, Loop, MAX_BPM, MAX_LOOP_BEATS, MAX_SAVED_MEMORY_CUES,
+    DECKS, HOT_CUES, HotCue, LoadedTrack, Loop, MAX_BPM, MAX_LOOP_BEATS, MAX_SAVED_MEMORY_CUES,
     MEMORY_CUES, MIN_BPM, MIN_LOOP_BEATS, MemoryTarget, ScrubPhase,
 };
 use crate::events::EventPump;
@@ -101,7 +101,7 @@ pub enum ScrubAction {
     End,
 }
 
-/// The audio engine: two decks and a mixer. Cheap to clone; every clone
+/// The audio engine: four decks and a mixer. Cheap to clone; every clone
 /// controls the same engine, which stops when the last one is dropped.
 #[derive(Clone)]
 pub struct Engine {
@@ -175,7 +175,7 @@ pub(crate) struct Shared {
     pub commands: Mutex<(u64, rtrb::Producer<(u64, Control)>)>,
     state: Mutex<triple_buffer::Output<Snapshot>>,
     garbage: Mutex<rtrb::Consumer<Garbage>>,
-    decks: Mutex<[DeckMeta; 2]>,
+    decks: Mutex<[DeckMeta; DECKS]>,
     pub preview: Mutex<PreviewMeta>,
     sampler: Mutex<[SlotMeta; crate::SAMPLER_SLOTS]>,
     pub clock: Clock,
@@ -244,7 +244,7 @@ impl Shared {
     /// Looks for state changes and sends events to the handler.
     pub(crate) fn pump_events(&self) -> Vec<EngineEvent> {
         let snapshot = self.snapshot();
-        let decks = [self.deck_state(&snapshot, 0), self.deck_state(&snapshot, 1)];
+        let decks = std::array::from_fn(|d| self.deck_state(&snapshot, d));
         let mixer = mixer_state(&snapshot.mixer);
         let preview = self.preview_state(&snapshot);
         let now = self.now_ms();
@@ -274,6 +274,11 @@ impl Shared {
         state.master_tempo = s.key_lock;
         state.key_shift = s.key_shift;
         state.stems = s.stems.then_some(s.stem_gains);
+        state.slip = s.slip;
+        state.reverse = s.reverse;
+        state.slip_position_us = s.slip_position.map(us);
+        state.loop_roll = s.rolling;
+        state.braking = s.braking;
         let Some(pcm) = meta.pcm.as_ref() else {
             return state;
         };
@@ -480,7 +485,7 @@ pub(crate) fn mixer_state(settings: &MixerSettings) -> MixerState {
         }
     };
     MixerState {
-        channels: [channel(0), channel(1)],
+        channels: std::array::from_fn(channel),
         crossfader: settings.crossfader,
         master_volume: settings.master_volume,
         beat_fx: settings.beat_fx,
@@ -798,7 +803,7 @@ impl Engine {
 
     fn deck_index(deck: u8) -> Result<usize> {
         match deck {
-            1 | 2 => Ok(deck as usize - 1),
+            1..=4 => Ok(deck as usize - 1),
             _ => Err(Error::InvalidDeck(deck)),
         }
     }
@@ -819,7 +824,7 @@ impl Engine {
         Ok(index)
     }
 
-    /// The current state of deck 1 or 2.
+    /// The current state of deck 1–4.
     pub fn deck(&self, deck: u8) -> Result<DeckState> {
         let index = Self::deck_index(deck)?;
         let shared = &self.inner.shared;
@@ -840,13 +845,12 @@ impl Engine {
         let snapshot = shared.snapshot();
         PlayerStatus {
             running: true,
-            decks: [
-                shared.deck_state(&snapshot, 0),
-                shared.deck_state(&snapshot, 1),
-            ],
+            decks: std::array::from_fn(|d| shared.deck_state(&snapshot, d)),
             mixer: mixer_state(&snapshot.mixer),
             hot_cue_gate: snapshot.hot_cue_gate,
             smart_cue: snapshot.smart_cue,
+            auto_cue: snapshot.auto_cue,
+            hot_cue_auto_load: snapshot.hot_cue_auto_load,
             quantize_beats: snapshot.quantize_beats,
             sync_phase: if snapshot.sync_bars {
                 SyncPhase::Bar
@@ -893,10 +897,13 @@ impl Engine {
                     .unwrap_or_else(|| decode_source(&request.source, request.duration_secs));
                 (pcm, preview.pcm.clone())
             };
-            let other_pcm = decks[1 - index].pcm.clone();
+            let others: Vec<_> = (0..DECKS)
+                .filter(|&d| d != index)
+                .filter_map(|d| decks[d].pcm.clone())
+                .collect();
             let meta = &mut decks[index];
             if let Some(old) = meta.pcm.take()
-                && !other_pcm.as_ref().is_some_and(|o| Arc::ptr_eq(o, &old))
+                && !others.iter().any(|o| Arc::ptr_eq(o, &old))
                 && !preview_pcm.as_ref().is_some_and(|o| Arc::ptr_eq(o, &old))
                 && !Arc::ptr_eq(&old, &pcm)
             {
@@ -996,22 +1003,31 @@ impl Engine {
     /// share a track's cues).
     fn share_cues(&self, deck: u8) -> Result<()> {
         let from = Self::deck_index(deck)?;
-        let other = 1 - from;
         let snapshot = self.inner.shared.snapshot().decks[from];
-        let load_id = {
+        let targets: Vec<(usize, u64)> = {
             let mut decks = lock(&self.inner.shared.decks);
-            if decks[from].track_id.is_none() || decks[other].track_id != decks[from].track_id {
+            if decks[from].track_id.is_none() {
                 return Ok(());
             }
-            decks[other].cue_meta = decks[from].cue_meta.clone();
-            decks[other].load_id
+            let (meta, track) = (decks[from].cue_meta.clone(), decks[from].track_id);
+            let mut targets = Vec::new();
+            for (d, other) in decks.iter_mut().enumerate() {
+                if d != from && other.track_id == track {
+                    other.cue_meta = meta.clone();
+                    targets.push((d, other.load_id));
+                }
+            }
+            targets
         };
-        self.send(Control::SetCues {
-            deck: other,
-            load_id,
-            hot_cues: snapshot.hot_cues,
-            memory_cues: snapshot.memory_cues,
-        })
+        for (other, load_id) in targets {
+            self.send(Control::SetCues {
+                deck: other,
+                load_id,
+                hot_cues: snapshot.hot_cues,
+                memory_cues: snapshot.memory_cues,
+            })?;
+        }
+        Ok(())
     }
 
     /// Calls a memory cue or loop: jump there and pause.
@@ -1117,7 +1133,7 @@ impl Engine {
     }
 
     /// Puts `grid` on every deck holding `track` (`None` removes it). Returns
-    /// those decks (1 or 2).
+    /// those decks (1–4).
     pub fn set_grid(&self, track: TrackId, grid: Option<&BeatGrid>) -> Result<Vec<u8>> {
         let targets: Vec<(usize, u64)> = {
             let mut decks = lock(&self.inner.shared.decks);
@@ -1142,7 +1158,7 @@ impl Engine {
         Ok(targets.iter().map(|&(i, _)| i as u8 + 1).collect())
     }
 
-    /// The decks (1 or 2) holding `track`.
+    /// The decks (1–4) holding `track`.
     pub fn decks_with(&self, track: TrackId) -> Vec<u8> {
         lock(&self.inner.shared.decks)
             .iter()
@@ -1474,20 +1490,69 @@ impl Engine {
         self.deck(deck)
     }
 
-    /// "Gate playback during Pause" for hot cues, both decks.
+    /// SLIP on or off for one deck.
+    pub fn set_slip(&self, deck: u8, on: bool) -> Result<DeckState> {
+        let index = Self::deck_index(deck)?;
+        self.send(Control::Slip { deck: index, on })?;
+        self.deck(deck)
+    }
+
+    /// REV on or off for one deck.
+    pub fn set_reverse(&self, deck: u8, on: bool) -> Result<DeckState> {
+        let index = Self::deck_index(deck)?;
+        self.send(Control::Reverse { deck: index, on })?;
+        self.deck(deck)
+    }
+
+    /// Slows a playing deck to a stop over `seconds` (a spin-back throws
+    /// it backwards first).
+    pub fn brake(&self, deck: u8, seconds: f64, spin_back: bool) -> Result<DeckState> {
+        let index = self.require_track(deck)?;
+        if !seconds.is_finite() {
+            return Err(Error::InvalidInput("brake time must be a number".into()));
+        }
+        self.send(Control::Brake {
+            deck: index,
+            seconds,
+            spin_back,
+        })?;
+        self.deck(deck)
+    }
+
+    /// Loop roll: press starts (or resizes) a `beats` slip loop, release
+    /// lets go where the track would have been.
+    pub fn loop_roll(&self, deck: u8, beats: f64, press: bool) -> Result<DeckState> {
+        let index = self.require_track(deck)?;
+        if press {
+            self.require_grid(deck)?;
+            if !(MIN_LOOP_BEATS..=MAX_LOOP_BEATS).contains(&beats) {
+                return Err(Error::InvalidInput(format!(
+                    "a roll is {MIN_LOOP_BEATS} to {MAX_LOOP_BEATS} beats, not {beats}"
+                )));
+            }
+        }
+        self.send(Control::LoopRoll {
+            deck: index,
+            beats,
+            press,
+        })?;
+        self.deck(deck)
+    }
+
+    /// "Gate playback during Pause" for hot cues, all decks.
     pub fn set_hot_cue_gate(&self, on: bool) -> Result<PlayerStatus> {
         self.send(Control::HotCueGate(on))?;
         Ok(self.status())
     }
 
-    /// rekordbox's Smart Cue, both decks: a hot cue press also moves the
+    /// rekordbox's Smart Cue, all decks: a hot cue press also moves the
     /// cue point there.
     pub fn set_smart_cue(&self, on: bool) -> Result<PlayerStatus> {
         self.send(Control::SmartCue(on))?;
         Ok(self.status())
     }
 
-    /// Quantize resolution for both decks, in beats: one of
+    /// Quantize resolution for all decks, in beats: one of
     /// [`QUANTIZE_BEAT_VALUES`] (rekordbox EXPORT's "Quantize Beat Value").
     /// With quantize on, cue set, loop in/out, hot cue store and auto loop
     /// starts snap to it, and hot cue jumps keep the phase at it. Beat jump
@@ -1504,12 +1569,24 @@ impl Engine {
 
     /// What beat sync aligns: the beat (rekordbox) or the bar, downbeat to
     /// downbeat (a TuneOx extra; bar sync moves a deck at most half a bar).
+    /// Where decks park on load (rekordbox's Auto Cue); next loads.
+    pub fn set_auto_cue(&self, mode: crate::AutoCue) -> Result<PlayerStatus> {
+        self.send(Control::AutoCue(mode))?;
+        Ok(self.status())
+    }
+
+    /// Whether loading a track fills the pads with its hot cues; next loads.
+    pub fn set_hot_cue_auto_load(&self, on: bool) -> Result<PlayerStatus> {
+        self.send(Control::HotCueAutoLoad(on))?;
+        Ok(self.status())
+    }
+
     pub fn set_sync_phase(&self, phase: SyncPhase) -> Result<PlayerStatus> {
         self.send(Control::SyncBars(phase == SyncPhase::Bar))?;
         Ok(self.status())
     }
 
-    /// Changes mixer settings. `deck` (1 or 2) is required with channel
+    /// Changes mixer settings. `deck` (1–4) is required with channel
     /// settings (volume, EQ, kills, auto gain).
     pub fn set_mixer(&self, update: MixerSettingsUpdate) -> Result<MixerState> {
         let deck = match update.deck {
@@ -1533,7 +1610,7 @@ impl Engine {
                 .any(Option::is_some);
         if per_deck && deck.is_none() {
             return Err(Error::InvalidInput(
-                "say which deck (1 or 2) the channel settings are for".into(),
+                "say which deck (1–4) the channel settings are for".into(),
             ));
         }
         let finite = [
@@ -1588,7 +1665,7 @@ pub enum MemoryCueTarget {
 /// Mixer changes; `None` leaves a setting alone.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct MixerSettingsUpdate {
-    /// 1 or 2, for the channel settings below.
+    /// 1–4, for the channel settings below.
     pub deck: Option<u8>,
     pub volume: Option<f32>,
     pub eq_low: Option<f32>,

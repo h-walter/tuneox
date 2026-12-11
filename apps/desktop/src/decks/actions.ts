@@ -12,7 +12,7 @@ import { store } from "./store";
 import { toast } from "./toast";
 import { trackData } from "./trackData";
 import { pushUndo } from "../undo";
-import type { BendDirection, DeckId, DeckState, MixerState } from "./types";
+import { deckLetter, shownDecks, type AutoCue, type BendDirection, type ButtonAction, type DeckId, type DeckState, type MixerState } from "./types";
 
 const engineNow = () => store.clock.engineNow(performance.now());
 
@@ -27,10 +27,10 @@ export function deckState(deck: DeckId): DeckState {
 
 const loaded = (deck: DeckId) => store.deck(deck).track_id != null;
 
-/** The decks a transport action goes to: both with DUAL CONTROL on. */
+/** The decks a transport action goes to: every shown deck with DUAL CONTROL on. */
 function targets(deck: DeckId): DeckId[] {
   if (!settings.get().dualControl) return [deck];
-  return ([1, 2] as DeckId[]).filter((d) => d === deck || loaded(d));
+  return shownDecks(settings.get().fourDecks).filter((d) => d === deck || loaded(d));
 }
 
 function send(deck: DeckId, request: Promise<DeckState>, patch?: Partial<DeckState>): Promise<void> {
@@ -148,8 +148,7 @@ export function memoryCueDeleteHere(deck: DeckId): void {
   if (state.track_id == null) return;
   const index = memoryCueAt(state, currentPosition(deck));
   if (index == null) {
-    const letter = deck === 1 ? "A" : "B";
-    toast(`Deck ${letter} isn't on a memory cue. Call one first (A–; or N/B), then X deletes it.`);
+    toast(`Deck ${deckLetter(deck)} isn't on a memory cue. Call one first (A–; or N/B), then X deletes it.`);
     return;
   }
   memoryCueDelete(deck, index);
@@ -375,6 +374,18 @@ export function setSmartCue(on: boolean): void {
   commands.smartCue(on).catch(toast);
 }
 
+/** rekordbox's Auto Cue: where decks park on load (persisted; sent to the engine). */
+export function setAutoCue(mode: AutoCue): void {
+  settings.update({ autoCue: mode });
+  commands.autoCue(mode).catch(toast);
+}
+
+/** Whether loading fills the pads with the track's hot cues (persisted; sent to the engine). */
+export function setHotCueAutoLoad(on: boolean): void {
+  settings.update({ hotCueAutoLoad: on });
+  commands.hotCueAutoLoad(on).catch(toast);
+}
+
 /** What beat sync aligns: the beat, or (a TuneOx extra) the bar. */
 export function setSyncPhase(unit: SyncPhase): void {
   settings.update({ syncPhase: unit });
@@ -382,7 +393,14 @@ export function setSyncPhase(unit: SyncPhase): void {
 }
 
 /** At launch: hands the persisted player preferences to the engine. */
-export function applyPlayerSettings(status: { quantize_beats: number; sync_phase: SyncPhase; smart_cue: boolean; decks: DeckState[] }): void {
+export function applyPlayerSettings(status: {
+  quantize_beats: number;
+  sync_phase: SyncPhase;
+  smart_cue: boolean;
+  auto_cue?: AutoCue;
+  hot_cue_auto_load?: boolean;
+  decks: DeckState[];
+}): void {
   const s = settings.get();
   status.decks.forEach((d, i) => {
     const on = s.masterTempo[i];
@@ -391,6 +409,8 @@ export function applyPlayerSettings(status: { quantize_beats: number; sync_phase
   if (status.quantize_beats !== s.quantizeBeats) commands.quantizeValue(s.quantizeBeats).catch(toast);
   if (status.sync_phase !== s.syncPhase) commands.syncPhase(s.syncPhase).catch(toast);
   if (status.smart_cue !== s.smartCue) commands.smartCue(s.smartCue).catch(toast);
+  if ((status.auto_cue ?? "off") !== s.autoCue) commands.autoCue(s.autoCue).catch(toast);
+  if ((status.hot_cue_auto_load ?? true) !== s.hotCueAutoLoad) commands.hotCueAutoLoad(s.hotCueAutoLoad).catch(toast);
 }
 
 // ── Cue colours and names ───────────────────────────────────────────────────
@@ -513,6 +533,16 @@ export function gridScale(deck: DeckId, factor: "double" | "half"): void {
   gridEdit(factor === "double" ? "Grid BPM doubled" : "Grid BPM halved", factor === "double" ? commands.gridDouble(deck) : commands.gridHalve(deck));
 }
 
+/** Widens (positive ms per beat) or shrinks the beat interval around the playhead. */
+export function gridStretch(deck: DeckId, ms: number): void {
+  if (loaded(deck)) gridEdit(`Beat interval ${ms > 0 ? "widened" : "shrunk"} ${Math.abs(ms)} ms`, commands.gridStretch(deck, ms));
+}
+
+/** Makes the beat at the playhead beat 1 of a bar, moving nothing (1.1 Bars). */
+export function gridShiftBars(deck: DeckId): void {
+  if (loaded(deck)) gridEdit("Bar 1 set at the playhead", commands.gridShiftBars(deck));
+}
+
 /** Tap tempo: the BPM of the taps so far (see `tapBpm`), or null. */
 const taps = new Map<DeckId, number[]>();
 export function tapTempo(deck: DeckId, now = performance.now()): number | null {
@@ -542,6 +572,26 @@ export function keyShift(deck: DeckId, delta: number | "reset"): void {
 /** KEY SYNC: into the other deck's key (or its relative major/minor). */
 export function keySync(deck: DeckId): void {
   if (loaded(deck)) send(deck, commands.keySync(deck));
+}
+
+export function slip(deck: DeckId): void {
+  const on = !store.deck(deck).slip;
+  send(deck, commands.slip(deck, on), { slip: on });
+}
+
+export function reverse(deck: DeckId): void {
+  const on = !store.deck(deck).reverse;
+  send(deck, commands.reverse(deck, on), { reverse: on });
+}
+
+/** Brake (or spin back) a playing deck to a stop. */
+export function brake(deck: DeckId, spinBack: boolean): void {
+  if (store.deck(deck).playing) send(deck, commands.brake(deck, spinBack));
+}
+
+/** A roll pad going down or coming back up. */
+export function loopRoll(deck: DeckId, beats: number, action: ButtonAction): void {
+  if (loaded(deck)) send(deck, commands.loopRoll(deck, beats, action));
 }
 
 export function toggleQuantize(deck: DeckId): void {
@@ -627,7 +677,7 @@ let engineMixer: MixerState | null = null;
 
 function applyLocally(input: MixerInput): void {
   const m = store.mixer;
-  const next: MixerState = { ...m, channels: [{ ...m.channels[0] }, { ...m.channels[1] }] };
+  const next: MixerState = { ...m, channels: m.channels.map((c) => ({ ...c })) };
   if (input.deck) {
     const { deck, ...channel } = input;
     Object.assign(next.channels[deck - 1], channel);

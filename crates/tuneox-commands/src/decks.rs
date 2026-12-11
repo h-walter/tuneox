@@ -28,11 +28,11 @@ use crate::library::NoInput;
 use crate::saves::Save;
 use crate::{Command, Context, Effect, Error, Result};
 
-/// A deck, 1 or 2.
+/// A deck, 1–4.
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeckInput {
-    /// 1 or 2.
+    /// 1–4.
     pub deck: u8,
 }
 
@@ -53,9 +53,9 @@ impl ButtonAction {
 
 fn check_deck(deck: u8) -> Result<u8> {
     match deck {
-        1 | 2 => Ok(deck),
+        1..=4 => Ok(deck),
         _ => Err(Error::InvalidInput(format!(
-            "deck must be 1 or 2, not {deck}"
+            "deck must be 1 to 4, not {deck}"
         ))),
     }
 }
@@ -95,7 +95,7 @@ pub struct DeckLoad;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeckLoadInput {
-    /// 1 or 2.
+    /// 1–4.
     pub deck: u8,
     pub track_id: TrackId,
     /// Auto gain in dB. Defaults to the track's own: an A-GAIN trim saved in
@@ -144,7 +144,7 @@ pub(crate) fn track_file(ctx: &Context, id: TrackId) -> Result<(TrackInfo, PathB
 
 impl Command for DeckLoad {
     const NAME: &'static str = "deck_load";
-    const DESCRIPTION: &'static str = "Loads a library track onto deck 1 or 2 with its beat grid, hot cues (pads A–P) and memory cues. The deck parks at 0:00, paused, with no cue point and no loop; if it was sync master, master passes to the other deck. Returns at once while the file decodes in the background (`loading`); it can play as soon as audio is ready.";
+    const DESCRIPTION: &'static str = "Loads a library track onto deck 1–4 with its beat grid, hot cues (pads A–P) and memory cues. The deck parks at 0:00, paused, with no cue point and no loop; if it was sync master, master passes to the other deck. Returns at once while the file decodes in the background (`loading`); it can play as soon as audio is ready.";
     const EFFECT: Effect = Effect::Playback;
     const PLAYER: bool = true;
     type Input = DeckLoadInput;
@@ -191,7 +191,7 @@ pub struct DeckCue;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeckCueInput {
-    /// 1 or 2.
+    /// 1–4.
     pub deck: u8,
     pub action: ButtonAction,
 }
@@ -214,7 +214,7 @@ pub struct DeckHotCue;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeckHotCueInput {
-    /// 1 or 2.
+    /// 1–4.
     pub deck: u8,
     /// Pad 0 = A … 7 = H.
     pub slot: u8,
@@ -262,7 +262,7 @@ pub struct DeckHotCueDelete;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeckHotCueDeleteInput {
-    /// 1 or 2.
+    /// 1–4.
     pub deck: u8,
     /// Pad 0 = A … 7 = H.
     pub slot: u8,
@@ -316,7 +316,7 @@ pub enum MemoryCueStep {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeckMemoryCueInput {
-    /// 1 or 2.
+    /// 1–4.
     pub deck: u8,
     pub action: MemoryCueAction,
     /// An index into the deck's `memory_cues` (0 = the earliest), or
@@ -368,7 +368,7 @@ pub struct DeckMemoryCueDelete;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeckMemoryCueDeleteInput {
-    /// 1 or 2.
+    /// 1–4.
     pub deck: u8,
     /// The memory cue's `index` in the deck's `memory_cues` (0 = the
     /// earliest).
@@ -402,7 +402,7 @@ pub struct DeckSeek;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeckSeekInput {
-    /// 1 or 2.
+    /// 1–4.
     pub deck: u8,
     /// Microseconds from the start of the track.
     pub position_us: i64,
@@ -438,7 +438,7 @@ pub enum ScrubActionInput {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeckScrubInput {
-    /// 1 or 2.
+    /// 1–4.
     pub deck: u8,
     pub action: ScrubActionInput,
     /// Microseconds from the start of the track. Required for "move".
@@ -475,7 +475,7 @@ pub struct DeckBeatJump;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeckBeatJumpInput {
-    /// 1 or 2.
+    /// 1–4.
     pub deck: u8,
     /// Beats to jump; negative jumps back. rekordbox offers 4, 8, 16, 32
     /// (8 bars), 64 and 128 beats; fractions work too.
@@ -500,7 +500,7 @@ pub struct DeckLoop;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeckLoopInput {
-    /// 1 or 2.
+    /// 1–4.
     pub deck: u8,
     /// Loop length in beats, 1/64 to 512.
     pub beats: f64,
@@ -559,7 +559,7 @@ pub enum LoopFactor {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeckLoopResizeInput {
-    /// 1 or 2.
+    /// 1–4.
     pub deck: u8,
     pub factor: LoopFactor,
 }
@@ -585,7 +585,7 @@ pub struct DeckSetTempo;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeckSetTempoInput {
-    /// 1 or 2.
+    /// 1–4.
     pub deck: u8,
     /// Tempo change in percent, clamped to the deck's tempo range and to
     /// 40–499 BPM.
@@ -610,7 +610,7 @@ pub struct DeckSetBpm;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeckSetBpmInput {
-    /// 1 or 2.
+    /// 1–4.
     pub deck: u8,
     /// The tempo to play at, 40–499 BPM.
     pub bpm: f64,
@@ -641,7 +641,7 @@ pub struct DeckSetTempoRange;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeckSetTempoRangeInput {
-    /// 1 or 2.
+    /// 1–4.
     pub deck: u8,
     /// ±6, ±10, ±16 or ±100 (WIDE) percent.
     pub range: f64,
@@ -665,7 +665,7 @@ pub struct DeckPitchBend;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeckPitchBendInput {
-    /// 1 or 2.
+    /// 1–4.
     pub deck: u8,
     pub direction: BendDirection,
     pub action: ButtonAction,
@@ -701,7 +701,7 @@ pub enum SyncType {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeckSyncInput {
-    /// 1 or 2.
+    /// 1–4.
     pub deck: u8,
     pub on: bool,
     /// When turning sync on: "beat" (default) or "bpm".
@@ -738,7 +738,7 @@ pub struct DeckSetQuantize;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeckSetQuantizeInput {
-    /// 1 or 2.
+    /// 1–4.
     pub deck: u8,
     pub on: bool,
 }
@@ -761,7 +761,7 @@ pub struct DeckSetMasterTempo;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeckSetMasterTempoInput {
-    /// 1 or 2.
+    /// 1–4.
     pub deck: u8,
     pub on: bool,
 }
@@ -789,7 +789,7 @@ pub struct PlayerSetHotCueGateInput {
 
 impl Command for PlayerSetHotCueGate {
     const NAME: &'static str = "player_set_hot_cue_gate";
-    const DESCRIPTION: &'static str = "rekordbox's \"Gate playback during Pause\" preference, for both decks (off by default). On: a hot cue pressed while paused plays only while held, then returns and pauses (hot loops still latch). Off: it jumps and plays.";
+    const DESCRIPTION: &'static str = "rekordbox's \"Gate playback during Pause\" preference, for all decks (off by default). On: a hot cue pressed while paused plays only while held, then returns and pauses (hot loops still latch). Off: it jumps and plays.";
     const EFFECT: Effect = Effect::Playback;
     const PLAYER: bool = true;
     type Input = PlayerSetHotCueGateInput;
@@ -804,7 +804,7 @@ pub struct PlayerSetSmartCue;
 
 impl Command for PlayerSetSmartCue {
     const NAME: &'static str = "player_set_smart_cue";
-    const DESCRIPTION: &'static str = "rekordbox's Smart Cue preference, for both decks (off by default). On: pressing a stored hot cue also moves the deck's cue point there, and the deck reports which pad it came from (cue_hot_cue) so the cue marker and CUE button take its colour.";
+    const DESCRIPTION: &'static str = "rekordbox's Smart Cue preference, for all decks (off by default). On: pressing a stored hot cue also moves the deck's cue point there, and the deck reports which pad it came from (cue_hot_cue) so the cue marker and CUE button take its colour.";
     const EFFECT: Effect = Effect::Playback;
     const PLAYER: bool = true;
     type Input = PlayerSetHotCueGateInput;
@@ -812,6 +812,43 @@ impl Command for PlayerSetSmartCue {
 
     fn run(ctx: &mut Context, input: PlayerSetHotCueGateInput) -> Result<PlayerStatus> {
         Ok(ctx.engine()?.set_smart_cue(input.on)?)
+    }
+}
+
+pub struct PlayerSetAutoCue;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlayerSetAutoCueInput {
+    /// "off" (park at 0:00, the default), "first_beat", or "memory_cue" (the first memory cue, else the first beat).
+    pub mode: tuneox_audio::AutoCue,
+}
+
+impl Command for PlayerSetAutoCue {
+    const NAME: &'static str = "player_set_auto_cue";
+    const DESCRIPTION: &'static str = "rekordbox's Auto Cue, for both decks, from the next load: where a deck parks and sets its cue point when a track loads. \"off\": 0:00 (default); \"first_beat\": the beat grid's first beat; \"memory_cue\": the first memory cue (a memory loop is armed), else the first beat. rekordbox's silence-level variant isn't offered: the first beat is where the music starts on gridded tracks.";
+    const EFFECT: Effect = Effect::Playback;
+    const PLAYER: bool = true;
+    type Input = PlayerSetAutoCueInput;
+    type Output = PlayerStatus;
+
+    fn run(ctx: &mut Context, input: PlayerSetAutoCueInput) -> Result<PlayerStatus> {
+        Ok(ctx.engine()?.set_auto_cue(input.mode)?)
+    }
+}
+
+pub struct PlayerSetHotCueAutoLoad;
+
+impl Command for PlayerSetHotCueAutoLoad {
+    const NAME: &'static str = "player_set_hot_cue_auto_load";
+    const DESCRIPTION: &'static str = "Hot cue auto load, for both decks, from the next load (on by default): loading a track fills the pads with its saved hot cues. Off: the pads start empty and pressing one recalls the saved hot cue for that pad (as a player's CALL); a pad with nothing saved stores the position as usual.";
+    const EFFECT: Effect = Effect::Playback;
+    const PLAYER: bool = true;
+    type Input = PlayerSetHotCueGateInput;
+    type Output = PlayerStatus;
+
+    fn run(ctx: &mut Context, input: PlayerSetHotCueGateInput) -> Result<PlayerStatus> {
+        Ok(ctx.engine()?.set_hot_cue_auto_load(input.on)?)
     }
 }
 
@@ -826,7 +863,7 @@ pub struct PlayerSetQuantizeValueInput {
 
 impl Command for PlayerSetQuantizeValue {
     const NAME: &'static str = "player_set_quantize_value";
-    const DESCRIPTION: &'static str = "rekordbox's \"Quantize Beat Value\" preference, for both decks: 1/8, 1/4, 1/2 or 1 beat (`beats`: 0.125, 0.25, 0.5 or 1; default 1). On a deck with quantize on, setting the cue, loop in/out, storing a hot cue and auto loop starts snap to that resolution, and hot cue jumps while playing keep the phase at it. Beat jump sizes don't change.";
+    const DESCRIPTION: &'static str = "rekordbox's \"Quantize Beat Value\" preference, for all decks: 1/8, 1/4, 1/2 or 1 beat (`beats`: 0.125, 0.25, 0.5 or 1; default 1). On a deck with quantize on, setting the cue, loop in/out, storing a hot cue and auto loop starts snap to that resolution, and hot cue jumps while playing keep the phase at it. Beat jump sizes don't change.";
     const EFFECT: Effect = Effect::Playback;
     const PLAYER: bool = true;
     type Input = PlayerSetQuantizeValueInput;
@@ -847,7 +884,7 @@ pub struct PlayerSetSyncPhaseInput {
 
 impl Command for PlayerSetSyncPhase {
     const NAME: &'static str = "player_set_sync_phase";
-    const DESCRIPTION: &'static str = "What beat sync aligns, for both decks: \"beat\" (default; rekordbox's BEAT SYNC aligns the beat phase only) or \"bar\" (a TuneOx extra: the synced deck's place in the bar matches the master's, downbeat to downbeat, by the beat grid's bar positions, moving it at most half a bar). BPM-only sync and half/double-time sync are unaffected (they keep beat alignment).";
+    const DESCRIPTION: &'static str = "What beat sync aligns, for all decks: \"beat\" (default; rekordbox's BEAT SYNC aligns the beat phase only) or \"bar\" (a TuneOx extra: the synced deck's place in the bar matches the master's, downbeat to downbeat, by the beat grid's bar positions, moving it at most half a bar). BPM-only sync and half/double-time sync are unaffected (they keep beat alignment).";
     const EFFECT: Effect = Effect::Playback;
     const PLAYER: bool = true;
     type Input = PlayerSetSyncPhaseInput;
@@ -863,7 +900,7 @@ pub struct MixerSet;
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MixerSetInput {
-    /// The channel (1 or 2) that the channel settings below apply to.
+    /// The channel (1–4) that the channel settings below apply to.
     pub deck: Option<u8>,
     /// Channel fader, 0–1.
     pub volume: Option<f32>,
@@ -906,7 +943,7 @@ pub struct MixerSetInput {
 
 impl Command for MixerSet {
     const NAME: &'static str = "mixer_set";
-    const DESCRIPTION: &'static str = "Changes any of: a channel's (`deck` 1 or 2) low/mid/high kills (`kill_low`/`kill_mid`/`kill_high`, independent of the EQ), auto gain (`auto_gain_db`), fader (`volume`, 0–1) and 3-band EQ (`eq_low`/`eq_mid`/`eq_high` in dB, −80 kills, up to +6); the crossfader (−1 = deck 1 … 1 = deck 2); the master volume (0–1); a channel's headphone `cue`, the headphones' `cue_mix` (0 = cue … 1 = master) and `phones_level`, and the `booth_level` (0–1). Settings left out don't change; values are clamped to their ranges. Like rekordbox, an `auto_gain_db` change is saved as the loaded track's auto gain in the library, so the track loads with it next time. rekordbox's DUAL PLAYER has only the kills, auto gain and crossfader.";
+    const DESCRIPTION: &'static str = "Changes any of: a channel's (`deck` 1–4) low/mid/high kills (`kill_low`/`kill_mid`/`kill_high`, independent of the EQ), auto gain (`auto_gain_db`), fader (`volume`, 0–1) and 3-band EQ (`eq_low`/`eq_mid`/`eq_high` in dB, −80 kills, up to +6); the crossfader (−1 = the A side, decks 1 and 3 … 1 = the B side, decks 2 and 4); the master volume (0–1); a channel's headphone `cue`, the headphones' `cue_mix` (0 = cue … 1 = master) and `phones_level`, and the `booth_level` (0–1). Settings left out don't change; values are clamped to their ranges. Like rekordbox, an `auto_gain_db` change is saved as the loaded track's auto gain in the library, so the track loads with it next time. rekordbox's DUAL PLAYER has only the kills, auto gain and crossfader.";
     // An auto gain change on a loaded deck saves the trim to the library.
     const EFFECT: Effect = Effect::Edit;
     const PLAYER: bool = true;
@@ -1497,6 +1534,80 @@ mod tests {
     }
 
     #[test]
+    fn hot_cue_bank_pads_load_their_track_at_the_cue() {
+        let Fixture {
+            _dir,
+            mut ctx,
+            engine,
+            track,
+            ..
+        } = fixture();
+        let ctx = &mut ctx;
+        let list = run(ctx, "create_hot_cue_bank_list", json!({ "name": "Drops" }));
+        let id = list["id"].clone();
+        let with_mem = run(
+            ctx,
+            "add_to_hot_cue_bank_list",
+            json!({ "list_id": id, "track_id": track, "start_us": 6_000_000 }),
+        );
+        assert_eq!(with_mem["pads"][0]["slot"], 0);
+        let on_c = run(
+            ctx,
+            "add_to_hot_cue_bank_list",
+            json!({ "list_id": id, "track_id": track, "start_us": 1_000_000, "slot": 2 }),
+        );
+        assert_eq!(
+            on_c["pads"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| p["slot"].as_u64().unwrap())
+                .collect::<Vec<_>>(),
+            [0, 2]
+        );
+        assert!(
+            run_json(
+                ctx,
+                "add_to_hot_cue_bank_list",
+                json!({ "list_id": id, "track_id": track, "start_us": 5 })
+            )
+            .is_err()
+        );
+
+        let state = run(
+            ctx,
+            "deck_load_hot_cue_bank",
+            json!({ "deck": 2, "list_id": id, "slot": 0 }),
+        );
+        assert_eq!(
+            (state["track_id"].as_i64(), state["position_us"].as_i64()),
+            (Some(track), Some(6_000_000))
+        );
+        assert!(!engine.deck(2).unwrap().playing);
+        assert!(
+            run_json(
+                ctx,
+                "deck_load_hot_cue_bank",
+                json!({ "deck": 2, "list_id": id, "slot": 1 })
+            )
+            .is_err()
+        );
+
+        let left = run(
+            ctx,
+            "remove_from_hot_cue_bank_list",
+            json!({ "list_id": id, "slot": 0 }),
+        );
+        assert_eq!(left["lists"][0]["pads"].as_array().unwrap().len(), 1);
+        let none = run(
+            ctx,
+            "remove_from_hot_cue_bank_list",
+            json!({ "list_id": id }),
+        );
+        assert_eq!(none["lists"], json!([]));
+    }
+
+    #[test]
     fn grid_edits_reach_loaded_decks() {
         let Fixture {
             _dir,
@@ -1528,6 +1639,34 @@ mod tests {
         let on_b = engine.beat_grid(2).unwrap().unwrap();
         let at = on_b.beats.iter().find(|b| b.time_us == 4_020_000).unwrap();
         assert_eq!(at.bar_position, 1, "the other deck has it too");
+
+        // 1.1 Bars: the beat at 6.02 s becomes beat 1, nothing moves.
+        run(
+            ctx,
+            "deck_seek",
+            json!({ "deck": 1, "position_us": 6_000_000 }),
+        );
+        let bars = run(ctx, "grid_shift_bars", json!({ "deck": 1 }));
+        let times = |v: &serde_json::Value| -> Vec<i64> {
+            v.as_array()
+                .unwrap()
+                .iter()
+                .map(|b| b["time_us"].as_i64().unwrap())
+                .collect()
+        };
+        assert_eq!(times(&bars["beats"]), times(&bars["previous"]));
+        let at = bars["beats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["time_us"] == 6_020_000)
+            .unwrap();
+        assert_eq!(at["bar_position"], 1);
+        // Beats 1 ms wider: slower, the beat at the playhead kept.
+        let wide = run(ctx, "grid_stretch", json!({ "deck": 1, "ms": 1.0 }));
+        assert!(wide["bpm"].as_f64().unwrap() < 120.0);
+        assert!(times(&wide["beats"]).contains(&6_020_000));
+        assert!(run_json(ctx, "grid_stretch", json!({ "deck": 1, "ms": 99.0 })).is_err());
 
         run(ctx, "grid_set_bpm", json!({ "deck": 1, "bpm": 128.0 }));
         assert_eq!((bpm(1), bpm(2)), (Some(128.0), Some(128.0)));
@@ -2043,7 +2182,7 @@ mod tests {
             run_json(ctx, name, input).expect_err(name)
         };
         assert!(matches!(
-            err(ctx, "deck_play", json!({ "deck": 3 })),
+            err(ctx, "deck_play", json!({ "deck": 5 })),
             Error::InvalidInput(_)
         ));
         assert!(matches!(
@@ -2765,7 +2904,7 @@ pub struct DeckKeyShift;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeckKeyShiftInput {
-    /// 1 or 2.
+    /// 1–4.
     pub deck: u8,
     /// Semitones, −12…12; 0 plays the track in its own key.
     pub semitones: i8,
@@ -2784,6 +2923,101 @@ impl Command for DeckKeyShift {
             return Err(Error::InvalidInput("semitones must be −12…12".into()));
         }
         on_deck(ctx, input.deck, |e, d| e.set_key_shift(d, input.semitones))
+    }
+}
+
+/// A deck switch going on or off.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeckSwitchInput {
+    /// 1–4.
+    pub deck: u8,
+    pub on: bool,
+}
+
+pub struct DeckSlip;
+
+impl Command for DeckSlip {
+    const NAME: &'static str = "deck_slip";
+    const DESCRIPTION: &'static str = "SLIP on or off, as rekordbox's SLIP: while on, reverse (deck_reverse), scratching (deck_scrub), pausing and beat loops leave the track running underneath, and when they end playback picks up where it would have been (`slip_position_us` shows where). Turning it off mid-move stays where the deck is.";
+    const EFFECT: Effect = Effect::Playback;
+    const PLAYER: bool = true;
+    type Input = DeckSwitchInput;
+    type Output = DeckState;
+
+    fn run(ctx: &mut Context, input: DeckSwitchInput) -> Result<DeckState> {
+        on_deck(ctx, input.deck, |e, d| e.set_slip(d, input.on))
+    }
+}
+
+pub struct DeckReverse;
+
+impl Command for DeckReverse {
+    const NAME: &'static str = "deck_reverse";
+    const DESCRIPTION: &'static str = "REV on or off: the deck plays backwards (stopping at the start; loops wrap backwards). With SLIP on, turning it off picks up where the track would have been.";
+    const EFFECT: Effect = Effect::Playback;
+    const PLAYER: bool = true;
+    type Input = DeckSwitchInput;
+    type Output = DeckState;
+
+    fn run(ctx: &mut Context, input: DeckSwitchInput) -> Result<DeckState> {
+        on_deck(ctx, input.deck, |e, d| e.set_reverse(d, input.on))
+    }
+}
+
+pub struct DeckBrake;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeckBrakeInput {
+    /// 1–4.
+    pub deck: u8,
+    /// How long it takes to stop, 0.05–10 s (default 1).
+    #[serde(default)]
+    pub seconds: Option<f64>,
+    /// Throw it backwards first (spin-back) instead of slowing it forwards.
+    #[serde(default)]
+    pub spin_back: bool,
+}
+
+impl Command for DeckBrake {
+    const NAME: &'static str = "deck_brake";
+    const DESCRIPTION: &'static str = "Brake: a playing deck slows to a stop like a turntable switched off, over `seconds` (default 1), then pauses; `spin_back` throws it backwards at 3× and lets it slow to a stop. PLAY during it carries on.";
+    const EFFECT: Effect = Effect::Playback;
+    const PLAYER: bool = true;
+    type Input = DeckBrakeInput;
+    type Output = DeckState;
+
+    fn run(ctx: &mut Context, input: DeckBrakeInput) -> Result<DeckState> {
+        let seconds = input.seconds.unwrap_or(1.0);
+        on_deck(ctx, input.deck, |e, d| e.brake(d, seconds, input.spin_back))
+    }
+}
+
+pub struct DeckLoopRoll;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeckLoopRollInput {
+    /// 1–4.
+    pub deck: u8,
+    /// Roll length in beats, 1/64–512 (rekordbox's pads: 1/32–4).
+    pub beats: f64,
+    pub action: ButtonAction,
+}
+
+impl Command for DeckLoopRoll {
+    const NAME: &'static str = "deck_loop_roll";
+    const DESCRIPTION: &'static str = "Loop roll, as rekordbox's Beat Loop/roll pads: `press` loops `beats` from the beat just played (quantized) while the track runs on underneath; another size while held keeps the start; `release` picks up where the track would have been. Needs a beat grid. A roll slips whether or not SLIP is on, and isn't what RELOOP brings back.";
+    const EFFECT: Effect = Effect::Playback;
+    const PLAYER: bool = true;
+    type Input = DeckLoopRollInput;
+    type Output = DeckState;
+
+    fn run(ctx: &mut Context, input: DeckLoopRollInput) -> Result<DeckState> {
+        on_deck(ctx, input.deck, |e, d| {
+            e.loop_roll(d, input.beats, input.action.pressed())
+        })
     }
 }
 
@@ -2827,7 +3061,7 @@ pub struct DeckKeySyncOutput {
 
 impl Command for DeckKeySync {
     const NAME: &'static str = "deck_key_sync";
-    const DESCRIPTION: &'static str = "Key sync, as rekordbox's KEY SYNC: shifts a deck's key (deck_key_shift) the short way to the other deck's key as heard (the sync master if it's the other deck), or to its relative major/minor, which mixes the same. Both tracks need a key.";
+    const DESCRIPTION: &'static str = "Key sync, as rekordbox's KEY SYNC: shifts a deck's key (deck_key_shift) the short way to another deck's key as heard (the sync master, else a playing deck, else any loaded one), or to its relative major/minor, which mixes the same. Both tracks need a key.";
     const EFFECT: Effect = Effect::Playback;
     const PLAYER: bool = true;
     type Input = DeckInput;
@@ -2835,10 +3069,23 @@ impl Command for DeckKeySync {
 
     fn run(ctx: &mut Context, input: DeckInput) -> Result<DeckKeySyncOutput> {
         let deck = check_deck(input.deck)?;
-        let other = 3 - deck;
         let (this, target) = {
-            let e = ctx.engine()?;
-            (e.deck(deck)?, e.deck(other)?)
+            let decks = ctx.engine()?.status().decks;
+            let this = decks[deck as usize - 1].clone();
+            // The sync master if that's another deck, else a playing deck,
+            // else any other deck with a track.
+            let others = || {
+                decks
+                    .iter()
+                    .filter(|d| d.deck != deck && d.track_id.is_some())
+            };
+            let target = others()
+                .find(|d| d.master)
+                .or_else(|| others().find(|d| d.playing))
+                .or_else(|| others().next())
+                .cloned()
+                .ok_or_else(|| Error::InvalidInput("no other deck has a track to match".into()))?;
+            (this, target)
         };
         let key = |s: &DeckState| -> Result<tuneox_core::MusicalKey> {
             let id = s
@@ -2857,7 +3104,7 @@ impl Command for DeckKeySync {
         let shift = key_sync_shift(key(&this)?, &this, key(&target)?, &target);
         Ok(DeckKeySyncOutput {
             deck: ctx.engine()?.set_key_shift(deck, shift)?,
-            matched_deck: other,
+            matched_deck: target.deck,
         })
     }
 }

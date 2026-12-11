@@ -4,7 +4,7 @@
 
 import { DEFAULT_JUMP, DEFAULT_LOOP_BEATS, JUMP_SIZES, LOOP_SIZES, type JumpSizeId } from "./grid";
 import type { KeyRemap } from "./keymap";
-import type { WaveformStyle } from "./types";
+import type { AutoCue, DeckId, PerDeck, WaveformStyle } from "./types";
 import { run } from "../api";
 
 /**
@@ -29,18 +29,24 @@ export interface Settings {
   style: WaveformStyle;
   zoom: number;
   dualControl: boolean;
-  jump: [JumpSizeId, JumpSizeId];
-  loopBeats: [number, number];
-  timeMode: [TimeMode, TimeMode];
-  cueTab: ["hot" | "memory", "hot" | "memory"];
+  jump: PerDeck<JumpSizeId>;
+  loopBeats: PerDeck<number>;
+  timeMode: PerDeck<TimeMode>;
+  cueTab: PerDeck<CueTab>;
+  /** rekordbox's 4-deck layout. */
+  fourDecks: boolean;
   mixerOpen: boolean;
   decksVisible: boolean;
   hud: boolean;
   quantizeBeats: QuantizeValue;
   syncPhase: SyncPhase;
-  masterTempo: [boolean, boolean];
+  masterTempo: PerDeck<boolean>;
   /** rekordbox's Smart Cue (off by default). */
   smartCue: boolean;
+  /** Where decks park on load (off: 0:00). */
+  autoCue: AutoCue;
+  /** Loading fills the pads with the track's hot cues (on by default). */
+  hotCueAutoLoad: boolean;
   keyFormat: KeyFormat;
   /** Cue markers on the browser's preview thumbnails. */
   previewCues: boolean;
@@ -56,12 +62,15 @@ const PERSISTED: (keyof Settings)[] = [
   "loopBeats",
   "timeMode",
   "cueTab",
+  "fourDecks",
   "mixerOpen",
   "decksVisible",
   "quantizeBeats",
   "syncPhase",
   "masterTempo",
   "smartCue",
+  "autoCue",
+  "hotCueAutoLoad",
   "keyFormat",
   "keys",
   "previewCues",
@@ -72,17 +81,20 @@ const defaults: Settings = {
   style: "three_band",
   zoom: DEFAULT_ZOOM,
   dualControl: false,
-  jump: [DEFAULT_JUMP, DEFAULT_JUMP],
-  loopBeats: [DEFAULT_LOOP_BEATS, DEFAULT_LOOP_BEATS],
-  timeMode: ["remaining", "remaining"],
-  cueTab: ["hot", "hot"],
+  jump: [DEFAULT_JUMP, DEFAULT_JUMP, DEFAULT_JUMP, DEFAULT_JUMP],
+  loopBeats: [DEFAULT_LOOP_BEATS, DEFAULT_LOOP_BEATS, DEFAULT_LOOP_BEATS, DEFAULT_LOOP_BEATS],
+  timeMode: ["remaining", "remaining", "remaining", "remaining"],
+  cueTab: ["hot", "hot", "hot", "hot"],
+  fourDecks: false,
   mixerOpen: false,
   decksVisible: true,
   hud: false,
   quantizeBeats: 1,
   syncPhase: "beat",
-  masterTempo: [false, false],
+  masterTempo: [false, false, false, false],
   smartCue: false,
+  autoCue: "off",
+  hotCueAutoLoad: true,
   keyFormat: "camelot",
   keys: {},
   previewCues: true,
@@ -91,8 +103,11 @@ const defaults: Settings = {
 function valid(s: Settings): Settings {
   const styles: WaveformStyle[] = ["blue", "rgb", "three_band"];
   const jumpIds = JUMP_SIZES.map((j) => j.id as JumpSizeId);
-  const pair = <T>(value: unknown, ok: (v: unknown) => boolean, fallback: [T, T]): [T, T] =>
-    Array.isArray(value) && value.length === 2 && value.every(ok) ? (value as [T, T]) : fallback;
+  // Saved before 4 decks: two entries, decks 3 and 4 get the defaults.
+  const pair = <T>(value: unknown, ok: (v: unknown) => boolean, fallback: PerDeck<T>): PerDeck<T> =>
+    Array.isArray(value) && (value.length === 2 || value.length === 4) && value.every(ok)
+      ? (fallback.map((d, i) => (i < value.length ? value[i] : d)) as PerDeck<T>)
+      : fallback;
   return {
     ...s,
     style: styles.includes(s.style) ? s.style : defaults.style,
@@ -100,13 +115,16 @@ function valid(s: Settings): Settings {
     jump: pair(s.jump, (v) => jumpIds.includes(v as JumpSizeId), defaults.jump),
     loopBeats: pair(s.loopBeats, (v) => LOOP_SIZES.includes(v as number), defaults.loopBeats),
     timeMode: pair(s.timeMode, (v) => v === "remaining" || v === "elapsed", defaults.timeMode),
-    cueTab: pair(s.cueTab, (v) => v === "hot" || v === "memory", defaults.cueTab),
+    cueTab: pair(s.cueTab, (v) => v === "hot" || v === "memory" || v === "bank" || v === "info", defaults.cueTab),
     mixerOpen: s.mixerOpen === true,
     decksVisible: s.decksVisible !== false,
     quantizeBeats: QUANTIZE_VALUES.includes(s.quantizeBeats) ? s.quantizeBeats : 1,
     syncPhase: s.syncPhase === "bar" ? "bar" : "beat",
+    fourDecks: s.fourDecks === true,
     masterTempo: pair(s.masterTempo, (v) => typeof v === "boolean", defaults.masterTempo),
     smartCue: s.smartCue === true,
+    autoCue: s.autoCue === "first_beat" || s.autoCue === "memory_cue" ? s.autoCue : "off",
+    hotCueAutoLoad: s.hotCueAutoLoad !== false,
     keyFormat: s.keyFormat === "classic" ? "classic" : "camelot",
     previewCues: s.previewCues !== false,
     keys:
@@ -175,7 +193,7 @@ class SettingsStore {
   }
 
   /** Replaces one deck's entry of a per-deck pair. */
-  updateDeck<K extends "jump" | "loopBeats" | "timeMode" | "cueTab" | "masterTempo">(key: K, deck: 1 | 2, value: Settings[K][number]): void {
+  updateDeck<K extends "jump" | "loopBeats" | "timeMode" | "cueTab" | "masterTempo">(key: K, deck: DeckId, value: Settings[K][number]): void {
     this.update((s) => {
       const pair = [...s[key]] as Settings[K];
       pair[deck - 1] = value;
@@ -190,3 +208,6 @@ class SettingsStore {
 }
 
 export const settings = new SettingsStore();
+
+/** The deck cue panel's tabs. */
+export type CueTab = "hot" | "memory" | "bank" | "info";

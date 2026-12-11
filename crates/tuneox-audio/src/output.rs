@@ -104,7 +104,7 @@ pub(crate) struct Buses {
     /// The cued channels, pre-fader.
     pub cue: [f32; 2],
     /// Deck 1 and 2, unmixed.
-    pub decks: [[f32; 2]; 2],
+    pub decks: [[f32; 2]; crate::deck::DECKS],
     /// Headphones' cue/master mix (0 = cue), headphone level, booth level.
     pub cue_mix: f32,
     pub phones_level: f32,
@@ -126,8 +126,10 @@ pub(crate) fn route(out: &mut [f32], b: &Buses, r: &OutputRouting) {
         }
     };
     if r.mode == MixerMode::External {
-        put(r.master, b.decks[0]);
-        put(r.master + 2, b.decks[1]);
+        // Each deck on its own pair, from the master pair on.
+        for (d, deck) in b.decks.into_iter().enumerate() {
+            put(r.master + 2 * d as u16, deck);
+        }
         return;
     }
     let level = b.phones_level;

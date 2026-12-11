@@ -2,11 +2,11 @@
 // decks 1 and 2; the UI labels them A and B, so toasts translate, and turn
 // the API's "x: y" / "x; y" clauses into sentences.
 
-const LETTER: Record<string, string> = { "1": "A", "2": "B" };
+const LETTER: Record<string, string> = { "1": "A", "2": "B", "3": "C", "4": "D" };
 
 /** "deck 2" → "Deck B" wherever the API names a deck. */
 function deckLetters(text: string): string {
-  return text.replace(/\bdeck ([12])\b/gi, (_, n: string) => `Deck ${LETTER[n]}`);
+  return text.replace(/\bdeck ([1-4])\b/gi, (_, n: string) => `Deck ${LETTER[n]}`);
 }
 
 function sentence(text: string): string {

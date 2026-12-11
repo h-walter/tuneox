@@ -8,6 +8,7 @@ import { cuePointColor, type ShownCue } from "../cues";
 import type { DeckState, WaveformStyle } from "../types";
 import { paintOverview, type Waveform } from "../waveform";
 import { triangle } from "./detail";
+import type { PhraseSpan } from "../phrases";
 
 export interface OverviewInput {
   state: DeckState;
@@ -16,6 +17,8 @@ export interface OverviewInput {
   style: WaveformStyle;
   hotCues: (ShownCue | null)[];
   memoryCues: ShownCue[];
+  /** rekordbox's phrases, as bars along the bottom of the waveform. */
+  phrases: PhraseSpan[];
 }
 
 /** How bright the played part is drawn. */
@@ -56,7 +59,7 @@ export class OverviewView {
     const { state } = input;
     const duration = state.duration_us;
     const playheadX = duration > 0 ? Math.round((input.position / duration) * this.width) : 0;
-    const stamp = [state, playheadX, input.wf, input.style, input.hotCues, input.memoryCues, this.width, this.height];
+    const stamp = [state, playheadX, input.wf, input.style, input.hotCues, input.memoryCues, input.phrases, this.width, this.height];
     if (stamp.length === this.drawn.length && stamp.every((v, i) => v === this.drawn[i])) return false;
     this.drawn = stamp;
 
@@ -87,6 +90,14 @@ export class OverviewView {
     if (state.loop) {
       ctx.fillStyle = UI.loop;
       ctx.fillRect(xAt(state.loop.start_us), waveTop, Math.max(lw, xAt(state.loop.end_us) - xAt(state.loop.start_us)), waveHeight);
+    }
+
+    // Phrase bars along the bottom of the waveform, a gap between phrases.
+    const bar = Math.round(3 * u);
+    for (const p of input.phrases) {
+      ctx.fillStyle = p.color;
+      const x0 = xAt(p.start_us);
+      ctx.fillRect(x0, waveTop + waveHeight - bar, Math.max(lw, xAt(p.end_us) - x0 - lw), bar);
     }
 
     // Minute ticks along the bottom.

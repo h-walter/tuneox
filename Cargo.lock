@@ -4855,6 +4855,7 @@ dependencies = [
  "libc",
  "lofty",
  "midir",
+ "plist",
  "rusqlite",
  "schemars 1.2.2",
  "serde",

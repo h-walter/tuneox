@@ -102,7 +102,7 @@ impl Command for GridSetDownbeat {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GridShiftInput {
-    /// 1 or 2.
+    /// 1–4.
     pub deck: u8,
     /// Milliseconds to move the grid: positive is later, negative earlier.
     pub ms: f64,
@@ -134,7 +134,7 @@ impl Command for GridShift {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GridSetBpmInput {
-    /// 1 or 2.
+    /// 1–4.
     pub deck: u8,
     /// The new tempo, 20–999.
     pub bpm: f64,
@@ -209,6 +209,59 @@ impl Command for GridHalve {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct GridStretchInput {
+    /// 1 or 2.
+    pub deck: u8,
+    /// Milliseconds to add to every beat's length (negative: shorter), up to ±50.
+    pub ms: f64,
+}
+
+pub struct GridStretch;
+
+impl Command for GridStretch {
+    const NAME: &'static str = "grid_stretch";
+    const DESCRIPTION: &'static str = "Widens (positive ms) or shrinks (negative) the deck's beat interval, making the grid a steady one at the new tempo; the beat nearest the playhead stays where it is. For grids that drift off the kicks further into the track.";
+    const EFFECT: Effect = Effect::Edit;
+    type Input = GridStretchInput;
+    type Output = GridEditOutput;
+
+    fn run(ctx: &mut Context, input: GridStretchInput) -> Result<GridEditOutput> {
+        if !input.ms.is_finite() || input.ms.abs() > 50.0 {
+            return Err(Error::InvalidInput(format!(
+                "ms must be within ±50, not {}",
+                input.ms
+            )));
+        }
+        edit_on_deck(ctx, input.deck, |grid, at, length| {
+            let grid = need_grid(grid)?.stretched(input.ms * 1000.0, at, length);
+            match grid {
+                Some(g) if g.average_bpm().is_some_and(|b| BPM_RANGE.contains(&b)) => Ok(g),
+                _ => Err(Error::InvalidInput(
+                    "that would take the BPM outside 20–999".into(),
+                )),
+            }
+        })
+    }
+}
+
+pub struct GridShiftBars;
+
+impl Command for GridShiftBars {
+    const NAME: &'static str = "grid_shift_bars";
+    const DESCRIPTION: &'static str = "Makes the beat nearest the deck's playhead beat 1 of a bar (rekordbox's 1.1 Bars) by renumbering the bars; no beat moves. grid_set_downbeat also moves the grid onto the playhead.";
+    const EFFECT: Effect = Effect::Edit;
+    type Input = DeckInput;
+    type Output = GridEditOutput;
+
+    fn run(ctx: &mut Context, input: DeckInput) -> Result<GridEditOutput> {
+        edit_on_deck(ctx, input.deck, |grid, at, _| {
+            Ok(need_grid(grid)?.with_bar_start_at(at))
+        })
+    }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct SetBeatGridInput {
     pub track_id: TrackId,
     /// Every beat, in order (empty removes the grid), e.g. a grid edit's
@@ -218,7 +271,7 @@ pub struct SetBeatGridInput {
 
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct SetBeatGridOutput {
-    /// Decks (1 or 2) holding the track, which now use this grid.
+    /// Decks (1–4) holding the track, which now use this grid.
     pub decks: Vec<u8>,
 }
 

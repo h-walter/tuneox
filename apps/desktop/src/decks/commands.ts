@@ -1,6 +1,7 @@
 // Typed deck, mixer and waveform commands (spec part C) and the engine's
 // events. Everything goes through `run_command`, like the rest of the UI.
 
+import type { PhraseData } from "./phrases";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { run } from "../api";
 import type { SaveFailure } from "./errors";
@@ -10,6 +11,7 @@ import type {
   FxChannel,
   Beat,
   BendDirection,
+  AutoCue,
   ButtonAction,
   DeckEvent,
   DeckId,
@@ -108,11 +110,18 @@ export const commands = {
   setMasterTempo: (d: DeckId, on: boolean) => run<DeckState>("deck_set_master_tempo", { deck: d, on }),
   keyShift: (d: DeckId, semitones: number) => run<DeckState>("deck_key_shift", { deck: d, semitones }),
   keySync: (d: DeckId) => run<{ deck: DeckState }>("deck_key_sync", { deck: d }).then((r) => r.deck),
+  phrases: (trackId: number) => run<PhraseData>("get_phrases", { track_id: trackId }),
+  slip: (d: DeckId, on: boolean) => run<DeckState>("deck_slip", { deck: d, on }),
+  reverse: (d: DeckId, on: boolean) => run<DeckState>("deck_reverse", { deck: d, on }),
+  brake: (d: DeckId, spin_back: boolean) => run<DeckState>("deck_brake", { deck: d, spin_back }),
+  loopRoll: (d: DeckId, beats: number, action: ButtonAction) => run<DeckState>("deck_loop_roll", { deck: d, beats, action }),
   mixer: (input: MixerInput) => run<MixerState>("mixer_set", input),
   status: () => run<PlayerStatus>("player_status"),
   quantizeValue: (beats: number) => run<PlayerStatus>("player_set_quantize_value", { beats }),
   syncPhase: (unit: "beat" | "bar") => run<PlayerStatus>("player_set_sync_phase", { unit }),
   smartCue: (on: boolean) => run<PlayerStatus>("player_set_smart_cue", { on }),
+  autoCue: (mode: AutoCue) => run<PlayerStatus>("player_set_auto_cue", { mode }),
+  hotCueAutoLoad: (on: boolean) => run<PlayerStatus>("player_set_hot_cue_auto_load", { on }),
   waveform: (trackId: number, style: WaveformStyle, resolution: WaveformResolution) =>
     run<WaveformResponse>("get_waveform", { track_id: trackId, style, resolution }),
   beatGrid: (trackId: number) => run<{ track_id: number; beats: Beat[] }>("get_beat_grid", { track_id: trackId }),
@@ -121,6 +130,8 @@ export const commands = {
   gridSetBpm: (d: DeckId, bpm: number) => run<GridEdit>("grid_set_bpm", { deck: d, bpm }),
   gridDouble: (d: DeckId) => run<GridEdit>("grid_double", { deck: d }),
   gridHalve: (d: DeckId) => run<GridEdit>("grid_halve", { deck: d }),
+  gridStretch: (d: DeckId, ms: number) => run<GridEdit>("grid_stretch", { deck: d, ms }),
+  gridShiftBars: (d: DeckId) => run<GridEdit>("grid_shift_bars", { deck: d }),
   setBeatGrid: (trackId: number, beats: Beat[]) => run<{ decks: number[] }>("set_beat_grid", { track_id: trackId, beats }),
   setCueColor: (trackId: number, target: CueTarget, color: number | null) =>
     run<CueEdit>("set_cue_color", { track_id: trackId, ...target, color }),

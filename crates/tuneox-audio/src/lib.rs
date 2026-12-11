@@ -1,10 +1,10 @@
-//! The TuneOx audio engine: two decks and a mixer, like rekordbox's DUAL
+//! The TuneOx audio engine: four decks and a mixer, like rekordbox's DUAL
 //! PLAYER, plus the browser's preview player.
 //!
 //! # Threads
 //!
 //! - **Audio thread** (cpal's callback, on the output thread's stream): runs
-//!   the [`core`] DSP: applies queued commands, renders both decks with
+//!   the [`core`] DSP: applies queued commands, renders the decks with
 //!   cubic resampling (and scrubbing) and the preview voice, applies sync and
 //!   the mixer. It never allocates, locks, logs or does I/O.
 //! - **Output thread** (`tuneox-audio-out`): opens the default device and
@@ -67,15 +67,15 @@ pub use quality::{Bandwidth, bandwidth};
 pub use record::Recording;
 pub use sampler::{SAMPLER_SLOTS, SamplerMode, SamplerSlotState, SamplerState, SlotSettings};
 pub use state::{
-    BendDirection, ChannelState, DeckEvent, DeckState, EngineEvent, HotCueState, LoopState,
-    MemoryCueState, MixerState, OutputInfo, PlayerStatus, PreviewEvent, PreviewState, SyncMode,
-    SyncPhase,
+    AutoCue, BendDirection, ChannelState, DeckEvent, DeckState, EngineEvent, HotCueState,
+    LoopState, MemoryCueState, MixerState, OutputInfo, PlayerStatus, PreviewEvent, PreviewState,
+    SyncMode, SyncPhase,
 };
 pub use tempo::Tempo;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("there are two decks, 1 and 2; there's no deck {0}")]
+    #[error("there are four decks, 1 to 4; there's no deck {0}")]
     InvalidDeck(u8),
     #[error("deck {0} has no track loaded")]
     NoTrack(u8),

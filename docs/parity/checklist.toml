@@ -209,6 +209,10 @@ feature = "Import from Apple Music / iTunes library and playlists"
 rekordbox = "Bridge: iTunes/Music library browsing and import (PlaylistSyncManager::syncItunes)"
 priority = "P2"
 commands = ["import_apple_music"]
+ui = ["Apple Music library"]
+tests = ["music_library_xml_brings_songs_and_playlists"]
+manual = ["Export the real Apple Music library (Music > File > Library > Export Library…), import it: songs on this Mac join the collection, playlists and folders appear under Apple Music"]
+notes = "Reads the library XML Music exports (or the one it shares in ~/Music): songs whose files are on this Mac join the collection where they are (not copied; tags from the files), cloud-only songs are counted, and the playlists and folders are rebuilt under a top-level Apple Music folder (replaced on re-import). Music's own lists (Library, Music, Downloaded…) are skipped; smart playlists come in as their current songs. Music's ratings and play counts aren't brought over. Music's live library database is private, so the XML export is the way in; there's no export on this Mac to try it on yet."
 
 [[item]]
 id = "M08"
@@ -263,6 +267,9 @@ feature = "Watch folders: new files appear automatically (rekordbox 'Auto Import
 rekordbox = "Preferences > Advanced > Database: auto import folders; recording auto-import"
 priority = "P2"
 commands = ["set_watch_folders"]
+ui = ["Watch a folder…"]
+tests = ["watch_folders_add_new_files_once"]
+notes = "set_watch_folders keeps folders in settings.json; scan_watch_folders adds new audio files in them (and subfolders) as add_files does (copied into the TuneOx folder, files seen before skipped, folders not mounted skipped). The app scans at launch and every 30 seconds and says how many came in. Import menu: Watch a folder… / Stop watching <folder>. Polling, not file-system events: a file shows up within 30 s."
 
 [[item]]
 id = "L04"
@@ -299,9 +306,10 @@ feature = "Reload tags from files; write edited tags back to files (ID3/MP4/Vorb
 rekordbox = "Reload Tag; rekordbox writes some fields back"
 priority = "P2"
 commands = ["reload_tags", "read_file_tags", "write_file_tags"]
-tests = ["tags_go_into_the_file_and_undo_takes_them_out"]
+tests = ["tags_go_into_the_file_and_undo_takes_them_out", "reload_tags_takes_the_files_values", "a_full_date_comes_back_whole"]
 manual = ["Write tags into copies of MP3, FLAC, M4A, AIFF and WAV files: ffprobe shows them, the audio checksum is unchanged, cover art and other apps' tags stay, undo puts the old values back"]
-notes = "write_file_tags writes the library's title, artist, album, genre, label, remixer, comment, year, track number, BPM and key with lofty, splitting each format's own tag so frames TuneOx doesn't know (Serato's, pictures) are kept; ID3 keeps its version. Format is found from the content (some .mp3 downloads are MP4). Old values go in file_write with the edit, so undo and redo put files back. Still to do: reload_tags (file into library)."
+verified = { "Write tags into copies of MP3, FLAC, M4A, AIFF and WAV files: ffprobe shows them, the audio checksum is unchanged, cover art and other apps' tags stay, undo puts the old values back" = "2026-12-11: copies of real library MP3, WAV and AIFF tracks, and FLAC and M4A made from the WAV with ffmpeg (each with a cover and an extra tag where the container takes one; WAV can't hold a cover). After writing title, artist, label and year, ffprobe showed them in all five, the audio md5 was unchanged, covers and other tags stayed, and undo restored every file's tags exactly. The first run found undo cutting a FLAC/M4A date 20221115 to 2022; fixed here and rerun." }
+notes = "write_file_tags writes the library's title, artist, album, genre, label, remixer, comment, year, track number, BPM and key with lofty, splitting each format's own tag so frames TuneOx doesn't know (Serato's, pictures) are kept; ID3 keeps its version. Format is found from the content (some .mp3 downloads are MP4). Old values go in file_write with the edit, so undo and redo put files back; a full date (20221115) is kept whole for undo, not cut to its year. reload_tags sets title, artist, album, genre, label, remixer, comment, year and track number from the file (fields the file lacks are kept; BPM and key stay as analysed); track menu: Reload tags from file."
 
 [[item]]
 id = "L08"
@@ -521,6 +529,9 @@ feature = "Hot cue bank lists: create, fill, load into a deck's pads"
 rekordbox = "Hot Cue Bank List (djmdHotCueBanklist; exported to USB)"
 priority = "P2"
 commands = ["create_hot_cue_bank_list", "add_to_hot_cue_bank_list", "deck_load_hot_cue_bank"]
+ui = ["New hot cue bank list"]
+tests = ["hot_cue_bank_pads_load_their_track_at_the_cue"]
+notes = "Bank lists live in the library (schema 24): up to 16 pads, each a hot cue or memory cue/loop taken from a track with its colour and name. list_hot_cue_bank_lists, create_hot_cue_bank_list, add_to_hot_cue_bank_list (first free pad or a given one), remove_from_hot_cue_bank_list (a pad, or the list); deck_load_hot_cue_bank loads a pad's track onto a deck parked, paused, on the cue. In the app: the deck cue panel's BANK tab picks or makes a list, adds the loaded track's hot cues, and calls a pad onto that deck. Not exported to sticks or imported from rekordbox yet (M10)."
 
 # ───────────────────────── My Tag ─────────────────────────
 
@@ -702,6 +713,9 @@ feature = "Stretch/shrink beat interval; 1.1-bar shift"
 rekordbox = "ExpandBeatInterval, Set11Bars"
 priority = "P2"
 commands = ["grid_stretch", "grid_shift_bars"]
+ui = ["Make the beat at the playhead beat 1 of a bar, moving nothing (1.1 Bars)"]
+tests = ["bars_renumber_in_place_and_intervals_stretch_around_the_playhead", "grid_edits_reach_loaded_decks"]
+notes = "grid_stretch widens or shrinks every beat by up to ±50 ms, giving a steady grid at the new tempo with the beat nearest the playhead kept in place; grid_shift_bars makes the beat nearest the playhead beat 1 of a bar without moving anything (rekordbox's 1.1 Bars; grid_set_downbeat also moves the grid). Both undo like the other grid edits. In the grid edit bar: 1.1, and ⇤/⇥ (0.1 ms; ⇧-click 1 ms)."
 
 [[item]]
 id = "R05"
@@ -790,7 +804,10 @@ area = "Cues"
 feature = "Auto cue on load (first beat / silence threshold) and 'hot cue auto load'"
 rekordbox = "AutoCueBehavior; MySettingAutoCueLevelComponent; modifyHotCueAutoLoad"
 priority = "P2"
-commands = ["player_set_auto_cue", "set_hot_cue_auto_load"]
+commands = ["player_set_auto_cue", "player_set_hot_cue_auto_load"]
+ui = ["Auto Cue"]
+tests = ["auto_cue_parks_on_load_and_hot_cues_can_wait_for_a_press"]
+notes = "player_set_auto_cue: off (0:00, default), first_beat, or memory_cue (the first memory cue, a loop armed, else the first beat): the deck parks there with the cue point set when a track loads. rekordbox's silence-level threshold isn't offered; the first beat stands in for it on gridded tracks. player_set_hot_cue_auto_load (on by default): off leaves the pads empty on load and a press recalls the saved hot cue for that pad (a CDJ's CALL) without jumping; a pad with nothing saved stores as usual. Global, not rekordbox's per-track flag. Both persist in settings and are re-sent at launch; toolbar buttons Auto Cue (cycles) and Hot Cue Load."
 
 [[item]]
 id = "C08"
@@ -827,6 +844,9 @@ feature = "Loop roll / slip loop"
 rekordbox = "Pad mode: Beat Loop / roll"
 priority = "P2"
 commands = ["deck_loop_roll"]
+ui = ["Loop roll: loops while held, then playback picks up where the track would have been"]
+tests = ["loop_roll_loops_while_held_then_picks_up_where_the_track_got_to"]
+notes = "deck_loop_roll press/release: a 1/64–512-beat loop from the beat just played (quantized) while the track runs on underneath; another size while held keeps the start; release picks up where the track would have been. Rolls slip whatever SLIP says and don't replace the RELOOP loop. With SLIP on, an ordinary beat loop slips too (exit picks up underneath). Deck header: roll pads ¼ ½ 1 2 (hold)."
 
 [[item]]
 id = "C12"
@@ -905,7 +925,11 @@ area = "Decks"
 feature = "Slip mode, reverse, brake/spin-back"
 rekordbox = "SLIP, REV"
 priority = "P2"
-commands = ["deck_slip", "deck_reverse"]
+commands = ["deck_slip", "deck_reverse", "deck_brake"]
+ui = ["SLIP: reverse, scratching, pausing and loops leave the track running underneath; playback picks up there", "REV: play backwards", "Brake to a stop, like a turntable switched off (⌥-click: spin back)"]
+tests = ["reverse_plays_backwards_and_slip_picks_up_where_the_track_got_to", "brake_and_spin_back_slow_the_deck_to_a_stop"]
+bun_tests = ["a reversed deck runs backwards, round its loop from loop-in to the end"]
+notes = "SLIP keeps a shadow playhead running under reverse, scratching (deck_scrub), pause and beat loops; when the move ends playback jumps to it (slip_position_us in the deck state; a blue ghost playhead on the waveform). REV plays backwards (stops at 0:00, loops wrap backwards; key lock is bypassed while reversed). deck_brake slows a playing deck to a stop over `seconds` (default 1) or spins it back at 3× (⌥-click BRAKE); PLAY during it carries on. The deck's reported rate is signed, so the UI extrapolates reverse too. Not done: slip hot cues (rekordbox's momentary hot cue under SLIP)."
 
 [[item]]
 id = "D08"
@@ -914,6 +938,8 @@ feature = "Four decks"
 rekordbox = "4-deck layouts"
 priority = "P2"
 tests = ["four_decks_play_independently"]
+ui = ["4 decks: decks C and D above and below A and B"]
+notes = "The engine runs four decks (DECKS = 4): own voices, channels (fader, EQ, kills, auto gain), sync across all four (master hands over to a playing deck), cues shared by every deck holding the track; decks 1 and 3 are on the crossfader's A side, 2 and 4 on B. Commands take deck 1–4; key sync matches the master, else a playing deck. Desktop: the 4D button switches to a 4-deck layout: lanes C, A, B, D stacked (A and B still face each other), compact headers, C and D's operation and mixer controls beside A and B's, four cue panels; drops and clicks find the right lane. Keyboard shortcuts still drive decks A and B only."
 
 [[item]]
 id = "D09"
@@ -922,6 +948,11 @@ feature = "Deck info: phrase bars, vocal marks, artwork, key/BPM display, INFO t
 rekordbox = "ViewLayoutPhrasesComponent, ViewLayoutVocalComponent, WidgetArtwork"
 priority = "P2"
 grep = [{ path = "apps/desktop/src", pattern = "(?i)phrase" }]
+commands = ["get_phrases"]
+ui = ["INFO"]
+tests = ["phrases_read_plain_and_masked"]
+bun_tests = ["phrase spans follow the beat grid, the last to the end beat"]
+notes = "get_phrases reads rekordbox's phrase analysis (PSSI in ANLZ0000.EXT; exported sticks' masked copies too) as phrases by beat with the mood (high/mid/low) naming them Intro/Up/Down/Chorus/Verse 1–6/Bridge/Outro. Overview: coloured phrase bars along the bottom. Cue panel INFO tab: artwork, BPM, key (with shift), album, genre, label, year, mood, and the phrase list (click to jump). Checked on the real library: 162 of 318 tracks have phrases; a TUNEOXTEST stick's masked copy decodes. Not done: vocal marks (rekordbox's vocal detection format isn't read); TuneOx's own analysis doesn't find phrases."
 
 [[item]]
 id = "D10"

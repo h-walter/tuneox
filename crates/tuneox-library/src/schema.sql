@@ -259,3 +259,21 @@ CREATE TABLE track_issue_dismissed (
     issue    TEXT NOT NULL,
     PRIMARY KEY (track_id, issue)
 );
+
+-- Hot cue bank lists: named sets of pads to load onto a deck.
+CREATE TABLE hot_cue_bank (
+    id       INTEGER PRIMARY KEY,
+    name     TEXT NOT NULL,
+    position INTEGER NOT NULL
+);
+-- A bank's pads (0 = A … 15 = P), each a spot in a track.
+CREATE TABLE hot_cue_bank_cue (
+    bank_id  INTEGER NOT NULL REFERENCES hot_cue_bank (id) ON DELETE CASCADE,
+    slot     INTEGER NOT NULL,
+    track_id INTEGER NOT NULL REFERENCES track (id) ON DELETE CASCADE,
+    start_us INTEGER NOT NULL,
+    end_us   INTEGER,
+    color    INTEGER,
+    comment  TEXT,
+    PRIMARY KEY (bank_id, slot)
+);

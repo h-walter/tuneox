@@ -338,6 +338,10 @@ pub enum FxChannel {
     Deck1,
     #[serde(rename = "2")]
     Deck2,
+    #[serde(rename = "3")]
+    Deck3,
+    #[serde(rename = "4")]
+    Deck4,
     #[default]
     Master,
 }

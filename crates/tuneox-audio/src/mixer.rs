@@ -7,6 +7,7 @@
 
 use std::f64::consts::PI;
 
+use crate::deck::DECKS;
 use crate::fx::{BeatFxSettings, BeatUnit, ColorFx, ColorUnit, FxChannel};
 
 /// Low/mid crossover. A DJM-style isolator split; to be confirmed against
@@ -46,7 +47,7 @@ const METER_FALL_DB_S: f32 = 20.0;
 pub struct Levels {
     /// Each deck's channel after its fader and the crossfader (may pass 1:
     /// the limiter catches it).
-    pub channels: [f32; 2],
+    pub channels: [f32; DECKS],
     /// Master left and right, after the limiter.
     pub master: [f32; 2],
     /// The limiter's gain reduction in dB (0 when it isn't working).
@@ -102,7 +103,7 @@ impl ChannelSettings {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct MixerSettings {
-    pub channels: [ChannelSettings; 2],
+    pub channels: [ChannelSettings; DECKS],
     /// −1 = only deck 1, 0 = both, 1 = only deck 2.
     pub crossfader: f32,
     pub master_volume: f32,
@@ -117,7 +118,7 @@ pub(crate) struct MixerSettings {
 impl Default for MixerSettings {
     fn default() -> Self {
         Self {
-            channels: [ChannelSettings::default(); 2],
+            channels: [ChannelSettings::default(); DECKS],
             crossfader: 0.0,
             master_volume: 1.0,
             beat_fx: BeatFxSettings::default(),
@@ -137,7 +138,13 @@ pub(crate) fn eq_gain(db: f32) -> f32 {
     }
 }
 
-/// Gains for decks 1 and 2 at crossfader position `x`: a constant-power
+/// The crossfader side a deck (0-based) is on: decks 1 and 3 on A (0),
+/// 2 and 4 on B (1), as rekordbox's 4-deck mixer assigns them by default.
+pub(crate) fn side(deck: usize) -> usize {
+    deck % 2
+}
+
+/// Gains for the A and B sides at crossfader position `x`: a constant-power
 /// curve, both at −3 dB in the middle.
 pub(crate) fn crossfader_gains(x: f32) -> [f32; 2] {
     let angle = (x.clamp(-1.0, 1.0) + 1.0) * std::f32::consts::FRAC_PI_4;
@@ -269,7 +276,7 @@ impl Channel {
 
 pub(crate) struct Mixer {
     pub settings: MixerSettings,
-    pub(crate) channels: [Channel; 2],
+    pub(crate) channels: [Channel; DECKS],
     master: f32,
     sample_rate: f32,
     /// The limiter's current gain (1 = not limiting).
@@ -288,7 +295,7 @@ impl Mixer {
         let settings = MixerSettings::default();
         let mut mixer = Self {
             settings,
-            channels: [Channel::new(sample_rate), Channel::new(sample_rate)],
+            channels: std::array::from_fn(|_| Channel::new(sample_rate)),
             master: settings.master_volume,
             sample_rate: sample_rate as f32,
             limiter: 1.0,
@@ -301,8 +308,8 @@ impl Mixer {
             cue: vec![0.0; 2 * crate::core::MAX_BLOCK],
         };
         let xf = crossfader_gains(settings.crossfader);
-        for (channel, xf) in mixer.channels.iter_mut().zip(xf) {
-            channel.gain = xf;
+        for (d, channel) in mixer.channels.iter_mut().enumerate() {
+            channel.gain = xf[side(d)];
         }
         mixer
     }
@@ -317,15 +324,15 @@ impl Mixer {
         self.beat = BeatUnit::new(sample_rate as f32);
     }
 
-    /// Mixes the two decks' stereo signals into `out` (interleaved stereo).
+    /// Mixes the decks' stereo signals into `out` (interleaved stereo).
     /// `decks[d]` is `(left, right)` for deck `d`, each `out.len() / 2` long.
     /// `bus` (the preview player, already at its own gain) joins after the
-    /// channels, before the master volume. `bpms` are decks 1 and 2's
-    /// tempos and the master tempo, for effects that follow the beat.
+    /// channels, before the master volume. `bpms` are each deck's
+    /// tempo and then the master tempo, for effects that follow the beat.
     pub(crate) fn process(
         &mut self,
-        decks: [(&[f32], &[f32]); 2],
-        bpms: [Option<f64>; 3],
+        decks: &[(&[f32], &[f32]); DECKS],
+        bpms: [Option<f64>; DECKS + 1],
         bus: (&[f32], &[f32]),
         out: &mut [f32],
     ) {
@@ -333,12 +340,14 @@ impl Mixer {
         out.fill(0.0);
         let fall = 10f32.powf(-METER_FALL_DB_S * frames as f32 / self.sample_rate / 20.0);
         let floor = |x: f32| if x < 1e-4 { 0.0 } else { x };
-        let mut peaks = [0f32; 2];
+        let mut peaks = [0f32; DECKS];
         self.beat.settings = self.settings.beat_fx;
         let beat_on = match self.settings.beat_fx.channel {
             FxChannel::Deck1 => 0,
             FxChannel::Deck2 => 1,
-            FxChannel::Master => 2,
+            FxChannel::Deck3 => 2,
+            FxChannel::Deck4 => 3,
+            FxChannel::Master => DECKS,
         };
         if self.scratch[0].len() < frames {
             self.scratch = [vec![0.0; frames], vec![0.0; frames]];
@@ -346,12 +355,12 @@ impl Mixer {
         }
         self.cue[..2 * frames].fill(0.0);
         let xf = crossfader_gains(self.settings.crossfader);
-        for (d, (left, right)) in decks.into_iter().enumerate() {
+        for (d, &(left, right)) in decks.iter().enumerate() {
             let settings = self.settings.channels[d];
             let channel = &mut self.channels[d];
             let target_bands = settings.band_gains();
             let auto_gain = 10f32.powf(settings.auto_gain_db / 20.0);
-            let target_gain = settings.volume.clamp(0.0, 1.0) * xf[d] * auto_gain;
+            let target_gain = settings.volume.clamp(0.0, 1.0) * xf[side(d)] * auto_gain;
             let target_wet = if target_bands == [1.0; 3] { 0.0 } else { 1.0 };
             let start_bands = channel.bands;
             let start_gain = channel.gain;
@@ -433,13 +442,13 @@ impl Mixer {
         for (level, peak) in self.levels.channels.iter_mut().zip(peaks) {
             *level = floor(peak.max(*level * fall));
         }
-        if beat_on == 2 && !self.beat.idle() {
+        if beat_on == DECKS && !self.beat.idle() {
             let [sl, sr] = &mut self.scratch;
             for (i, frame) in out.as_chunks::<2>().0.iter().enumerate() {
                 (sl[i], sr[i]) = (frame[0], frame[1]);
             }
             self.beat
-                .process(&mut sl[..frames], &mut sr[..frames], bpms[2]);
+                .process(&mut sl[..frames], &mut sr[..frames], bpms[DECKS]);
             for (i, frame) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
                 (frame[0], frame[1]) = (sl[i], sr[i]);
             }
@@ -482,6 +491,15 @@ impl Mixer {
 mod tests {
     use super::*;
 
+    /// Decks 1 and 2 as given, 3 and 4 silent.
+    fn two<'a>(
+        a: (&'a [f32], &'a [f32]),
+        b: (&'a [f32], &'a [f32]),
+    ) -> [(&'a [f32], &'a [f32]); DECKS] {
+        let silent: &'a [f32] = Vec::leak(vec![0.0; a.0.len()]);
+        [a, b, (silent, silent), (silent, silent)]
+    }
+
     #[test]
     fn the_limiter_keeps_the_master_under_full_scale_and_meters_show_it() {
         let mut mixer = Mixer::new(48_000.0);
@@ -492,8 +510,8 @@ mod tests {
         let mut out = vec![0.0; 2 * n];
         mixer.settings.crossfader = 0.0;
         mixer.process(
-            [(&tone, &tone), (&tone, &tone)],
-            [None; 3],
+            &two((&tone, &tone), (&tone, &tone)),
+            [None; DECKS + 1],
             (&silence, &silence),
             &mut out,
         );
@@ -510,8 +528,8 @@ mod tests {
         // Quiet again: no limiting, meters fall back.
         for _ in 0..50 {
             mixer.process(
-                [(&silence, &silence), (&silence, &silence)],
-                [None; 3],
+                &two((&silence, &silence), (&silence, &silence)),
+                [None; DECKS + 1],
                 (&silence, &silence),
                 &mut out,
             );
@@ -533,8 +551,8 @@ mod tests {
             let mut total = 0.0;
             for _ in 0..20 {
                 mixer.process(
-                    [(&low, &low), (&silence, &silence)],
-                    [None; 3],
+                    &two((&low, &low), (&silence, &silence)),
+                    [None; DECKS + 1],
                     (&silence, &silence),
                     &mut out,
                 );
@@ -563,11 +581,11 @@ mod tests {
             for _ in 0..47 {
                 // ~1 s at 48 kHz.
                 let decks = if deck == 0 {
-                    [(&steady[..], &steady[..]), (&silence[..], &silence[..])]
+                    &two((&steady[..], &steady[..]), (&silence[..], &silence[..]))
                 } else {
-                    [(&silence[..], &silence[..]), (&steady[..], &steady[..])]
+                    &two((&silence[..], &silence[..]), (&steady[..], &steady[..]))
                 };
-                mixer.process(decks, [Some(120.0); 3], (&silence, &silence), out);
+                mixer.process(decks, [Some(120.0); DECKS + 1], (&silence, &silence), out);
                 quiet += (out[2 * n - 2].abs() < 0.01) as usize;
             }
             quiet
@@ -602,8 +620,8 @@ mod tests {
         for _ in 0..4 {
             out.fill(0.0);
             mixer.process(
-                [(&tone, &tone), (&silence, &silence)],
-                [None; 3],
+                &two((&tone, &tone), (&silence, &silence)),
+                [None; DECKS + 1],
                 (&silence, &silence),
                 &mut out,
             );
@@ -618,8 +636,8 @@ mod tests {
         );
         mixer.settings.channels[0].cue = false;
         mixer.process(
-            [(&tone, &tone), (&silence, &silence)],
-            [None; 3],
+            &two((&tone, &tone), (&silence, &silence)),
+            [None; DECKS + 1],
             (&silence, &silence),
             &mut out,
         );

@@ -10,7 +10,7 @@ import * as act from "../../decks/actions";
 import { useSettings } from "../../decks/hooks";
 import { animator } from "../../decks/render/animator";
 import { ZOOM_SPANS } from "../../decks/settings";
-import type { DeckId } from "../../decks/types";
+import { shownDecks, type DeckId } from "../../decks/types";
 import { DeckButton } from "./controls";
 
 interface Drag {
@@ -75,7 +75,9 @@ export function DetailWaveforms() {
 
   const deckAt = (e: React.PointerEvent<HTMLCanvasElement>): DeckId => {
     const rect = e.currentTarget.getBoundingClientRect();
-    return e.clientY < rect.top + rect.height / 2 ? 1 : 2;
+    const view = animator.detailView;
+    const shown = shownDecks(settings.fourDecks);
+    return view ? shown[view.laneAtY((e.clientY - rect.top) * view.dpr)] : shown[0];
   };
 
   /** Track µs per CSS pixel on a deck's lane. */
