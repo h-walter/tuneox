@@ -96,6 +96,19 @@ pub enum SyncPhase {
     Bar,
 }
 
+/// Where a deck parks when a track loads (rekordbox's Auto Cue).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AutoCue {
+    /// 0:00, as rekordbox's EXPORT mode (the default).
+    #[default]
+    Off,
+    /// The grid's first beat.
+    FirstBeat,
+    /// The first memory cue (armed if it's a loop), else the first beat.
+    MemoryCue,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum BendDirection {
@@ -233,6 +246,13 @@ pub struct PlayerStatus {
     /// rekordbox's Smart Cue: a hot cue press also moves the cue point
     /// there. Off by default.
     pub smart_cue: bool,
+    /// Where a deck parks when a track loads.
+    #[serde(default)]
+    pub auto_cue: AutoCue,
+    /// Loading a track fills the pads with its hot cues (default). Off: the
+    /// pads start empty and pressing one recalls the saved hot cue for it.
+    #[serde(default = "yes")]
+    pub hot_cue_auto_load: bool,
     /// Quantize resolution in beats for both decks: 0.125, 0.25, 0.5 or 1
     /// (rekordbox EXPORT's "Quantize Beat Value"; default 1).
     pub quantize_beats: f64,
@@ -252,6 +272,8 @@ impl PlayerStatus {
             mixer: crate::Engine::default_mixer_state(),
             hot_cue_gate: false,
             smart_cue: false,
+            auto_cue: AutoCue::Off,
+            hot_cue_auto_load: true,
             quantize_beats: 1.0,
             sync_phase: SyncPhase::Beat,
             preview: PreviewState::idle(),
@@ -328,4 +350,8 @@ pub enum EngineEvent {
     Deck(Box<DeckEvent>),
     Mixer(MixerState),
     Preview(Box<PreviewEvent>),
+}
+
+fn yes() -> bool {
+    true
 }

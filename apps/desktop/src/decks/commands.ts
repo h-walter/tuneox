@@ -7,6 +7,7 @@ import type { SaveFailure } from "./errors";
 import type {
   Beat,
   BendDirection,
+  AutoCue,
   ButtonAction,
   DeckEvent,
   DeckId,
@@ -96,6 +97,8 @@ export const commands = {
   quantizeValue: (beats: number) => run<PlayerStatus>("player_set_quantize_value", { beats }),
   syncPhase: (unit: "beat" | "bar") => run<PlayerStatus>("player_set_sync_phase", { unit }),
   smartCue: (on: boolean) => run<PlayerStatus>("player_set_smart_cue", { on }),
+  autoCue: (mode: AutoCue) => run<PlayerStatus>("player_set_auto_cue", { mode }),
+  hotCueAutoLoad: (on: boolean) => run<PlayerStatus>("player_set_hot_cue_auto_load", { on }),
   waveform: (trackId: number, style: WaveformStyle, resolution: WaveformResolution) =>
     run<WaveformResponse>("get_waveform", { track_id: trackId, style, resolution }),
   beatGrid: (trackId: number) => run<{ track_id: number; beats: Beat[] }>("get_beat_grid", { track_id: trackId }),
@@ -104,6 +107,8 @@ export const commands = {
   gridSetBpm: (d: DeckId, bpm: number) => run<GridEdit>("grid_set_bpm", { deck: d, bpm }),
   gridDouble: (d: DeckId) => run<GridEdit>("grid_double", { deck: d }),
   gridHalve: (d: DeckId) => run<GridEdit>("grid_halve", { deck: d }),
+  gridStretch: (d: DeckId, ms: number) => run<GridEdit>("grid_stretch", { deck: d, ms }),
+  gridShiftBars: (d: DeckId) => run<GridEdit>("grid_shift_bars", { deck: d }),
   setBeatGrid: (trackId: number, beats: Beat[]) => run<{ decks: number[] }>("set_beat_grid", { track_id: trackId, beats }),
   setCueColor: (trackId: number, target: CueTarget, color: number | null) =>
     run<CueEdit>("set_cue_color", { track_id: trackId, ...target, color }),

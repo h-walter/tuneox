@@ -184,6 +184,17 @@ function FunctionRow({ deck, state, onGrid }: { deck: DeckId; state: DeckState; 
           ›
         </DeckButton>
       </div>
+      <DeckButton className="txt" disabled={!loaded} title="Make the beat at the playhead beat 1 of a bar, moving nothing (1.1 Bars)" onClick={() => act.gridShiftBars(deck)}>
+        1.1
+      </DeckButton>
+      <div className="group">
+        <DeckButton className="arrow" disabled={!loaded} title="Shrink the beat interval 0.1 ms (⇧-click: 1 ms); the beat at the playhead stays" onClick={(e) => act.gridStretch(deck, e.shiftKey ? -1 : -0.1)}>
+          ⇤
+        </DeckButton>
+        <DeckButton className="arrow" disabled={!loaded} title="Widen the beat interval 0.1 ms (⇧-click: 1 ms); the beat at the playhead stays" onClick={(e) => act.gridStretch(deck, e.shiftKey ? 1 : 0.1)}>
+          ⇥
+        </DeckButton>
+      </div>
       <div className="group tempo">
         <HoldButton className="arrow" disabled={!loaded} title="Tempo −0.02 % (hold: −0.1 %) (F6)" onPress={() => act.tempoStepPress(deck, -1)} onRelease={() => act.tempoStepRelease(deck)}>
           −

@@ -1246,3 +1246,22 @@ body.dragging-track * {
   font-weight: 600;
   cursor: pointer;
 }
+
+/* BANK tab: list picker and actions above the pads. */
+.cue-list.bank {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.bank-bar {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+}
+.bank-bar select {
+  flex: 1;
+  min-width: 0;
+}
+.bank-bar button {
+  font-size: 11px;
+}

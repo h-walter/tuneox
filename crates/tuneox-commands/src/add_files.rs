@@ -77,6 +77,76 @@ impl Command for AddFolder {
     }
 }
 
+/// The settings.json key holding the watch folders.
+const WATCH: &str = "watchFolders";
+
+fn watch_folders(ctx: &Context) -> Result<Vec<String>> {
+    Ok(crate::app_settings::read(ctx)?
+        .get(WATCH)
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default())
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetWatchFoldersInput {
+    /// Folders to watch (absolute paths); empty stops watching.
+    pub folders: Vec<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct WatchFoldersOutput {
+    pub folders: Vec<String>,
+}
+
+pub struct SetWatchFolders;
+
+impl Command for SetWatchFolders {
+    const NAME: &'static str = "set_watch_folders";
+    const DESCRIPTION: &'static str = "Sets the folders TuneOx watches (rekordbox's Auto Import): new audio files in them and their subfolders are added to the collection by scan_watch_folders, which the app runs at launch and every 30 seconds. Kept in settings.json.";
+    const EFFECT: Effect = Effect::Edit;
+    type Input = SetWatchFoldersInput;
+    type Output = WatchFoldersOutput;
+
+    fn run(ctx: &mut Context, input: SetWatchFoldersInput) -> Result<WatchFoldersOutput> {
+        let mut folders = Vec::new();
+        for f in input.folders {
+            if !Path::new(&f).is_dir() {
+                return Err(Error::NotFound(format!("folder {f}")));
+            }
+            if !folders.contains(&f) {
+                folders.push(f);
+            }
+        }
+        let mut change = serde_json::Map::new();
+        change.insert(WATCH.into(), serde_json::json!(folders));
+        crate::app_settings::write(ctx, change)?;
+        Ok(WatchFoldersOutput { folders })
+    }
+}
+
+pub struct ScanWatchFolders;
+
+impl Command for ScanWatchFolders {
+    const NAME: &'static str = "scan_watch_folders";
+    const DESCRIPTION: &'static str = "Adds new audio files from the watch folders (set_watch_folders) to the collection, as add_files does; files added before are left alone. Folders that aren't there (an unplugged drive) are skipped.";
+    const EFFECT: Effect = Effect::Edit;
+    type Input = crate::NoInput;
+    type Output = AddFilesOutput;
+
+    fn run(ctx: &mut Context, _: crate::NoInput) -> Result<AddFilesOutput> {
+        let folders: Vec<PathBuf> = watch_folders(ctx)?
+            .into_iter()
+            .map(PathBuf::from)
+            .filter(|p| p.is_dir())
+            .collect();
+        if folders.is_empty() {
+            return Ok(AddFilesOutput::default());
+        }
+        add(ctx, folders)
+    }
+}
+
 pub(crate) fn add(ctx: &mut Context, paths: Vec<PathBuf>) -> Result<AddFilesOutput> {
     let mut out = AddFilesOutput::default();
     let mut files = Vec::new();
@@ -356,7 +426,7 @@ pub(crate) fn collect(path: &Path, files: &mut Vec<PathBuf>, not_audio: &mut u64
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::path::Path;
 
     use serde_json::{Value, json};
@@ -365,7 +435,7 @@ mod tests {
     use crate::{Context, run_json};
 
     /// One second of 16-bit mono silence. (No tags: symphonia drops WAV INFO tags.)
-    fn write_wav(path: &Path) {
+    pub(crate) fn write_wav(path: &Path) {
         let rate = 44_100u32;
         let data = vec![0u8; rate as usize * 2];
         let mut body = b"WAVE".to_vec();
@@ -696,5 +766,58 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.to_string().contains("isn't readable"), "{err}");
+    }
+}
+
+#[cfg(test)]
+mod watch_tests {
+    use super::*;
+    use crate::run_json;
+    use serde_json::json;
+
+    #[test]
+    fn watch_folders_add_new_files_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (watched, lib) = (
+            tmp.path().join("Downloads"),
+            tmp.path().join("lib/library.db"),
+        );
+        std::fs::create_dir_all(watched.join("sub")).unwrap();
+        std::fs::create_dir_all(lib.parent().unwrap()).unwrap();
+        let mut ctx = Context::new(
+            tuneox_library::Library::open(&lib).unwrap(),
+            Some(lib.clone()),
+        );
+        ctx.music_folder = Some(tmp.path().join("TuneOx"));
+        assert!(
+            run_json(
+                &mut ctx,
+                "set_watch_folders",
+                json!({ "folders": ["/nowhere"] })
+            )
+            .is_err()
+        );
+        run_json(
+            &mut ctx,
+            "set_watch_folders",
+            json!({ "folders": [watched] }),
+        )
+        .unwrap();
+        assert_eq!(
+            run_json(&mut ctx, "scan_watch_folders", json!({})).unwrap()["added"],
+            json!([])
+        );
+
+        super::tests::write_wav(&watched.join("sub/new.wav"));
+        let first = run_json(&mut ctx, "scan_watch_folders", json!({})).unwrap();
+        assert_eq!(first["added"].as_array().unwrap().len(), 1);
+        let again = run_json(&mut ctx, "scan_watch_folders", json!({})).unwrap();
+        assert_eq!(
+            (
+                again["added"].as_array().unwrap().len(),
+                again["already_in_library"].as_u64()
+            ),
+            (0, Some(1))
+        );
     }
 }

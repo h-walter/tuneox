@@ -59,7 +59,24 @@ import { forgetThumbnail } from "./decks/thumbnails";
 import { trackData } from "./decks/trackData";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { copyCues, loadToFreeDeck, loadTrack, setQuantizeValue, setSmartCue, setSyncPhase } from "./decks/actions";
+import {
+  copyCues,
+  loadToFreeDeck,
+  loadTrack,
+  setAutoCue,
+  setHotCueAutoLoad,
+  setQuantizeValue,
+  setSmartCue,
+  setSyncPhase,
+} from "./decks/actions";
+import type { AutoCue } from "./decks/types";
+
+const AUTO_CUE_NEXT: Record<AutoCue, AutoCue> = { off: "first_beat", first_beat: "memory_cue", memory_cue: "off" };
+const AUTO_CUE_LABEL: Record<AutoCue, string> = {
+  off: "Auto Cue",
+  first_beat: "Auto Cue: beat",
+  memory_cue: "Auto Cue: memory",
+};
 import { beginTrackDrag, setTrackDropHandler } from "./decks/drag";
 import { useDeckEngine, useSettings } from "./decks/hooks";
 import { useDeckKeys } from "./decks/keyboard";
@@ -933,6 +950,52 @@ export default function App() {
   const [audioOpen, setAudioOpen] = useState(false);
   const [keysOpen, setKeysOpen] = useState(false);
   const [importMenu, setImportMenu] = useState<{ x: number; y: number } | null>(null);
+  /** Folders whose new files join the collection by themselves (rekordbox's Auto Import). */
+  const [watchFolders, setWatchFolders] = useState<string[]>([]);
+  useEffect(() => {
+    run<{ settings: { watchFolders?: string[] } }>("get_settings")
+      .then((r) => setWatchFolders(r.settings.watchFolders ?? []))
+      .catch(() => {});
+  }, []);
+  const saveWatchFolders = (folders: string[]) =>
+    run<{ folders: string[] }>("set_watch_folders", { folders }).then((r) => setWatchFolders(r.folders), toast);
+  const watchFolder = async () => {
+    const picked = await openDialog({ directory: true, title: "Watch a folder: new music in it joins the collection" });
+    if (typeof picked === "string") saveWatchFolders([...watchFolders, picked]);
+  };
+  // New files in the watch folders, at launch and every 30 s.
+  useEffect(() => {
+    if (watchFolders.length === 0) return;
+    const scan = () =>
+      run<{ added: number[] }>("scan_watch_folders", {})
+        .then((r) => {
+          if (r.added.length === 0) return;
+          toast(`${r.added.length} new ${r.added.length === 1 ? "track" : "tracks"} from your watch folders`);
+          load();
+        })
+        .catch((e) => console.warn("watch folders:", e));
+    scan();
+    const timer = setInterval(scan, 30_000);
+    return () => clearInterval(timer);
+  }, [watchFolders]);
+  type AppleMusic = { added: number; not_on_this_mac: number; playlists: number; failed: number };
+  const importAppleMusic = async () => {
+    let r = await run<AppleMusic>("import_apple_music", {}).catch(() => null);
+    if (!r) {
+      const picked = await openDialog({
+        title: "Apple Music library XML (in Music: File › Library › Export Library…)",
+        filters: [{ name: "Music library", extensions: ["xml"] }],
+      });
+      if (typeof picked !== "string") return;
+      toast("Importing the Apple Music library…");
+      r = await attempt(run<AppleMusic>("import_apple_music", { path: picked }));
+      if (!r) return;
+    }
+    await load();
+    const away = r.not_on_this_mac ? ` · ${r.not_on_this_mac} not on this Mac` : "";
+    const bad = r.failed ? ` · ${r.failed} unreadable` : "";
+    toast(`Apple Music: ${r.added} new songs, ${r.playlists} playlists in the "Apple Music" folder${away}${bad}`);
+  };
   const pickXml = async () => {
     const picked = await openDialog({
       title: "Import a rekordbox XML collection",
@@ -1287,6 +1350,14 @@ export default function App() {
     ];
     if (chosen.length === 1) items.push({ label: "Replace file…", onSelect: () => replaceFile(chosen[0]) });
     if (!onDevice) {
+      items.push({
+        label: `Reload tags from file${plural}`,
+        onSelect: () =>
+          run<{ updated: number; failed: unknown[] }>("reload_tags", { ids: chosen }).then((r) => {
+            toast(`Tags reloaded: ${r.updated} changed${r.failed.length ? `, ${r.failed.length} unreadable` : ""}`);
+            if (r.updated) load();
+          }, toast),
+      });
       if (chosen.length === 1) items.push({ label: "Copy cues", onSelect: () => (cueSource.current = chosen[0]) });
       const from = cueSource.current;
       const onto = chosen.filter((id) => id !== from);
@@ -1458,6 +1529,21 @@ export default function App() {
             onClick={() => setSmartCue(!decks.smartCue)}
           >
             Smart Cue
+          </button>
+          <button
+            className={`tool-toggle${decks.autoCue !== "off" ? " on" : ""}`}
+            title="Auto Cue: where a deck parks when a track loads. Click to cycle: off (0:00) → first beat → first memory cue"
+            onClick={() => setAutoCue(AUTO_CUE_NEXT[decks.autoCue])}
+          >
+            {AUTO_CUE_LABEL[decks.autoCue]}
+          </button>
+          <button
+            className={`tool-toggle${decks.hotCueAutoLoad ? " on" : ""}`}
+            aria-pressed={decks.hotCueAutoLoad}
+            title="Hot cue auto load (on by default): loading fills the pads with the track's hot cues. Off: pads start empty and pressing one recalls its saved cue"
+            onClick={() => setHotCueAutoLoad(!decks.hotCueAutoLoad)}
+          >
+            Hot Cue Load
           </button>
           <button
             className={`tool-toggle${decks.mixerOpen ? " on" : ""}`}
@@ -1719,7 +1805,13 @@ export default function App() {
           items={[
             { label: "rekordbox library on this Mac", onSelect: () => runImport() },
             { label: "rekordbox XML file…", onSelect: pickXml },
+            { label: "Apple Music library", onSelect: importAppleMusic },
             { label: "Export a rekordbox XML file…", onSelect: exportXml },
+            { label: "Watch a folder…", onSelect: watchFolder },
+            ...watchFolders.map((f) => ({
+              label: `Stop watching ${f.split("/").pop()}`,
+              onSelect: () => saveWatchFolders(watchFolders.filter((x) => x !== f)),
+            })),
           ]}
         />
       )}
