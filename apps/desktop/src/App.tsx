@@ -50,6 +50,7 @@ import { AiPanel } from "./components/AiPanel";
 import { ReviewDialog } from "./components/ReviewDialog";
 import { MissingFilesDialog } from "./components/MissingFilesDialog";
 import { DuplicatesDialog } from "./components/DuplicatesDialog";
+import { EditModeDialog } from "./components/EditModeDialog";
 import { SmartPlaylistDialog } from "./components/SmartPlaylistDialog";
 import { Splitter } from "./components/Splitter";
 import { ContextMenu, Dialog, Toasts, type MenuItem } from "./components/decks/Overlays";
@@ -124,6 +125,8 @@ export default function App() {
   const [lastImport, setLastImport] = useState<ImportReport | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  // EDIT mode open on a track.
+  const [editMode, setEditMode] = useState<{ id: number; title: string } | null>(null);
   /** For the open track menu: how many of the chosen tracks have each My Tag. */
   const [menuTags, setMenuTags] = useState<Map<number, number> | null>(null);
   const [ask, setAsk] = useState<
@@ -1393,6 +1396,33 @@ export default function App() {
       { label: "Load to Deck B", onSelect: () => loadTrack(2, chosen[0]) },
     ];
     if (chosen.length === 1) items.push({ label: "Replace file…", onSelect: () => replaceFile(chosen[0]) });
+    if (!onDevice) {
+      const convert = async (format: "wav" | "aiff" | "mp3" | "aac") => {
+        toast(`Converting ${chosen.length} track${chosen.length > 1 ? "s" : ""}…`);
+        const r = await attempt(api.convertFiles(chosen, format));
+        if (!r) return;
+        await load();
+        const failed = r.failed.length ? ` · ${r.failed.length} failed: ${r.failed[0].error}` : "";
+        toast(`Converted ${r.converted.length} to ${format.toUpperCase()}; the originals are kept${failed}`, {
+          label: "Undo",
+          run: () => run("undo", {}).then(load, toast),
+        });
+      };
+      items.push({
+        label: `Convert file format${plural}`,
+        onSelect: () => {},
+        submenu: [
+          { label: "WAV", onSelect: () => convert("wav") },
+          { label: "AIFF", onSelect: () => convert("aiff") },
+          { label: "MP3 (320 kbps)", onSelect: () => convert("mp3") },
+          { label: "AAC (256 kbps)", onSelect: () => convert("aac") },
+        ],
+      });
+    }
+    if (chosen.length === 1 && !onDevice) {
+      const t = tracks.get(chosen[0]);
+      items.push({ label: "Edit mode…", onSelect: () => setEditMode({ id: chosen[0], title: t?.title ?? "" }) });
+    }
     if (!onDevice)
       items.push({
         label: "Suggest cues",
@@ -1989,6 +2019,14 @@ export default function App() {
             else setView({ kind: "playlist", id });
           }}
           onClose={() => setSmart(null)}
+        />
+      )}
+      {editMode && (
+        <EditModeDialog
+          trackId={editMode.id}
+          title={editMode.title}
+          onRendered={load}
+          onClose={() => setEditMode(null)}
         />
       )}
       {deduping && (

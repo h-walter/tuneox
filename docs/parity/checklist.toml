@@ -320,6 +320,10 @@ feature = "File format conversion (WAV/AIFF/MP3/AAC)"
 rekordbox = "Convert file format (context menu)"
 priority = "P3"
 commands = ["convert_files"]
+ui = ["convert_files"]
+tests = ["converted_tracks_keep_tags_cover_cues_and_playlists", "written_files_decode_back_in_time_and_at_level"]
+notes = "convert_files (track menu → Convert file format): WAV/AIFF 16/24-bit at the source rate, MP3 via LAME (mp3lame-encoder, LGPL, built from source; 320 kbps CBR default, 128–320), AAC via macOS afconvert from a temp WAV (256 kbps default; other OSes get a clear error). Tags and cover are copied with lofty; the new file goes beside the original (or into Collection) under a free name, never in place, and the track is repointed with replace_file so cues/grid/analysis/playlists stay; undo points it back. Encoder delay is dropped from the input (MP3 1105 frames, no Xing frame; AAC 2112), measured: a click decodes back at the same frame (±0) in all four formats, level within 5%. Not done: deleting the original (never offered), mono/multichannel output (always stereo)."
+manual = ["Convert an MP3 and a FLAC to AIFF and to MP3: rekordbox and a CDJ play the new files with cues in the same places", "AAC output plays in Music.app and on a CDJ-3000"]
 
 [[item]]
 id = "L09"
@@ -1340,7 +1344,11 @@ area = "Recording"
 feature = "Auto split on silence, auto normalize, auto import into the collection"
 rekordbox = "ControllerRecordingAutoSplitComponent, AutoNormalize, AutoImport"
 priority = "P3"
-commands = ["record_set"]
+commands = ["process_recording", "split_audio_file", "normalize_audio_file"]
+ui = ["process_recording"]
+tests = ["a_recording_is_split_on_silence_normalized_and_imported", "any_file_splits_and_normalizes_on_its_own"]
+notes = "Settings recordingAutoSplit/recordingSplitSilenceSecs (2)/recordingSplitThresholdDb (−50)/recordingAutoNormalize/recordingNormalizeDb (−0.3)/recordingAutoImport, toggled by right-clicking REC; the desktop runs process_recording after record_stop (record_stop itself stays a fast player command). Pieces are written beside the file as '<name> - 01.wav' (24-bit, AIFF for AIFF), silences dropped; normalizing alone writes '<name> (normalized).wav'; the recording is never changed. split_audio_file and normalize_audio_file work on any file (CLI/MCP; no browser UI). Tests use synthesized tone/silence: gaps ≥ N s split, a shorter gap doesn't, peaks land at −0.3 dBFS within 0.001. Not done: UI for the silence length/threshold (settings/CLI only); CLI/MCP record_stop doesn't post-process by itself."
+manual = ["Record a short set with two pauses of 3 s, right-click REC to turn all three on, stop: two files appear and are in the collection"]
 
 # ───────────────────────── USB export and devices ─────────────────────────
 
@@ -1512,7 +1520,12 @@ area = "Specialist"
 feature = "EDIT mode: non-destructive edit and render to file"
 rekordbox = "editapp::ExportEditFileWindow (render is paid)"
 priority = "P3"
-commands = ["render_edit"]
+commands = ["get_track_edit", "set_track_edit", "clear_track_edit", "render_edit"]
+ui = ["render_edit", "set_track_edit"]
+tests = ["a_rendered_edit_plays_the_beats_in_the_edited_order"]
+bun_tests = ["edit blocks start on downbeats", "edit blocks delete, duplicate, move and paste"]
+notes = "An edit is an ordered list of source beat ranges on the grid with optional gain_db, stored per track (track_edit table, schema 27, undoable). render_edit writes WAV/AIFF at the source rate into Collection as '<name> (Edit).wav', tags it '<title> (Edit)' and imports it with a grid built from the edit (tempo and bar positions carried over). Desktop: track menu → Edit mode… shows bars as blocks over the overview waveform; select/shift-select, delete, duplicate, copy/paste, move, save, reset, render. Test: an 8-beat click track rendered as beats 5,6,1,2,3(−6 dB),7,7 decodes back with the clicks in that order, nothing between them, and the new track's grid at 0.5 s steps. Not done: preview through a deck, fades/crossfades at joins (hard cuts), drag-and-drop, beat-level (not bar) blocks in the UI."
+manual = ["Edit a real track (drop a breakdown, double the intro), render: the new track plays the edit with the grid on the beats and no audible clicks at the joins"]
 
 [[item]]
 id = "Z02"
