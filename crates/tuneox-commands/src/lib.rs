@@ -317,6 +317,13 @@ impl Context {
         }
     }
 
+    /// Waits for the deck edits queued for one track.
+    pub fn flush_saves_for(&self, track: tuneox_core::TrackId) {
+        if let Some(saver) = &self.saver {
+            saver.flush_track(track);
+        }
+    }
+
     /// Uses `engine` for deck commands instead of opening the default audio
     /// output on first use: an offline engine in tests, or one shared with
     /// another context.

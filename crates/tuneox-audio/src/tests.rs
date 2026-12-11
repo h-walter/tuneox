@@ -3443,3 +3443,71 @@ fn auto_cue_parks_on_load_and_hot_cues_can_wait_for_a_press() {
     assert_eq!(state.position_us, 3_000_000, "recalling doesn't jump");
     assert_eq!(engine.hot_cue(1, 0, true).unwrap().position_us, 6_000_000);
 }
+
+/// D11: every file in `TUNEOX_CODEC_CORPUS` (a folder holding `source.wav`
+/// and encodings of it) decodes; prints each one's length and offset against
+/// the source (positive: the audio comes later). Skipped without it.
+#[test]
+#[ignore = "needs TUNEOX_CODEC_CORPUS"]
+fn codecs_decode_and_line_up() {
+    let Ok(dir) = std::env::var("TUNEOX_CODEC_CORPUS") else {
+        return;
+    };
+    let load = |path: &std::path::Path| -> Result<(Vec<f32>, u32), String> {
+        let pcm = crate::pcm::TrackPcm::default();
+        crate::decode::decode(path, &pcm, None)?;
+        let n = pcm.decoded_frames();
+        let mono = (0..n as i64)
+            .map(|i| {
+                let (l, r) = pcm.frame(i, n);
+                (l + r) * 0.5
+            })
+            .collect();
+        Ok((mono, pcm.sample_rate()))
+    };
+    let dir = std::path::Path::new(&dir);
+    let (source, rate) = load(&dir.join("source.wav")).unwrap();
+    let mut files: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.file_name().is_some_and(|n| n != "source.wav"))
+        .collect();
+    files.sort();
+    let mut failed = Vec::new();
+    for path in files {
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
+        let (decoded, r) = match load(&path) {
+            Ok(x) => x,
+            Err(e) => {
+                eprintln!("FAIL {name}: {e}");
+                failed.push(name);
+                continue;
+            }
+        };
+        if r != rate {
+            eprintln!("{name}: decodes at {r} Hz (source {rate} Hz)");
+            continue;
+        }
+        // The lag (±100 ms) that best matches half a second 10 s in.
+        let (at, window, reach) = (10 * rate as usize, rate as usize / 2, rate as i64 / 10);
+        let score = |lag: i64| -> f64 {
+            (0..window)
+                .map(|i| {
+                    let j = (at + i) as i64 + lag;
+                    let y = decoded.get(j as usize).copied().unwrap_or(0.0);
+                    (source[at + i] * y) as f64
+                })
+                .sum()
+        };
+        let lag = (-reach..=reach)
+            .max_by(|a, b| score(*a).total_cmp(&score(*b)))
+            .unwrap();
+        eprintln!(
+            "{name}: length {:+.1} ms, offset {:+.2} ms",
+            (decoded.len() as f64 - source.len() as f64) * 1e3 / rate as f64,
+            lag as f64 * 1e3 / rate as f64
+        );
+    }
+    assert!(failed.is_empty(), "didn't decode: {failed:?}");
+}

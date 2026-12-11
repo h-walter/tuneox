@@ -113,7 +113,8 @@ pub struct SaveFailure {
 /// The background saver. See the module docs.
 pub struct Saver {
     queue: Option<Sender<Save>>,
-    pending: Arc<(Mutex<usize>, Condvar)>,
+    /// The track of each save queued and not yet written.
+    pending: Arc<(Mutex<Vec<TrackId>>, Condvar)>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -128,7 +129,7 @@ impl Saver {
         let mut library = Library::open(path)?;
         library.set_lock_wait(LOCK_WAIT)?;
         let (queue, saves) = mpsc::channel::<Save>();
-        let pending = Arc::new((Mutex::new(0usize), Condvar::new()));
+        let pending = Arc::new((Mutex::new(Vec::new()), Condvar::new()));
         let done = pending.clone();
         let thread = std::thread::Builder::new()
             .name("tuneox-saver".into())
@@ -146,8 +147,11 @@ impl Saver {
                             reset_decks,
                         });
                     }
-                    let (count, changed) = &*done;
-                    *count.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+                    let (tracks, changed) = &*done;
+                    let mut tracks = tracks.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(i) = tracks.iter().position(|&t| t == save.track()) {
+                        tracks.remove(i);
+                    }
                     changed.notify_all();
                 }
             })?;
@@ -159,21 +163,35 @@ impl Saver {
     }
 
     pub(crate) fn queue(&self, save: Save) {
-        let (count, _) = &*self.pending;
-        *count.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+        let (tracks, _) = &*self.pending;
+        let track = save.track();
+        tracks.lock().unwrap_or_else(|e| e.into_inner()).push(track);
         if let Some(queue) = &self.queue
             && queue.send(save).is_err()
         {
-            *count.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+            let mut tracks = tracks.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(i) = tracks.iter().rposition(|&t| t == track) {
+                tracks.remove(i);
+            }
         }
     }
 
     /// Waits until every queued save is written (or has failed).
     pub fn flush(&self) {
-        let (count, changed) = &*self.pending;
-        let mut count = count.lock().unwrap_or_else(|e| e.into_inner());
-        while *count > 0 {
-            count = changed.wait(count).unwrap_or_else(|e| e.into_inner());
+        self.wait_while(|tracks| !tracks.is_empty());
+    }
+
+    /// Waits until the saves queued for `track` are written (or have
+    /// failed). Others, held up by a long import, don't hold it up.
+    pub fn flush_track(&self, track: TrackId) {
+        self.wait_while(|tracks| tracks.contains(&track));
+    }
+
+    fn wait_while(&self, busy: impl Fn(&[TrackId]) -> bool) {
+        let (tracks, changed) = &*self.pending;
+        let mut tracks = tracks.lock().unwrap_or_else(|e| e.into_inner());
+        while busy(&tracks) {
+            tracks = changed.wait(tracks).unwrap_or_else(|e| e.into_inner());
         }
     }
 }
