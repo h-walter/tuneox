@@ -14,6 +14,7 @@ mod artwork;
 mod audio_device;
 mod automix;
 mod backup;
+mod censors;
 mod change_sets;
 mod cue_edit;
 mod decks;
@@ -23,6 +24,7 @@ mod duplicates;
 mod dvs;
 mod edit_tracks;
 pub mod events;
+mod explorer;
 mod export_usb;
 mod file_tags;
 mod grid_edit;
@@ -39,6 +41,7 @@ mod my_tags;
 mod phrase_detect;
 mod player_settings;
 mod playlist_files;
+mod playlist_style;
 mod playlists;
 mod quality;
 mod record;
@@ -46,6 +49,7 @@ mod related;
 mod sampler;
 mod saves;
 pub(crate) mod stems;
+mod stick_backup;
 mod stick_cues;
 mod stick_home;
 mod stick_manifest;
@@ -90,6 +94,7 @@ pub use automix::{
     MixPointLinkInput,
 };
 pub use backup::{BackupLibrary, RestoreLibrary};
+pub use censors::{AddCensor, DeckCensor, ListCensors, RemoveCensor};
 pub use change_sets::{
     ApplyChangeSet, ApplyChangeSetInput, ApplyChangeSetOutput, ChangeSetIdInput, ChangeSetOutput,
     ChangeSetSummary, DiscardChangeSet, GetChangeSet, ListChangeSets, ListChangeSetsInput,
@@ -134,6 +139,7 @@ pub use edit_mode::{
 };
 pub use edit_tracks::{UpdateTracks, UpdateTracksInput, UpdateTracksOutput};
 pub use events::{SubscribeEvents, SubscribeEventsInput, SubscribeEventsOutput};
+pub use explorer::{ListDirectory, PreviewFile};
 pub use export_usb::{
     ExportUsb, ExportUsbInput, ExportUsbOutput, SyncUsbSticks, SyncUsbSticksInput,
     SyncUsbSticksOutput, SyncedStick,
@@ -187,6 +193,7 @@ pub use playlist_files::{
     ExportPlaylistFile, ExportPlaylistFileInput, ExportPlaylistFileOutput, ImportM3u,
     ImportM3uInput, ImportM3uOutput, PlaylistFileFormat,
 };
+pub use playlist_style::{GetPlaylistArtwork, SetPlaylistColor};
 pub use playlists::{
     AddToPlaylist, AddToPlaylistInput, CreatePlaylist, CreatePlaylistInput, CreateSmartPlaylist,
     DeletePlaylist, DeletePlaylistInput, DeletePlaylistOutput, GetSmartPlaylist, MergePlaylists,
@@ -210,6 +217,7 @@ pub use split::{
     NormalizeAudioFile, ProcessOptions, ProcessOutput, ProcessRecording, SplitAudioFile,
 };
 pub use stems::{DeckStemSet, SeparateStems, SetStemCue, SetStemCueInput, StemCue, StemsStatus};
+pub use stick_backup::{BackupUsb, ListUsbBackups, RestoreUsb};
 pub use stick_cues::{ImportUsbCues, ImportUsbCuesOutput};
 pub use stick_home::{Home, ImportUsbChanges, ImportUsbLibrary, ImportUsbLibraryOutput};
 pub use suggest::{
@@ -734,4 +742,15 @@ registry![
     LinkExportStart,
     LinkExportStop,
     LinkExportStatus,
+    ListCensors,
+    AddCensor,
+    RemoveCensor,
+    DeckCensor,
+    SetPlaylistColor,
+    GetPlaylistArtwork,
+    ListDirectory,
+    PreviewFile,
+    BackupUsb,
+    ListUsbBackups,
+    RestoreUsb,
 ];

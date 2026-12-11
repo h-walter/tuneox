@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { automixStore } from "../decks/automix";
 import { samplerStore } from "../decks/sampler";
-import type { Device, HistorySession, MyTag, Playlist, UsbLibrary, UsbPlaylist } from "../api";
-import { clickSelection } from "../model";
+import type { Device, HistorySession, MyTag, Playlist, UsbBackup, UsbLibrary, UsbPlaylist } from "../api";
+import { clickSelection, PLAYLIST_COLORS } from "../model";
 import { LinkExport } from "./LinkExport";
 import { ContextMenu, Dialog, type MenuItem } from "./decks/Overlays";
 
@@ -17,6 +17,8 @@ export type View =
   | { kind: "history"; id: number }
   /** The collection tracks with a My Tag. */
   | { kind: "my_tag"; id: number }
+  /** The Explorer: a folder on this computer (null: the places to start from). */
+  | { kind: "explorer"; path: string | null }
   /** A USB stick: all its tracks (playlist null), one of its playlists, or a play history. */
   | { kind: "device"; path: string; playlist: number | null; history?: boolean };
 
@@ -28,6 +30,8 @@ export interface PlaylistEdits {
   /** Returns the new playlist's ID (so it can be named in place), or null if it failed. */
   create: (parent: number | null, folder: boolean) => Promise<number | null>;
   rename: (id: number, name: string) => void;
+  /** Icon colour 1–8 (rekordbox's palette), or null for none. */
+  setColor: (ids: number[], color: number | null) => void;
   /** Moves `ids`, keeping their order. */
   move: (ids: number[], target: MoveTarget) => void;
   remove: (ids: number[]) => void;
@@ -44,12 +48,19 @@ export interface DeviceEdits {
   remove: (path: string, id: number) => void;
   /** Bring the stick's songs and playlists into the collection. */
   importAll: (path: string) => void;
+  /** Copy the stick's device library (PIONEER folder) to a backup on this computer. */
+  backup: (path: string) => void;
+  /** The device library backups, newest first. */
+  backups: () => Promise<UsbBackup[]>;
+  /** Put a backup back on the stick, replacing its library. */
+  restore: (path: string, backup: UsbBackup, force: boolean) => void;
 }
 
 type DeviceAsk =
   | { kind: "create"; path: string; parent: number | null; folder: boolean }
   | { kind: "rename"; path: string; playlist: UsbPlaylist }
-  | { kind: "delete"; path: string; playlist: UsbPlaylist };
+  | { kind: "delete"; path: string; playlist: UsbPlaylist }
+  | { kind: "restore"; path: string; name: string; backup: UsbBackup };
 
 interface Props {
   playlists: Playlist[];
@@ -127,6 +138,10 @@ export function Sidebar({
     playlist: UsbPlaylist | null;
   } | null>(null);
   const [deviceAsk, setDeviceAsk] = useState<DeviceAsk | null>(null);
+  const [backups, setBackups] = useState<UsbBackup[]>([]);
+  useEffect(() => {
+    if (deviceMenu && !deviceMenu.playlist) deviceEdits.backups().then(setBackups, () => setBackups([]));
+  }, [deviceMenu]);
   const [editing, setEditing] = useState<number | null>(null);
   /** Selected playlists and folders, by ID as text. */
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -301,6 +316,17 @@ export function Sidebar({
     } else if (chosen.every((c) => c.kind === "playlist")) {
       items.push({ label: `Merge ${chosen.length} playlists…`, onSelect: () => setAsk({ kind: "merge", ids }) });
     }
+    items.push({
+      label: "Colour",
+      onSelect: () => {},
+      submenu: [
+        ...PLAYLIST_COLORS.map((c) => ({
+          label: `● ${c.name[0].toUpperCase()}${c.name.slice(1)}`,
+          onSelect: () => edits.setColor(ids, c.id),
+        })),
+        { label: "None", onSelect: () => edits.setColor(ids, null) },
+      ],
+    });
     const what =
       chosen.length > 1 ? `${chosen.length} items` : p.kind === "folder" ? "folder and its contents" : "playlist";
     items.push(
@@ -362,7 +388,11 @@ export function Sidebar({
               }}
               title={p.name}
             >
-              <span className="tree-icon" aria-hidden>
+              <span
+                className="tree-icon"
+                aria-hidden
+                style={p.color ? { color: PLAYLIST_COLORS[p.color - 1]?.hex } : undefined}
+              >
                 {isFolder ? (open ? "▾" : "▸") : p.kind === "smart" ? "✦" : "♪"}
               </span>
               <span className="tree-name">{p.name}</span>
@@ -436,6 +466,16 @@ export function Sidebar({
             )}
             <MyTagTree tags={myTags} view={view} onSelect={onSelect} edits={myTagEdits} />
             {histories.length > 0 && <HistoryTree histories={histories} view={view} onSelect={onSelect} />}
+            <button
+              className={`tree-item${view.kind === "explorer" ? " selected" : ""}`}
+              title="Explorer: browse folders and drives, preview files without adding them"
+              onClick={() => onSelect({ kind: "explorer", path: null })}
+            >
+              <span className="tree-icon" aria-hidden>
+                ▤
+              </span>
+              <span className="tree-name">Explorer</span>
+            </button>
           </>
         )}
         <SectionHeading name="Devices" closed={closedSections.has("devices")} onToggle={() => toggleSection("devices")} />
@@ -545,10 +585,26 @@ export function Sidebar({
           x={deviceMenu.x}
           y={deviceMenu.y}
           onClose={() => setDeviceMenu(null)}
-          items={deviceMenuItems(deviceMenu.device, deviceMenu.playlist, setDeviceAsk, deviceEdits)}
+          items={[
+            ...deviceMenuItems(deviceMenu.device, deviceMenu.playlist, setDeviceAsk, deviceEdits),
+            ...(deviceMenu.playlist ? [] : backupMenuItems(deviceMenu.device, backups, setDeviceAsk, deviceEdits)),
+          ]}
         />
       )}
-      {deviceAsk && deviceAsk.kind !== "delete" && (
+      {deviceAsk?.kind === "restore" && (
+        <Dialog
+          title={`Restore the backup onto ${deviceAsk.name}?`}
+          message={`The stick's library (playlists, analysis, artwork) is replaced by the backup of "${deviceAsk.backup.stick_name}" from ${new Date(deviceAsk.backup.created_at * 1000).toLocaleString()}. ${deviceAsk.backup.stick_name === deviceAsk.name ? "" : "It comes from another stick: what's on this one now is lost. "}Audio already on the stick stays.`}
+          confirmLabel="Restore"
+          danger
+          onCancel={() => setDeviceAsk(null)}
+          onSubmit={() => {
+            setDeviceAsk(null);
+            deviceEdits.restore(deviceAsk.path, deviceAsk.backup, deviceAsk.backup.stick_name !== deviceAsk.name);
+          }}
+        />
+      )}
+      {deviceAsk && deviceAsk.kind !== "delete" && deviceAsk.kind !== "restore" && (
         <Dialog
           title={
             deviceAsk.kind === "rename"
@@ -625,6 +681,23 @@ export function Sidebar({
       )}
     </nav>
   );
+}
+
+/** A stick's backup items: back up now, or restore one of the backups. */
+function backupMenuItems(d: Device, backups: UsbBackup[], ask: (a: DeviceAsk) => void, edits: DeviceEdits): MenuItem[] {
+  const items: MenuItem[] = [];
+  if (d.device_library || d.onelibrary) items.push({ label: "Back up device library", onSelect: () => edits.backup(d.path) });
+  items.push({
+    label: "Restore a backup",
+    onSelect: () => {},
+    submenu: backups.length
+      ? backups.map((b) => ({
+          label: `${b.stick_name} · ${new Date(b.created_at * 1000).toLocaleString()}${b.audio ? " · with audio" : ""}`,
+          onSelect: () => ask({ kind: "restore", path: d.path, name: d.name, backup: b }),
+        }))
+      : [{ label: "No backups yet", disabled: true, onSelect: () => {} }],
+  });
+  return items;
 }
 
 /** A stick's right-click menu: create, rename, delete on its playlists. */

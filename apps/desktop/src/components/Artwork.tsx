@@ -56,3 +56,23 @@ export function Artwork({ trackId, className }: { trackId: number | null; classN
   }, [trackId, changes]);
   return <div className={`artwork ${className}`}>{url && <img src={url} alt="" draggable={false} />}</div>;
 }
+
+/** A playlist's artwork: its first track's that has some (as rekordbox shows), or nothing. */
+export function PlaylistArtwork({ playlistId, trackCount }: { playlistId: number; trackCount: number }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    setUrl(null);
+    let current = true;
+    run<{ media_type: string | null; data_base64: string | null }>("get_playlist_artwork", { id: playlistId })
+      .then((a) => current && setUrl(a.data_base64 ? `data:${a.media_type ?? "image/jpeg"};base64,${a.data_base64}` : null))
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [playlistId, trackCount]);
+  return url ? (
+    <div className="artwork playlist-artwork">
+      <img src={url} alt="" draggable={false} />
+    </div>
+  ) : null;
+}

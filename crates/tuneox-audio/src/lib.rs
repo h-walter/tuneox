@@ -53,7 +53,7 @@ pub use analyze::{Analysis, COLUMNS_PER_SECOND, analyze_file, bass_levels};
 pub use automix::{AutomixSettings, AutomixState, MixLink};
 pub use core::BeatFxUpdate;
 pub use deck::{
-    MAX_BPM, MAX_LOOP_BEATS, MAX_SAVED_MEMORY_CUES, MIN_BPM, MIN_LOOP_BEATS, PITCH_BEND,
+    CENSORS, MAX_BPM, MAX_LOOP_BEATS, MAX_SAVED_MEMORY_CUES, MIN_BPM, MIN_LOOP_BEATS, PITCH_BEND,
 };
 pub use decode::{Audio, decode_file, embedded_artwork, mp3_lead_in_frames, read_tags};
 pub use dvs::{
@@ -76,9 +76,9 @@ pub use quality::{Bandwidth, bandwidth};
 pub use record::Recording;
 pub use sampler::{SAMPLER_SLOTS, SamplerMode, SamplerSlotState, SamplerState, SlotSettings};
 pub use state::{
-    AutoCue, BendDirection, ChannelState, DeckEvent, DeckState, EngineEvent, HotCueState,
-    LoopState, MemoryCueState, MixerState, OutputInfo, PlayerStatus, PreviewEvent, PreviewState,
-    SyncMode, SyncPhase,
+    AutoCue, BendDirection, CensorState, ChannelState, DeckEvent, DeckState, EngineEvent,
+    HotCueState, LoopState, MemoryCueState, MixerState, OutputInfo, PlayerStatus, PreviewEvent,
+    PreviewState, SyncMode, SyncPhase,
 };
 pub use tempo::Tempo;
 

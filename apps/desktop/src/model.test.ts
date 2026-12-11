@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   camelot,
+  PLAYLIST_COLORS,
   shiftKey,
   DEFAULT_LAYOUT,
   clickSelection,
@@ -89,4 +90,17 @@ test("shifted keys move round the wheel", () => {
   expect(shiftKey("Ebm", 12)).toBe("Ebm");
   expect(camelot(shiftKey("Am", 7))).toBe("9A"); // a fifth up: one step clockwise
   expect(shiftKey(null, 3)).toBe(null);
+});
+
+test("playlist colours are rekordbox's palette, 1 pink to 8 purple", () => {
+  expect(PLAYLIST_COLORS.map((c) => [c.id, c.name])).toEqual([
+    [1, "pink"],
+    [2, "red"],
+    [3, "orange"],
+    [4, "yellow"],
+    [5, "green"],
+    [6, "aqua"],
+    [7, "blue"],
+    [8, "purple"],
+  ]);
 });

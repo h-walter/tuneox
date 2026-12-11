@@ -98,6 +98,20 @@ pub struct DeckState {
     /// Memory cues and loops in position order; `index` is what
     /// `deck_memory_cue` calls.
     pub memory_cues: Vec<MemoryCueState>,
+    /// The track's censor regions (rekordbox's Active Censor), in order.
+    #[serde(default)]
+    pub censors: Vec<CensorState>,
+    /// Censoring is switched off on this deck (`deck_censor`).
+    #[serde(default)]
+    pub censor_off: bool,
+}
+
+/// A censored stretch: played backwards (`reverse`) or muted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CensorState {
+    pub start_us: i64,
+    pub end_us: i64,
+    pub reverse: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -215,6 +229,8 @@ impl DeckState {
             scrubbing: false,
             hot_cues: Vec::new(),
             memory_cues: Vec::new(),
+            censors: Vec::new(),
+            censor_off: false,
         }
     }
 }
