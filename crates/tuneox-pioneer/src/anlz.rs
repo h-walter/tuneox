@@ -189,6 +189,64 @@ impl AnlzFile {
         Ok(Some(BeatGrid { beats }))
     }
 
+    /// rekordbox's phrase analysis from the `PSSI` section (`.EXT`), if
+    /// the track has one. Exported sticks' copies are masked; both read.
+    pub fn phrases(&self) -> Result<Option<Phrases>> {
+        let Some(section) = self.section(b"PSSI") else {
+            return Ok(None);
+        };
+        // Header: fourcc, lengths, entry size, entry count, then (masked on
+        // sticks, as everything after the count) mood, end beat and bank.
+        let mut bytes = [section.header, section.body].concat();
+        let corrupt = Error::Corrupt(section.offset);
+        let entry_len = be_u32(&bytes, 12).ok_or(Error::Corrupt(section.offset))? as usize;
+        let count = u16::from_be_bytes(
+            bytes
+                .get(16..18)
+                .ok_or(Error::Corrupt(section.offset))?
+                .try_into()
+                .unwrap(),
+        );
+        if entry_len < 24 || bytes.len() < 32 + entry_len * count as usize {
+            return Err(corrupt);
+        }
+        if u16::from_be_bytes([bytes[18], bytes[19]]) > 20 {
+            // The XOR mask from the published ANLZ format notes, offset by
+            // the entry count.
+            const MASK: [u8; 19] = [
+                0xCB, 0xE1, 0xEE, 0xFA, 0xE5, 0xEE, 0xAD, 0xEE, 0xE9, 0xD2, 0xE9, 0xEB, 0xE1, 0xE9,
+                0xF3, 0xE8, 0xE9, 0xF4, 0xE1,
+            ];
+            for (i, b) in bytes[18..].iter_mut().enumerate() {
+                *b ^= MASK[i % MASK.len()].wrapping_add(count as u8);
+            }
+        }
+        let mood = match u16::from_be_bytes([bytes[18], bytes[19]]) {
+            1 => PhraseMood::High,
+            2 => PhraseMood::Mid,
+            3 => PhraseMood::Low,
+            _ => return Err(corrupt),
+        };
+        let end_beat = u16::from_be_bytes([bytes[26], bytes[27]]);
+        let phrases = (0..count as usize)
+            .map(|i| {
+                let e = &bytes[32 + i * entry_len..];
+                let kind = u16::from_be_bytes([e[4], e[5]]);
+                Phrase {
+                    beat: u16::from_be_bytes([e[2], e[3]]),
+                    kind,
+                    label: phrase_label(mood, kind),
+                    fill: e[21] != 0,
+                }
+            })
+            .collect();
+        Ok(Some(Phrases {
+            mood,
+            end_beat,
+            phrases,
+        }))
+    }
+
     /// Cues from the extended `PCO2` sections (`.EXT`), falling back to the
     /// legacy `PCOB` sections when there are none.
     pub fn cues(&self) -> Result<Vec<AnlzCue>> {
@@ -221,6 +279,57 @@ impl AnlzFile {
             }
         }
         Ok(cues)
+    }
+}
+
+/// The track's phrase structure from rekordbox's analysis.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Phrases {
+    pub mood: PhraseMood,
+    /// The beat (from 1) where the last phrase ends.
+    pub end_beat: u16,
+    pub phrases: Vec<Phrase>,
+}
+
+/// rekordbox's track mood, which sets the phrase names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PhraseMood {
+    High,
+    Mid,
+    Low,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Phrase {
+    /// First beat, counting from 1 on the beat grid.
+    pub beat: u16,
+    /// rekordbox's phrase kind for the mood.
+    pub kind: u16,
+    /// "Intro", "Up", "Chorus", "Verse 2" …
+    pub label: &'static str,
+    /// It ends with a fill-in.
+    pub fill: bool,
+}
+
+fn phrase_label(mood: PhraseMood, kind: u16) -> &'static str {
+    match (mood, kind) {
+        (_, 1) => "Intro",
+        (PhraseMood::High, 2) => "Up",
+        (PhraseMood::High, 3) => "Down",
+        (PhraseMood::High, 5) => "Chorus",
+        (PhraseMood::High, 6) => "Outro",
+        (PhraseMood::Mid, 2) => "Verse 1",
+        (PhraseMood::Mid, 3) => "Verse 2",
+        (PhraseMood::Mid, 4) => "Verse 3",
+        (PhraseMood::Mid, 5) => "Verse 4",
+        (PhraseMood::Mid, 6) => "Verse 5",
+        (PhraseMood::Mid, 7) => "Verse 6",
+        (PhraseMood::Low, 2..=4) => "Verse 1",
+        (PhraseMood::Low, 5..=7) => "Verse 2",
+        (PhraseMood::Mid | PhraseMood::Low, 8) => "Bridge",
+        (PhraseMood::Mid | PhraseMood::Low, 9) => "Chorus",
+        (PhraseMood::Mid | PhraseMood::Low, 10) => "Outro",
+        _ => "Phrase",
     }
 }
 
@@ -440,6 +549,91 @@ mod tests {
         out.extend([0; 16]);
         out.extend(body);
         out
+    }
+
+    /// A `PSSI` section: mood, end beat, entries of (beat, kind, fill),
+    /// masked as on a stick if asked.
+    fn pssi(mood: u16, end: u16, entries: &[(u16, u16, bool)], masked: bool) -> Vec<u8> {
+        let n = entries.len() as u16;
+        let mut tail = mood.to_be_bytes().to_vec();
+        tail.extend([0; 6]);
+        tail.extend(end.to_be_bytes());
+        tail.extend([0; 4]);
+        for (i, &(beat, kind, fill)) in entries.iter().enumerate() {
+            let mut e = [0u8; 24];
+            e[..2].copy_from_slice(&(i as u16 + 1).to_be_bytes());
+            e[2..4].copy_from_slice(&beat.to_be_bytes());
+            e[4..6].copy_from_slice(&kind.to_be_bytes());
+            e[21] = fill as u8;
+            tail.extend(e);
+        }
+        if masked {
+            let mask = [
+                0xCBu8, 0xE1, 0xEE, 0xFA, 0xE5, 0xEE, 0xAD, 0xEE, 0xE9, 0xD2, 0xE9, 0xEB, 0xE1,
+                0xE9, 0xF3, 0xE8, 0xE9, 0xF4, 0xE1,
+            ];
+            for (i, b) in tail.iter_mut().enumerate() {
+                *b ^= mask[i % 19].wrapping_add(n as u8);
+            }
+        }
+        let mut header = 24u32.to_be_bytes().to_vec();
+        header.extend(n.to_be_bytes());
+        header.extend(&tail[..14]);
+        section(b"PSSI", &header, &tail[14..])
+    }
+
+    #[test]
+    fn phrases_read_plain_and_masked() {
+        let entries = [
+            (1, 1, false),
+            (33, 2, true),
+            (65, 5, false),
+            (129, 6, false),
+        ];
+        for masked in [false, true] {
+            let anlz = AnlzFile::parse(file(&[pssi(1, 161, &entries, masked)])).unwrap();
+            let p = anlz.phrases().unwrap().unwrap();
+            assert_eq!(p.mood, PhraseMood::High);
+            assert_eq!(p.end_beat, 161);
+            let got: Vec<_> = p
+                .phrases
+                .iter()
+                .map(|p| (p.beat, p.label, p.fill))
+                .collect();
+            assert_eq!(
+                got,
+                [
+                    (1, "Intro", false),
+                    (33, "Up", true),
+                    (65, "Chorus", false),
+                    (129, "Outro", false)
+                ],
+                "masked: {masked}"
+            );
+        }
+        let mid = AnlzFile::parse(file(&[pssi(
+            3,
+            100,
+            &[(1, 6, false), (17, 9, false)],
+            false,
+        )]))
+        .unwrap();
+        let labels: Vec<_> = mid
+            .phrases()
+            .unwrap()
+            .unwrap()
+            .phrases
+            .iter()
+            .map(|p| p.label)
+            .collect();
+        assert_eq!(labels, ["Verse 2", "Chorus"]);
+        assert!(
+            AnlzFile::parse(file(&[]))
+                .unwrap()
+                .phrases()
+                .unwrap()
+                .is_none()
+        );
     }
 
     fn pqtz(beats: &[(u16, u16, u32)]) -> Vec<u8> {

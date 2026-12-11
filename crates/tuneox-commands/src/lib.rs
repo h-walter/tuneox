@@ -165,7 +165,10 @@ pub use trash::{
 pub use undo::{
     Edit, ListEditsInput, ListEditsOutput, ListHistoryOfEdits, Redo, StepInput, StepOutput, Undo,
 };
-pub use waveform::{GetWaveform, GetWaveformInput, GetWaveformOutput};
+pub use waveform::{
+    GetPhrases, GetPhrasesInput, GetPhrasesOutput, GetWaveform, GetWaveformInput,
+    GetWaveformOutput, PhraseOut,
+};
 
 /// What running a command can change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
@@ -462,6 +465,7 @@ registry![
     GetTrack,
     GetBeatGrid,
     GetWaveform,
+    GetPhrases,
     GetArtwork,
     ImportRekordbox,
     ImportRekordboxXml,
