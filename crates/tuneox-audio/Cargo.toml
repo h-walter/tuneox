@@ -12,6 +12,7 @@ publish = false
 cpal.workspace = true
 lofty = "0.26.0"
 rtrb.workspace = true
+rusty_link.workspace = true
 schemars.workspace = true
 serde.workspace = true
 signalsmith-stretch.workspace = true

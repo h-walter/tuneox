@@ -20,6 +20,7 @@ mod decks;
 mod device_playlists;
 mod devices;
 mod duplicates;
+mod dvs;
 mod edit_tracks;
 pub mod events;
 mod export_usb;
@@ -30,6 +31,7 @@ pub mod host;
 mod hot_cue_banks;
 mod import_rekordbox;
 mod library;
+mod link;
 pub mod midi;
 mod missing;
 mod my_tags;
@@ -119,6 +121,7 @@ pub use devices::{
     UsbPlaylist,
 };
 pub use duplicates::{FindDuplicatePlaylists, FindDuplicateTracks, MergeDuplicateTracks};
+pub use dvs::{DvsCalibrate, DvsCalibration, DvsEnable, DvsEnableInput, InputDevice};
 pub use edit_tracks::{UpdateTracks, UpdateTracksInput, UpdateTracksOutput};
 pub use events::{SubscribeEvents, SubscribeEventsInput, SubscribeEventsOutput};
 pub use export_usb::{
@@ -155,6 +158,7 @@ pub use library::{
     ListTracksInput, ListTracksOutput, NoInput, SearchTracks, SearchTracksInput,
     SearchTracksOutput, SetTagList, SetTagListInput,
 };
+pub use link::{LinkEnable, LinkEnableInput, LinkStatusCommand};
 pub use midi::{ListMidiDevices, LoadControllerMapping, MidiLearn};
 pub use missing::{AutoRelocate, ListMissingFiles, RelocateTracks};
 pub use my_tags::{
@@ -564,6 +568,10 @@ registry![
     RecordStart,
     RecordStop,
     RecordStatus,
+    LinkEnable,
+    LinkStatusCommand,
+    DvsEnable,
+    DvsCalibrate,
     SamplerLoad,
     SamplerPlay,
     SamplerSet,

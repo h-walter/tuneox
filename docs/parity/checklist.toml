@@ -1200,7 +1200,11 @@ area = "Automix"
 feature = "Ableton Link tempo sync"
 rekordbox = "rbxfrm::AbletonLinkUnit"
 priority = "P3"
-commands = ["link_enable"]
+commands = ["link_enable", "link_status"]
+ui = ["link_enable", "link_status"]
+tests = ["link_tempo_follows_the_session_both_ways", "link_status_without_an_engine_is_off"]
+notes = "Ableton's Link SDK via rusty_link (GPL-2.0+, builds with cmake). link_enable {on} joins the session on the local network; link_status gives peers, session tempo, beat, phase (quantum 4) and the master deck's phase error. While on, a session tempo change moves the sync master deck (past its fader range if need be) and a master tempo change goes to the session; the playing master deck's bars lock to the session phase (alone, the session follows the deck instead, so nothing jumps). The audio thread only uses Link's realtime-safe audio session state. Tested with two Link instances in one process on loopback: a peer's 128 BPM reaches the deck, the deck's +5 % (126 BPM) reaches the peer, and the phase error settles under 0.01 beat. In the app: LINK by REC in the mixer, showing the peer count. Not done: start/stop sync."
+manual = ["With Ableton Live (or another Link app) on the same network: LINK shows 1 peer; changing Live's tempo moves the master deck and vice versa", "Master deck downbeats land on Live's bar (listen to both with a metronome in Live)"]
 
 [[item]]
 id = "Y04"
@@ -1312,6 +1316,10 @@ feature = "DVS: timecode decode, calibration, relative/absolute modes"
 rekordbox = "rbxfrm::DVSSignalDecoder, DVSBehavior"
 priority = "P3"
 commands = ["dvs_enable", "dvs_calibrate"]
+ui = ["dvs_enable", "dvs_calibrate"]
+tests = ["dvs_decodes_pitch_and_position_of_every_timecode", "lfsr_steps_back_and_forth", "dvs_without_signal_has_no_position_and_stops", "dvs_deck_follows_the_record", "dvs_enable_sets_the_mode_and_keeps_the_routing"]
+notes = "Decoder ported from xwax's timecoder (GPL-2.0+, research/dvs-timecode.md): Serato 2nd edition A/B (taken to be CV02.5) and CD, Traktor Scratch MK1 A/B, rekordbox control vinyl A/B (xwax's pioneer_a/b). dvs_enable {deck, mode internal|relative|absolute, timecode?, input?, device?} opens a cpal input (pair per deck, saved in settings; decks start INT each launch); the input callback decodes and hands speed/position to the audio thread through atomics. REL: speed and direction; ABS: also position, needle drops (>0.1 s) jump, smaller drift is pulled in. dvs_calibrate: per-deck level, channel phase, bit quality, speed, position, plus the inputs. Measured on synthesized timecode (every code, speeds 0.5/1.0/1.08/-1.0): speed within 1 %, position within 5 ms, quality >90 %, phase 90±5°; the offline engine deck follows REL/ABS/backwards to within 30 ms. UI: INT/REL/ABS per deck by MASTER; DVS section in Audio settings with the readout. Not done: Traktor Scratch MK2 (different 110-bit code); no check against real records yet, so direction/offset conventions are xwax's."
+manual = ["Real turntables + DVS interface: each timecode's record plays forward at 1.0 in REL, direction right, scratching follows", "ABS: needle drop lands where the record says; position doesn't drift over a whole side", "Calibration readout shows about 90° and >90 % with a clean setup; swapping a channel shows it", "Serato CV02.5 decodes as serato_2a/2b", "macOS asks for microphone access the first time a deck goes REL/ABS in the bundled app"]
 
 [[item]]
 id = "H05"

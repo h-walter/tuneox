@@ -71,6 +71,10 @@ export const commands = {
   recordStart: () => run<Recording>("record_start", {}),
   recordStop: () => run<Recording>("record_stop"),
   recordStatus: () => run<Recording | null>("record_status"),
+  linkEnable: (on: boolean) => run<LinkStatus>("link_enable", { on }),
+  linkStatus: () => run<LinkStatus>("link_status"),
+  dvsEnable: (input: DvsEnableInput) => run<DvsCalibration>("dvs_enable", input),
+  dvsCalibrate: () => run<DvsCalibration>("dvs_calibrate"),
   fxRelease: (deck: DeckId, fx: "vinyl_brake" | "backspin" | "echo_out") => run<DeckState>("fx_release", { deck, fx }),
   load: (d: DeckId, trackId: number) => run<DeckState>("deck_load", { deck: d, track_id: trackId }),
   play: deck("deck_play"),
@@ -162,6 +166,45 @@ export interface Levels {
 }
 
 /** A recording of the master, finished or going. */
+/** Ableton Link: the session TuneOx's master tempo shares. */
+export interface LinkStatus {
+  enabled: boolean;
+  peers: number;
+  tempo_bpm: number | null;
+  beat: number | null;
+  phase: number | null;
+  quantum: number;
+  phase_error_beats: number | null;
+}
+
+export type DvsMode = "internal" | "relative" | "absolute";
+export type Timecode = "serato_2a" | "serato_2b" | "serato_cd" | "traktor_a" | "traktor_b" | "pioneer_a" | "pioneer_b";
+
+export interface DvsEnableInput {
+  deck: number;
+  mode: DvsMode;
+  timecode?: Timecode;
+  input?: number;
+  device?: string;
+}
+
+export interface DvsReading {
+  pitch: number;
+  position_secs: number | null;
+  level_db: number;
+  phase_degrees: number;
+  quality: number;
+}
+
+/** DVS routing, each deck's mode and timecode reading, and the audio inputs. */
+export interface DvsCalibration {
+  config: { device: string | null; decks: { deck: number; mode: DvsMode; timecode: Timecode; input: number }[] };
+  device: string | null;
+  sample_rate: number | null;
+  decks: { deck: number; mode: DvsMode; reading: DvsReading }[];
+  input_devices?: { name: string; inputs: number }[];
+}
+
 export interface Recording {
   path: string;
   seconds: number;

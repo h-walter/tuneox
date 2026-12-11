@@ -27,12 +27,14 @@ mod automix;
 mod core;
 mod deck;
 mod decode;
+mod dvs;
 mod engine;
 mod events;
 mod fx;
 mod grid;
 mod key_detect;
 mod key_lock;
+mod link;
 mod mixer;
 mod output;
 mod pcm;
@@ -53,6 +55,10 @@ pub use deck::{
     MAX_BPM, MAX_LOOP_BEATS, MAX_SAVED_MEMORY_CUES, MIN_BPM, MIN_LOOP_BEATS, PITCH_BEND,
 };
 pub use decode::{embedded_artwork, mp3_lead_in_frames, read_tags};
+pub use dvs::{
+    Decoder as TimecodeDecoder, DvsConfig, DvsDeckConfig, DvsDeckStatus, DvsMode, DvsReading,
+    DvsStatus, Timecode, input_devices, signal as timecode_signal,
+};
 pub use engine::SamplerRequest;
 pub use engine::{
     Engine, LoadRequest, MemoryCueTarget, MixerSettingsUpdate, OFFLINE_SAMPLE_RATE, PreviewRequest,
@@ -60,6 +66,7 @@ pub use engine::{
 };
 pub use fx::{BeatFx, BeatFxSettings, ColorFx, FxChannel, MAX_FX_BEATS, MIN_FX_BEATS, ReleaseFx};
 pub use key_detect::DetectedKey;
+pub use link::{LINK_QUANTUM, LinkStatus};
 pub use mixer::Levels;
 pub use mixer::{AUTO_GAIN_MAX_DB, AUTO_GAIN_MIN_DB, EQ_KILL_DB, EQ_MAX_DB};
 pub use output::{MixerMode, OutputChoice, OutputDevice, OutputRouting, output_devices};
