@@ -152,6 +152,8 @@ pub(crate) enum Control {
     },
     HotCueGate(bool),
     SmartCue(bool),
+    AutoCue(crate::AutoCue),
+    HotCueAutoLoad(bool),
     /// Quantize resolution in beats, both decks.
     QuantizeBeats(f64),
     /// Beat sync aligns bars (true) or beats.
@@ -229,6 +231,8 @@ pub(crate) struct Snapshot {
     pub mixer: MixerSettings,
     pub hot_cue_gate: bool,
     pub smart_cue: bool,
+    pub auto_cue: crate::AutoCue,
+    pub hot_cue_auto_load: bool,
     pub quantize_beats: f64,
     pub sync_bars: bool,
     /// Sequence number of the last command applied.
@@ -247,6 +251,8 @@ pub(crate) struct Core {
     /// rekordbox's Smart Cue (off by default): a hot cue press also moves
     /// the cue point there.
     smart_cue: bool,
+    auto_cue: crate::AutoCue,
+    hot_cue_auto_load: bool,
     /// Beat sync aligns the bar, not just the beat (a TuneOx extra).
     sync_bars: bool,
     device_rate: f64,
@@ -274,6 +280,8 @@ impl Core {
             master: None,
             hot_cue_gate: false,
             smart_cue: false,
+            auto_cue: crate::AutoCue::Off,
+            hot_cue_auto_load: true,
             sync_bars: false,
             device_rate: device_rate as f64,
             commands,
@@ -383,6 +391,7 @@ impl Core {
             Control::Load { deck, track } => {
                 let gain_db = track.gain_db;
                 let (pcm, grid) = self.decks[deck].load(track);
+                self.decks[deck].after_load(self.auto_cue, self.hot_cue_auto_load);
                 if let Some(pcm) = pcm {
                     self.discard(Garbage::Track(pcm));
                 }
@@ -505,6 +514,8 @@ impl Core {
             }
             Control::HotCueGate(on) => self.hot_cue_gate = on,
             Control::SmartCue(on) => self.smart_cue = on,
+            Control::AutoCue(mode) => self.auto_cue = mode,
+            Control::HotCueAutoLoad(on) => self.hot_cue_auto_load = on,
             Control::QuantizeBeats(beats) => {
                 for deck in &mut self.decks {
                     deck.quantize_beats = beats;
@@ -744,6 +755,8 @@ impl Core {
             mixer: self.mixer.settings,
             hot_cue_gate: self.hot_cue_gate,
             smart_cue: self.smart_cue,
+            auto_cue: self.auto_cue,
+            hot_cue_auto_load: self.hot_cue_auto_load,
             quantize_beats: self.decks[0].quantize_beats,
             sync_bars: self.sync_bars,
             applied_seq: self.applied_seq,

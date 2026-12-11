@@ -12,7 +12,7 @@ import { store } from "./store";
 import { toast } from "./toast";
 import { trackData } from "./trackData";
 import { pushUndo } from "../undo";
-import type { BendDirection, DeckId, DeckState, MixerState } from "./types";
+import type { AutoCue, BendDirection, DeckId, DeckState, MixerState } from "./types";
 
 const engineNow = () => store.clock.engineNow(performance.now());
 
@@ -375,6 +375,18 @@ export function setSmartCue(on: boolean): void {
   commands.smartCue(on).catch(toast);
 }
 
+/** rekordbox's Auto Cue: where decks park on load (persisted; sent to the engine). */
+export function setAutoCue(mode: AutoCue): void {
+  settings.update({ autoCue: mode });
+  commands.autoCue(mode).catch(toast);
+}
+
+/** Whether loading fills the pads with the track's hot cues (persisted; sent to the engine). */
+export function setHotCueAutoLoad(on: boolean): void {
+  settings.update({ hotCueAutoLoad: on });
+  commands.hotCueAutoLoad(on).catch(toast);
+}
+
 /** What beat sync aligns: the beat, or (a TuneOx extra) the bar. */
 export function setSyncPhase(unit: SyncPhase): void {
   settings.update({ syncPhase: unit });
@@ -382,7 +394,14 @@ export function setSyncPhase(unit: SyncPhase): void {
 }
 
 /** At launch: hands the persisted player preferences to the engine. */
-export function applyPlayerSettings(status: { quantize_beats: number; sync_phase: SyncPhase; smart_cue: boolean; decks: DeckState[] }): void {
+export function applyPlayerSettings(status: {
+  quantize_beats: number;
+  sync_phase: SyncPhase;
+  smart_cue: boolean;
+  auto_cue?: AutoCue;
+  hot_cue_auto_load?: boolean;
+  decks: DeckState[];
+}): void {
   const s = settings.get();
   status.decks.forEach((d, i) => {
     const on = s.masterTempo[i];
@@ -391,6 +410,8 @@ export function applyPlayerSettings(status: { quantize_beats: number; sync_phase
   if (status.quantize_beats !== s.quantizeBeats) commands.quantizeValue(s.quantizeBeats).catch(toast);
   if (status.sync_phase !== s.syncPhase) commands.syncPhase(s.syncPhase).catch(toast);
   if (status.smart_cue !== s.smartCue) commands.smartCue(s.smartCue).catch(toast);
+  if ((status.auto_cue ?? "off") !== s.autoCue) commands.autoCue(s.autoCue).catch(toast);
+  if ((status.hot_cue_auto_load ?? true) !== s.hotCueAutoLoad) commands.hotCueAutoLoad(s.hotCueAutoLoad).catch(toast);
 }
 
 // ── Cue colours and names ───────────────────────────────────────────────────
@@ -511,6 +532,16 @@ export function gridSetBpm(deck: DeckId, bpm: number): void {
 export function gridScale(deck: DeckId, factor: "double" | "half"): void {
   if (!loaded(deck)) return;
   gridEdit(factor === "double" ? "Grid BPM doubled" : "Grid BPM halved", factor === "double" ? commands.gridDouble(deck) : commands.gridHalve(deck));
+}
+
+/** Widens (positive ms per beat) or shrinks the beat interval around the playhead. */
+export function gridStretch(deck: DeckId, ms: number): void {
+  if (loaded(deck)) gridEdit(`Beat interval ${ms > 0 ? "widened" : "shrunk"} ${Math.abs(ms)} ms`, commands.gridStretch(deck, ms));
+}
+
+/** Makes the beat at the playhead beat 1 of a bar, moving nothing (1.1 Bars). */
+export function gridShiftBars(deck: DeckId): void {
+  if (loaded(deck)) gridEdit("Bar 1 set at the playhead", commands.gridShiftBars(deck));
 }
 
 /** Tap tempo: the BPM of the taps so far (see `tapBpm`), or null. */

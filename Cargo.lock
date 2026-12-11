@@ -4757,6 +4757,7 @@ dependencies = [
  "image",
  "libc",
  "lofty",
+ "plist",
  "rusqlite",
  "schemars 1.2.2",
  "serde",

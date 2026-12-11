@@ -13,6 +13,7 @@ import { HOT_CUE_PALETTE } from "../../decks/colors";
 import type { CueTarget } from "../../decks/commands";
 import { settings as settingsStore } from "../../decks/settings";
 import type { DeckId } from "../../decks/types";
+import { BankPanel } from "./BankPanel";
 
 const noFocus = (e: React.MouseEvent) => e.preventDefault();
 
@@ -101,7 +102,7 @@ export function CuePanel({ deck }: { deck: DeckId }) {
   const shift = deck === 2 ? "⇧" : "";
   // The cue being named/coloured: "h<slot>" or "m<start_us>".
   const [editing, setEditing] = useState<string | null>(null);
-  const tabButton = (id: "memory" | "hot", label: string, count: number) => (
+  const tabButton = (id: "memory" | "hot" | "bank", label: string, count: number) => (
     <button type="button" tabIndex={-1} className={tab === id ? "on" : ""} onMouseDown={noFocus} onClick={() => settingsStore.updateDeck("cueTab", deck, id)}>
       {label}
       {loaded && count > 0 && <span className="count">{count}</span>}
@@ -112,6 +113,7 @@ export function CuePanel({ deck }: { deck: DeckId }) {
       <div className="cue-tabs">
         {tabButton("memory", "MEMORY", memory.length)}
         {tabButton("hot", "HOT CUE", hot.filter(Boolean).length)}
+        {tabButton("bank", "BANK", 0)}
         {tab === "hot" && loaded && hot.filter(Boolean).length > 1 && (
           <button
             type="button"
@@ -125,7 +127,9 @@ export function CuePanel({ deck }: { deck: DeckId }) {
           </button>
         )}
       </div>
-      {tab === "hot" ? (
+      {tab === "bank" ? (
+        <BankPanel deck={deck} />
+      ) : tab === "hot" ? (
         <ul className="cue-list hot">
           {hot.map((cue, slot) => {
             const letter = String.fromCharCode(65 + slot);

@@ -149,6 +149,8 @@ export interface PlayerStatus {
   hot_cue_gate: boolean;
   /** rekordbox's Smart Cue: a hot cue press also moves the cue point there. */
   smart_cue: boolean;
+  auto_cue?: AutoCue;
+  hot_cue_auto_load?: boolean;
   /** Quantize resolution in beats: 0.125, 0.25, 0.5 or 1. */
   quantize_beats: number;
   /** What beat sync aligns: "beat" (rekordbox) or "bar" (a TuneOx extra). */
@@ -235,3 +237,6 @@ export function emptyMixer(): MixerState {
 }
 
 export const deckLetter = (deck: DeckId) => (deck === 1 ? "A" : "B");
+
+/** Where a deck parks on load (rekordbox's Auto Cue). */
+export type AutoCue = "off" | "first_beat" | "memory_cue";

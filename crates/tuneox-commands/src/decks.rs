@@ -810,6 +810,43 @@ impl Command for PlayerSetSmartCue {
     }
 }
 
+pub struct PlayerSetAutoCue;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlayerSetAutoCueInput {
+    /// "off" (park at 0:00, the default), "first_beat", or "memory_cue" (the first memory cue, else the first beat).
+    pub mode: tuneox_audio::AutoCue,
+}
+
+impl Command for PlayerSetAutoCue {
+    const NAME: &'static str = "player_set_auto_cue";
+    const DESCRIPTION: &'static str = "rekordbox's Auto Cue, for both decks, from the next load: where a deck parks and sets its cue point when a track loads. \"off\": 0:00 (default); \"first_beat\": the beat grid's first beat; \"memory_cue\": the first memory cue (a memory loop is armed), else the first beat. rekordbox's silence-level variant isn't offered: the first beat is where the music starts on gridded tracks.";
+    const EFFECT: Effect = Effect::Playback;
+    const PLAYER: bool = true;
+    type Input = PlayerSetAutoCueInput;
+    type Output = PlayerStatus;
+
+    fn run(ctx: &mut Context, input: PlayerSetAutoCueInput) -> Result<PlayerStatus> {
+        Ok(ctx.engine()?.set_auto_cue(input.mode)?)
+    }
+}
+
+pub struct PlayerSetHotCueAutoLoad;
+
+impl Command for PlayerSetHotCueAutoLoad {
+    const NAME: &'static str = "player_set_hot_cue_auto_load";
+    const DESCRIPTION: &'static str = "Hot cue auto load, for both decks, from the next load (on by default): loading a track fills the pads with its saved hot cues. Off: the pads start empty and pressing one recalls the saved hot cue for that pad (as a player's CALL); a pad with nothing saved stores the position as usual.";
+    const EFFECT: Effect = Effect::Playback;
+    const PLAYER: bool = true;
+    type Input = PlayerSetHotCueGateInput;
+    type Output = PlayerStatus;
+
+    fn run(ctx: &mut Context, input: PlayerSetHotCueGateInput) -> Result<PlayerStatus> {
+        Ok(ctx.engine()?.set_hot_cue_auto_load(input.on)?)
+    }
+}
+
 pub struct PlayerSetQuantizeValue;
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1309,6 +1346,80 @@ mod tests {
     }
 
     #[test]
+    fn hot_cue_bank_pads_load_their_track_at_the_cue() {
+        let Fixture {
+            _dir,
+            mut ctx,
+            engine,
+            track,
+            ..
+        } = fixture();
+        let ctx = &mut ctx;
+        let list = run(ctx, "create_hot_cue_bank_list", json!({ "name": "Drops" }));
+        let id = list["id"].clone();
+        let with_mem = run(
+            ctx,
+            "add_to_hot_cue_bank_list",
+            json!({ "list_id": id, "track_id": track, "start_us": 6_000_000 }),
+        );
+        assert_eq!(with_mem["pads"][0]["slot"], 0);
+        let on_c = run(
+            ctx,
+            "add_to_hot_cue_bank_list",
+            json!({ "list_id": id, "track_id": track, "start_us": 1_000_000, "slot": 2 }),
+        );
+        assert_eq!(
+            on_c["pads"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| p["slot"].as_u64().unwrap())
+                .collect::<Vec<_>>(),
+            [0, 2]
+        );
+        assert!(
+            run_json(
+                ctx,
+                "add_to_hot_cue_bank_list",
+                json!({ "list_id": id, "track_id": track, "start_us": 5 })
+            )
+            .is_err()
+        );
+
+        let state = run(
+            ctx,
+            "deck_load_hot_cue_bank",
+            json!({ "deck": 2, "list_id": id, "slot": 0 }),
+        );
+        assert_eq!(
+            (state["track_id"].as_i64(), state["position_us"].as_i64()),
+            (Some(track), Some(6_000_000))
+        );
+        assert!(!engine.deck(2).unwrap().playing);
+        assert!(
+            run_json(
+                ctx,
+                "deck_load_hot_cue_bank",
+                json!({ "deck": 2, "list_id": id, "slot": 1 })
+            )
+            .is_err()
+        );
+
+        let left = run(
+            ctx,
+            "remove_from_hot_cue_bank_list",
+            json!({ "list_id": id, "slot": 0 }),
+        );
+        assert_eq!(left["lists"][0]["pads"].as_array().unwrap().len(), 1);
+        let none = run(
+            ctx,
+            "remove_from_hot_cue_bank_list",
+            json!({ "list_id": id }),
+        );
+        assert_eq!(none["lists"], json!([]));
+    }
+
+    #[test]
     fn grid_edits_reach_loaded_decks() {
         let Fixture {
             _dir,
@@ -1340,6 +1451,34 @@ mod tests {
         let on_b = engine.beat_grid(2).unwrap().unwrap();
         let at = on_b.beats.iter().find(|b| b.time_us == 4_020_000).unwrap();
         assert_eq!(at.bar_position, 1, "the other deck has it too");
+
+        // 1.1 Bars: the beat at 6.02 s becomes beat 1, nothing moves.
+        run(
+            ctx,
+            "deck_seek",
+            json!({ "deck": 1, "position_us": 6_000_000 }),
+        );
+        let bars = run(ctx, "grid_shift_bars", json!({ "deck": 1 }));
+        let times = |v: &serde_json::Value| -> Vec<i64> {
+            v.as_array()
+                .unwrap()
+                .iter()
+                .map(|b| b["time_us"].as_i64().unwrap())
+                .collect()
+        };
+        assert_eq!(times(&bars["beats"]), times(&bars["previous"]));
+        let at = bars["beats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["time_us"] == 6_020_000)
+            .unwrap();
+        assert_eq!(at["bar_position"], 1);
+        // Beats 1 ms wider: slower, the beat at the playhead kept.
+        let wide = run(ctx, "grid_stretch", json!({ "deck": 1, "ms": 1.0 }));
+        assert!(wide["bpm"].as_f64().unwrap() < 120.0);
+        assert!(times(&wide["beats"]).contains(&6_020_000));
+        assert!(run_json(ctx, "grid_stretch", json!({ "deck": 1, "ms": 99.0 })).is_err());
 
         run(ctx, "grid_set_bpm", json!({ "deck": 1, "bpm": 128.0 }));
         assert_eq!((bpm(1), bpm(2)), (Some(128.0), Some(128.0)));

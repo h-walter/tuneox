@@ -56,9 +56,9 @@ pub use mixer::{AUTO_GAIN_MAX_DB, AUTO_GAIN_MIN_DB, EQ_KILL_DB, EQ_MAX_DB};
 pub use output::{OutputChoice, OutputDevice, output_devices};
 pub use quality::{Bandwidth, bandwidth};
 pub use state::{
-    BendDirection, ChannelState, DeckEvent, DeckState, EngineEvent, HotCueState, LoopState,
-    MemoryCueState, MixerState, OutputInfo, PlayerStatus, PreviewEvent, PreviewState, SyncMode,
-    SyncPhase,
+    AutoCue, BendDirection, ChannelState, DeckEvent, DeckState, EngineEvent, HotCueState,
+    LoopState, MemoryCueState, MixerState, OutputInfo, PlayerStatus, PreviewEvent, PreviewState,
+    SyncMode, SyncPhase,
 };
 pub use tempo::Tempo;
 

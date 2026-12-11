@@ -12,7 +12,7 @@ use tuneox_core::{
 };
 
 const SCHEMA: &str = include_str!("schema.sql");
-const SCHEMA_VERSION: i64 = 23;
+const SCHEMA_VERSION: i64 = 24;
 
 /// Upgrades from each older schema version: `MIGRATIONS[n]` takes a library
 /// from version n + 1 to n + 2. New libraries get `schema.sql` directly.
@@ -174,6 +174,24 @@ const MIGRATIONS: &[&str] = &[
      );",
     // 22 → 23: analysis lock.
     "ALTER TABLE track ADD COLUMN analysis_locked INTEGER NOT NULL DEFAULT 0;",
+    // 23 → 24: hot cue bank lists.
+    "CREATE TABLE IF NOT EXISTS hot_cue_bank (
+    id       INTEGER PRIMARY KEY,
+    name     TEXT NOT NULL,
+    position INTEGER NOT NULL
+);
+-- A bank's pads (0 = A … 15 = P), each a spot in a track.
+CREATE TABLE IF NOT EXISTS hot_cue_bank_cue (
+    bank_id  INTEGER NOT NULL REFERENCES hot_cue_bank (id) ON DELETE CASCADE,
+    slot     INTEGER NOT NULL,
+    track_id INTEGER NOT NULL REFERENCES track (id) ON DELETE CASCADE,
+    start_us INTEGER NOT NULL,
+    end_us   INTEGER,
+    color    INTEGER,
+    comment  TEXT,
+    PRIMARY KEY (bank_id, slot)
+);
+",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -1310,6 +1328,7 @@ fn mark_cues_edited(tx: &Transaction, track: TrackId) -> Result<()> {
 
 mod analysis;
 mod backup;
+mod banks;
 mod change_sets;
 mod checks;
 mod history;
@@ -1322,6 +1341,7 @@ mod trash;
 mod undo;
 
 pub use backup::BackupFile;
+pub use banks::{BANK_PADS, BankCue, HotCueBank};
 pub use change_sets::{ChangeSet, RowChange, StagedStep};
 pub use checks::QualityCheck;
 pub use history::{History, HistoryEntry, Played};

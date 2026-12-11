@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use tuneox_core::{Beat, BeatGrid, Cue};
 
+use crate::AutoCue;
 use crate::core::Control;
 use crate::deck::FADE;
 use crate::engine::lock;
@@ -2734,4 +2735,57 @@ fn switches_output_device() {
         original,
         "back to the rate it had"
     );
+}
+
+#[test]
+fn auto_cue_parks_on_load_and_hot_cues_can_wait_for_a_press() {
+    let engine = Engine::offline(RATE);
+    let cues = || vec![hot_cue(0, 6.0, None), memory_cue(3.0)];
+    // Off (default): 0:00, no cue point, pads filled.
+    click_deck(&engine, 1, 120.0, 0.25, cues());
+    let state = engine.deck(1).unwrap();
+    assert_eq!(
+        (state.position_us, state.cue_us, state.hot_cues.len()),
+        (0, None, 1)
+    );
+
+    assert_eq!(
+        engine.set_auto_cue(AutoCue::FirstBeat).unwrap().auto_cue,
+        AutoCue::FirstBeat
+    );
+    click_deck(&engine, 1, 120.0, 0.25, cues());
+    let state = engine.deck(1).unwrap();
+    assert_eq!((state.position_us, state.cue_us), (250_000, Some(250_000)));
+
+    engine.set_auto_cue(AutoCue::MemoryCue).unwrap();
+    click_deck(&engine, 1, 120.0, 0.25, cues());
+    let state = engine.deck(1).unwrap();
+    assert_eq!(
+        (state.position_us, state.cue_us),
+        (3_000_000, Some(3_000_000))
+    );
+    assert!(!state.playing);
+
+    // Hot cue auto load off: A starts empty; pressing it recalls 6 s rather
+    // than storing the position, and the next press jumps there.
+    assert!(
+        !engine
+            .set_hot_cue_auto_load(false)
+            .unwrap()
+            .hot_cue_auto_load
+    );
+    click_deck(&engine, 1, 120.0, 0.25, cues());
+    assert!(engine.deck(1).unwrap().hot_cues.is_empty());
+    let state = engine.hot_cue(1, 0, true).unwrap();
+    engine.hot_cue(1, 0, false).unwrap();
+    assert_eq!(
+        state
+            .hot_cues
+            .iter()
+            .map(|c| (c.slot, c.start_us))
+            .collect::<Vec<_>>(),
+        [(0, 6_000_000)]
+    );
+    assert_eq!(state.position_us, 3_000_000, "recalling doesn't jump");
+    assert_eq!(engine.hot_cue(1, 0, true).unwrap().position_us, 6_000_000);
 }

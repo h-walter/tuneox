@@ -186,6 +186,16 @@ pub fn library_values(track: &TrackInfo, fields: &[Field]) -> Values {
 }
 
 fn get(tag: &Tag, tag_type: TagType, fields: &[Field]) -> Values {
+    let mut values = get_raw(tag, tag_type, fields);
+    // A year is often stored as a full date.
+    if let Some(Some(date)) = values.get_mut(&Field::Year) {
+        *date = date.chars().take(4).collect();
+    }
+    values
+}
+
+/// As stored: a full date stays whole, so undo puts it back as it was.
+fn get_raw(tag: &Tag, tag_type: TagType, fields: &[Field]) -> Values {
     fields
         .iter()
         .map(|&f| {
@@ -195,11 +205,6 @@ fn get(tag: &Tag, tag_type: TagType, fields: &[Field]) -> Values {
             let value = item_keys(f, tag_type)
                 .into_iter()
                 .find_map(|k| tag.get_string(k).map(str::to_string));
-            // A year is often stored as a full date.
-            let value = match (f, value) {
-                (Field::Year, Some(date)) => Some(date.chars().take(4).collect()),
-                (_, v) => v,
-            };
             (f, value.filter(|v| !v.is_empty()))
         })
         .collect()
@@ -261,7 +266,7 @@ pub fn write(path: &Path, values: &Values) -> Result<Values> {
     };
     let mut before = Values::new();
     let mut edit = |tag: &mut Tag, tag_type: TagType| {
-        before = get(tag, tag_type, &fields);
+        before = get_raw(tag, tag_type, &fields);
         if let Some(cover) = &cover {
             if let Some(old) = cover_of(tag).map(Picture::pic_type) {
                 tag.remove_picture_type(old);
@@ -376,6 +381,82 @@ impl Command for ReadFileTags {
             library,
             differs,
         })
+    }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReloadTagsInput {
+    pub ids: Vec<TrackId>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ReloadTagsOutput {
+    /// Tracks whose library tags changed to match their file.
+    pub updated: u64,
+    /// Tracks whose file couldn't be read, with why.
+    pub failed: Vec<FileFailure>,
+}
+
+pub struct ReloadTags;
+
+impl Command for ReloadTags {
+    const NAME: &'static str = "reload_tags";
+    const DESCRIPTION: &'static str = "rekordbox's Reload Tag: sets tracks' title, artist, album, genre, label, remixer, comment, year and track number in the library from the tags in their audio files (after editing them in another app). A field the file doesn't have is left as the library has it; BPM and key stay as analysed. Undo reverses it like any edit.";
+    const EFFECT: Effect = Effect::Edit;
+    type Input = ReloadTagsInput;
+    type Output = ReloadTagsOutput;
+
+    fn run(ctx: &mut Context, input: ReloadTagsInput) -> Result<ReloadTagsOutput> {
+        let fields = &ALL[..9];
+        let mut out = ReloadTagsOutput {
+            updated: 0,
+            failed: vec![],
+        };
+        for &id in &input.ids {
+            let track = ctx
+                .library
+                .track(id)?
+                .ok_or_else(|| Error::NotFound(format!("track {id}")))?;
+            let file = match read(Path::new(&track.info.path), fields) {
+                Ok(v) => v,
+                Err(e) => {
+                    out.failed.push(FileFailure {
+                        track_id: id,
+                        error: e.to_string(),
+                    });
+                    continue;
+                }
+            };
+            if fields
+                .iter()
+                .all(|f| file[f].is_none() || file[f] == library_values(&track.info, fields)[f])
+            {
+                continue;
+            }
+            // Only fields the file has: Some(Some(v)) sets, None keeps.
+            let text = |f: Field| file[&f].clone().map(Some);
+            let edit = tuneox_library::TrackEdit {
+                title: file[&Field::Title].clone(),
+                artist: text(Field::Artist),
+                album: text(Field::Album),
+                genre: text(Field::Genre),
+                label: text(Field::Label),
+                remixer: text(Field::Remixer),
+                comment: text(Field::Comment),
+                year: file[&Field::Year]
+                    .as_deref()
+                    .and_then(|y| y.parse().ok())
+                    .map(Some),
+                track_number: file[&Field::TrackNumber]
+                    .as_deref()
+                    .and_then(|n| n.split('/').next()?.trim().parse().ok())
+                    .map(Some),
+                ..Default::default()
+            };
+            out.updated += ctx.library.update_tracks(&[id], &edit)?;
+        }
+        Ok(out)
     }
 }
 
@@ -530,6 +611,48 @@ mod tests {
 
     fn run(ctx: &mut Context, name: &str, input: Value) -> Value {
         run_json(ctx, name, input).unwrap_or_else(|e| panic!("{name}: {e}"))
+    }
+
+    #[test]
+    fn a_full_date_comes_back_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("track.mp3");
+        write_mp3(&path);
+        let year = |v: &str| super::Values::from([(super::Field::Year, Some(v.to_string()))]);
+        super::write(&path, &year("2022-11-15")).unwrap();
+        assert_eq!(
+            super::read(&path, &[super::Field::Year]).unwrap()[&super::Field::Year].as_deref(),
+            Some("2022")
+        );
+        // What undo gets back is the date as it was, not just its year.
+        let before = super::write(&path, &year("2020")).unwrap();
+        assert_eq!(before[&super::Field::Year].as_deref(), Some("2022-11-15"));
+    }
+
+    #[test]
+    fn reload_tags_takes_the_files_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("track.mp3");
+        write_mp3(&path);
+        let mut ctx = Context::new(Library::open_in_memory().unwrap(), None);
+        let id = run(&mut ctx, "add_files", json!({ "paths": [path] }))["added"][0].clone();
+        run(
+            &mut ctx,
+            "update_tracks",
+            json!({ "ids": [id], "title": "New", "label": "Toolroom" }),
+        );
+        let out = run(&mut ctx, "reload_tags", json!({ "ids": [id] }));
+        assert_eq!(out["updated"], 1);
+        let tags = run(&mut ctx, "read_file_tags", json!({ "track_id": id }));
+        assert_eq!(tags["library"]["title"], "Old", "from the file");
+        assert_eq!(
+            tags["library"]["label"], "Toolroom",
+            "the file has none: kept"
+        );
+        assert_eq!(
+            run(&mut ctx, "reload_tags", json!({ "ids": [id] }))["updated"],
+            0
+        );
     }
 
     #[test]
