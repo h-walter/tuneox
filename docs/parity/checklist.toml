@@ -170,8 +170,9 @@ area = "Import"
 feature = "Import the other 7.3 tables: hot cue bank lists, censor regions, stem cues/sets, sampler slots, tag list, playlist icon colours, sort/category menus"
 rekordbox = "djmdHotCueBanklist/SongHotCueBanklist, djmdActiveCensor, djmdStemCue/StemSet/StemSource, djmdSampler/SongSampler, djmdSongTagList, djmdPlaylistIconColor, djmdSort/djmdCategory"
 priority = "P3"
-tests = ["imports_hot_cue_bank_lists", "imports_censor_regions"]
-notes = "Split from M03 on 2026-12-11: TuneOx has no feature that uses these yet (no hot cue banks, censoring, stems, sampler or tag list), so importing them now would store data nothing reads. The real library has no hot cue banks, censor regions or tag list entries; it has 7 sampler banks with 12 entries and the browser's sort/category menus. Import each with the feature that needs it."
+tests = ["imports_hot_cue_bank_lists", "imports_censor_regions", "imports_the_other_rekordbox_7_tables"]
+notes = "Built 2026-12-11. import_rekordbox now brings in: djmdActiveCensor → censor regions (C12; Info 0 taken as reverse, else mute, unconfirmed; TuneOx-made regions kept); djmdPlaylistIconColor → playlist colours (P04); djmdHotCueBanklist/SongHotCueBanklist → hot cue bank lists (P05's, re-imports update the same list by its rekordbox ID; list_hot_cue_bank_lists/deck_load_hot_cue_bank and the BANK tab use them); djmdSampler/SongSampler → playlists in a Sampler folder (sampler_load takes one; root, All Samples and Capture left out); djmdSongTagList → appended to the Tag List (B07); djmdStemCue → stem cues (S04, mute flags → 0/1 levels); djmdCategory/djmdSort → settings.json rekordboxBrowser (names in order with shown flags; TuneOx's browser has no category/sort menus to apply them to yet). djmdStemSet/StemSource are not imported: they describe rekordbox's own stem files, and TuneOx separates its own. The report counts each. Checked on a copy of this Mac's master.db: 2 sampler lists (12 samples) and both menus imported; it has no censor, bank, tag list, icon colour or stem rows, and no djmdPlaylistIconColor/djmdStem* tables at all (pre-7.3 schema), so those column names come from the 7.3 binary's strings and the importer checks for them (research/rekordbox-masterdb.md)."
+manual = ["Import a rekordbox 7.3 library that uses playlist colours, stem cues, Active Censor, hot cue banks and the Tag List: each shows up in TuneOx"]
 
 [[item]]
 id = "M04"
@@ -348,7 +349,11 @@ area = "Collection"
 feature = "Explorer pane: browse the file system and play/import from it"
 rekordbox = "Explorer node in the tree"
 priority = "P3"
-commands = ["list_directory"]
+commands = ["list_directory", "preview_file"]
+ui = ["list_directory", "preview_file"]
+tests = ["explorer_lists_folders_and_audio_and_previews_without_adding"]
+notes = "Built 2026-12-11. list_directory lists a folder's sub-folders and playable audio (MP3, M4A/AAC, FLAC, WAV, AIFF) with basic tags and the collection track if it's already in, skipping hidden files; without a path, the places to start: Music, home and mounted volumes (/Volumes; /media/$USER on Linux; drive letters on Windows). preview_file plays a file in the preview player without adding it. Sidebar: Explorer under the playlists; the main pane browses folders and lists files (▶ preview, Add, Add all, Load/double-click). Loading onto a deck adds the file first (add_files), because a deck's waveform, cues and grid come from the library; the list is its own small table rather than the track table (which works on library tracks)."
+manual = ["Explorer › Music › a folder: files listed with tags; ▶ previews without adding; Load puts it on a deck (and in the collection); Add all adds the folder"]
 
 # ───────────────────────── Metadata ─────────────────────────
 
@@ -530,7 +535,12 @@ area = "Playlists"
 feature = "Playlist icon colours / artwork"
 rekordbox = "djmdPlaylistIconColor; getPlaylistHasArtwork"
 priority = "P3"
-commands = ["set_playlist_color"]
+commands = ["set_playlist_color", "get_playlist_artwork"]
+ui = ["set_playlist_color", "get_playlist_artwork"]
+tests = ["playlist_colours_are_set_listed_and_undone", "imports_the_other_rekordbox_7_tables"]
+bun_tests = ["playlist colours are rekordbox's palette"]
+notes = "Built 2026-12-11. playlist.color (schema 27), rekordbox's 8 icon colours (1 pink … 8 purple, djmdColor's order); list_playlists returns it; set_playlist_color sets or clears it on playlists and folders (undoable; doesn't mark the playlist edited, so re-imports still update it). Sidebar: the icon takes the colour; right-click › Colour. Imported from djmdPlaylistIconColor (M10). Artwork: get_playlist_artwork gives the first of the playlist's first 20 tracks that has artwork (rekordbox shows a playlist's artwork from its tracks; a mosaic wasn't built); shown beside the playlist's title. Not exported to sticks: neither export.pdb's playlist tree nor OneLibrary's playlist table (playlist_id, sequenceNo, name, image_id, attribute, playlist_id_parent) has a colour; OneLibrary's image_id could carry artwork but isn't written."
+manual = ["Right-click a playlist › Colour › Blue: its icon turns blue, survives a restart, ⌘Z clears it", "Open a playlist whose tracks have artwork: the picture shows beside its title"]
 
 [[item]]
 id = "P05"
@@ -873,7 +883,11 @@ area = "Cues"
 feature = "Censor regions (reverse/mute over a range)"
 rekordbox = "djmdActiveCensor; updateActiveCensor*"
 priority = "P3"
-commands = ["set_censor"]
+commands = ["list_censors", "add_censor", "remove_censor", "deck_censor"]
+ui = ["add_censor", "remove_censor", "deck_censor", "list_censors"]
+tests = ["censor_mutes_or_reverses_a_range_and_the_track_runs_on", "censor_regions_are_stored_and_reach_the_deck", "imports_censor_regions"]
+notes = "Built 2026-12-11. Regions live in the library (censor table, schema 27; undoable), no overlaps. The engine holds up to 32 per deck: while playing forwards through one, the deck plays the track mirrored backwards inside it (reverse) or silent (mute) while the read head runs on, so it comes out where it would have been, like rekordbox's Active Censor; edges crossfade over 5 ms. deck_censor switches it off/on per deck (rekordbox's Active Censor On/Off); DeckState carries censors and censor_off. Decks pick up region edits (and undo) at once via deck_views/push_deck_views. UI: the deck cue panel's CENSOR tab lists regions, adds the deck's loop as a reversed or muted region, removes one, and switches censoring off; regions are shaded on both waveforms (blue reversed, grey muted). Offline engine test checks silence, reversal and position. Not done: rekordbox's other censor FX (FX1–FX4 with parameters; only reverse and mute here), scrubbing/REV through a region play it as is, and a key-locked deck's reversed stretch follows the tempo's pitch."
+manual = ["Load a track, set a 4-beat loop, CENSOR › + Loop reversed, exit the loop and play through it: it plays backwards and comes out on time", "Same with + Loop muted: silence, no clicks at the edges", "CENSOR › Off: the region plays as is"]
 
 # ───────────────────────── Decks and transport ─────────────────────────
 
@@ -1466,7 +1480,11 @@ area = "USB"
 feature = "Device library backup to a folder / restore"
 rekordbox = "Device Library Backup (paid, cloud); BackupedDeviceLibDialog"
 priority = "P3"
-commands = ["backup_usb", "restore_usb"]
+commands = ["backup_usb", "restore_usb", "list_usb_backups"]
+ui = ["backup_usb", "restore_usb", "list_usb_backups"]
+tests = ["device_library_backs_up_and_restores_to_the_same_stick_only"]
+notes = "Built 2026-12-11 (free; rekordbox's is paid and cloud-only). backup_usb copies a stick's PIONEER folder (export.pdb, exportLibrary.db, USBANLZ, Artwork, player settings, TuneOx's stick.json), and with audio its Contents, into a new folder (default: Device Library Backups next to the library) with tuneox-backup.json (stick name, TuneOx stick ID, formats, counts). PIONEER/extracted (gcred.dat) and export backups (PIONEER/TuneOx/backup-*) are never read or copied. list_usb_backups lists them newest first. restore_usb (destructive) replaces the stick's PIONEER/rekordbox, USBANLZ and Artwork with the backup's, overwrites its settings and adds the backup's audio, leaving other audio; it refuses a stick holding another library (TuneOx stick ID, else volume name) unless force; an empty stick is fine. UI: a stick's right-click menu › Back up device library / Restore a backup (with a confirm saying what's replaced). Tested on fake sticks in a tempdir only."
+manual = ["Back up a real stick, restore it to a spare stick, and check a CDJ/XDJ reads it"]
 
 [[item]]
 id = "U12"

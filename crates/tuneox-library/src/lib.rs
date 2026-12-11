@@ -12,7 +12,7 @@ use tuneox_core::{
 };
 
 const SCHEMA: &str = include_str!("schema.sql");
-const SCHEMA_VERSION: i64 = 26;
+const SCHEMA_VERSION: i64 = 27;
 
 /// Upgrades from each older schema version: `MIGRATIONS[n]` takes a library
 /// from version n + 1 to n + 2. New libraries get `schema.sql` directly.
@@ -215,6 +215,18 @@ CREATE TABLE IF NOT EXISTS hot_cue_bank_cue (
          position INTEGER PRIMARY KEY,
          track_id INTEGER NOT NULL REFERENCES track (id) ON DELETE CASCADE
      );",
+    // 26 → 27: playlist colours, censor regions, imported hot cue banks.
+    "ALTER TABLE playlist ADD COLUMN color INTEGER;
+     CREATE TABLE IF NOT EXISTS censor (
+         id        INTEGER PRIMARY KEY,
+         track_id  INTEGER NOT NULL REFERENCES track (id) ON DELETE CASCADE,
+         start_us  INTEGER NOT NULL,
+         end_us    INTEGER NOT NULL,
+         reverse   INTEGER NOT NULL,
+         source_id TEXT
+     );
+     CREATE INDEX IF NOT EXISTS censor_track ON censor (track_id);
+     ALTER TABLE hot_cue_bank ADD COLUMN source_id TEXT;",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -407,7 +419,7 @@ impl Library {
                  FROM playlist p JOIN tree ON p.parent_id = tree.id
              )
              SELECT p.id, p.parent_id, p.name, p.kind, p.position,
-                    (SELECT count(*) FROM playlist_track pt WHERE pt.playlist_id = p.id)
+                    (SELECT count(*) FROM playlist_track pt WHERE pt.playlist_id = p.id), p.color
              FROM playlist p JOIN tree ON tree.id = p.id
              ORDER BY tree.sort",
         )?;
@@ -420,6 +432,7 @@ impl Library {
                     .unwrap_or(PlaylistKind::Playlist),
                 position: r.get(4)?,
                 track_count: r.get(5)?,
+                color: r.get(6)?,
             })
         })?;
         let mut lists: Vec<Playlist> = rows.collect::<rusqlite::Result<_>>()?;
@@ -1352,6 +1365,7 @@ fn mark_cues_edited(tx: &Transaction, track: TrackId) -> Result<()> {
 mod analysis;
 mod backup;
 mod banks;
+mod censors;
 mod change_sets;
 mod checks;
 mod history;
@@ -1365,6 +1379,7 @@ mod undo;
 
 pub use backup::BackupFile;
 pub use banks::{BANK_PADS, BankCue, HotCueBank};
+pub use censors::Censor;
 pub use change_sets::{ChangeSet, RowChange, StagedStep};
 pub use checks::QualityCheck;
 pub use history::{History, HistoryEntry, Played};

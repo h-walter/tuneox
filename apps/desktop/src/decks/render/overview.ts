@@ -87,6 +87,10 @@ export class OverviewView {
     const xAt = (us: number) => Math.round((us / duration) * w);
     const lw = Math.max(1, Math.round(u));
 
+    for (const c of state.censors ?? []) {
+      ctx.fillStyle = c.reverse ? UI.censorReverse : UI.censorMute;
+      ctx.fillRect(xAt(c.start_us), waveTop, Math.max(lw, xAt(c.end_us) - xAt(c.start_us)), waveHeight);
+    }
     if (state.loop) {
       ctx.fillStyle = UI.loop;
       ctx.fillRect(xAt(state.loop.start_us), waveTop, Math.max(lw, xAt(state.loop.end_us) - xAt(state.loop.start_us)), waveHeight);

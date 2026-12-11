@@ -14,8 +14,8 @@ use crate::core::Control;
 use crate::deck::FADE;
 use crate::engine::lock;
 use crate::{
-    BendDirection, Engine, EngineEvent, Error, LoadRequest, MemoryCueTarget, MixerSettingsUpdate,
-    Source, SyncMode,
+    BendDirection, CensorState, Engine, EngineEvent, Error, LoadRequest, MemoryCueTarget,
+    MixerSettingsUpdate, Source, SyncMode,
 };
 
 const RATE: u32 = 48_000;
@@ -3510,4 +3510,76 @@ fn codecs_decode_and_line_up() {
         );
     }
     assert!(failed.is_empty(), "didn't decode: {failed:?}");
+}
+
+// Censor ---------------------------------------------------------------------
+
+/// A track whose left channel is a ramp of its own time (t / 10), so the
+/// output shows where the read head is and which way it moves.
+fn ramp_deck(engine: &Engine) {
+    let seconds = 10.0;
+    let frames = (seconds * RATE as f64) as usize;
+    let mut s = Vec::with_capacity(frames * 2);
+    for i in 0..frames {
+        let v = (i as f64 / RATE as f64 / seconds) as f32;
+        s.extend([v, v]);
+    }
+    engine.load(1, samples(RATE, s, None, vec![])).unwrap();
+    engine.wait_until_loaded(1, Duration::from_secs(5)).unwrap();
+    deck_one_only(engine);
+}
+
+#[test]
+fn censor_mutes_or_reverses_a_range_and_the_track_runs_on() {
+    let engine = Engine::offline(RATE);
+    ramp_deck(&engine);
+    let censors = [
+        CensorState {
+            start_us: 1_000_000,
+            end_us: 2_000_000,
+            reverse: false,
+        },
+        CensorState {
+            start_us: 3_000_000,
+            end_us: 4_000_000,
+            reverse: true,
+        },
+    ];
+    engine.set_censors(7, &censors).unwrap();
+    assert_eq!(engine.deck(1).unwrap().censors, censors.to_vec());
+    engine.play(1).unwrap();
+    let out = left(&render(&engine, 5.0));
+    let at = |t: f64| out[(t * RATE as f64) as usize];
+    let ramp = |t: f64| (t / 10.0) as f32;
+    // Plain before, silent in the mute region, plain after.
+    assert!((at(0.5) - ramp(0.5)).abs() < 1e-3);
+    for t in [1.1, 1.5, 1.9] {
+        assert!(at(t).abs() < 1e-6, "muted at {t}: {}", at(t));
+    }
+    assert!((at(2.5) - ramp(2.5)).abs() < 1e-3);
+    // Backwards in the reverse region: 3.2 s in plays the track at 3.8 s.
+    for t in [3.2, 3.5, 3.8] {
+        assert!(
+            (at(t) - ramp(7.0 - t)).abs() < 1e-3,
+            "reversed at {t}: {} vs {}",
+            at(t),
+            ramp(7.0 - t)
+        );
+    }
+    assert!(at(3.3) > at(3.7), "falls while reversed");
+    // …and comes out where the track got to.
+    assert!((at(4.5) - ramp(4.5)).abs() < 1e-3);
+    assert_near(pos(&engine, 1), 5_000_000, 1.0, "the track ran on");
+
+    // Switched off on the deck, the track plays as it is.
+    assert!(engine.set_censor(1, false).unwrap().censor_off);
+    engine.seek(1, 1_000_000).unwrap();
+    let out = left(&render(&engine, 1.0));
+    let mid = out[(0.5 * RATE as f64) as usize];
+    assert!((mid - ramp(1.5)).abs() < 1e-3, "uncensored: {mid}");
+
+    // A new track starts with none.
+    engine.set_censor(1, true).unwrap();
+    ramp_deck(&engine);
+    assert!(engine.deck(1).unwrap().censors.is_empty());
 }

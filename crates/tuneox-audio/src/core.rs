@@ -113,6 +113,17 @@ pub(crate) enum Control {
         deck: usize,
         index: usize,
     },
+    /// Replaces a deck's censor regions. Ignored if the deck has loaded
+    /// another track since.
+    SetCensors {
+        deck: usize,
+        load_id: u64,
+        censors: [Option<crate::deck::Censor>; crate::deck::CENSORS],
+    },
+    CensorOn {
+        deck: usize,
+        on: bool,
+    },
     /// Replaces a deck's beat grid, e.g. after a grid edit. Ignored if the
     /// deck has loaded another track since.
     SetGrid {
@@ -615,6 +626,16 @@ impl Core {
                 }
             }
             Control::MemoryCueDelete { deck, index } => self.decks[deck].memory_cue_delete(index),
+            Control::SetCensors {
+                deck,
+                load_id,
+                censors,
+            } => {
+                if self.decks[deck].load_id == load_id {
+                    self.decks[deck].censors = censors;
+                }
+            }
+            Control::CensorOn { deck, on } => self.decks[deck].censor_on = on,
             Control::SetGrid {
                 deck,
                 load_id,

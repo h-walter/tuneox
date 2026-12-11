@@ -2,7 +2,7 @@
 //! loop) in some track, that a deck's pads can call up (rekordbox's Hot Cue
 //! Bank List).
 
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 use tuneox_core::TrackId;
 
 use crate::{Error, Library, Result};
@@ -117,6 +117,48 @@ impl Library {
             params![bank, slot],
         )?;
         Ok(())
+    }
+
+    /// Writes a bank list imported from rekordbox (`source_id` is its
+    /// `djmdHotCueBanklist.ID`): the one imported before is renamed and its
+    /// pads replaced, else a new one is made. Pads past P are dropped.
+    pub fn import_hot_cue_bank(
+        &self,
+        source_id: &str,
+        name: &str,
+        pads: &[BankCue],
+    ) -> Result<i64> {
+        let existing: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT id FROM hot_cue_bank WHERE source_id = ?1",
+                [source_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let id = match existing {
+            Some(id) => {
+                self.conn.execute(
+                    "UPDATE hot_cue_bank SET name = ?2 WHERE id = ?1",
+                    params![id, name],
+                )?;
+                self.conn
+                    .execute("DELETE FROM hot_cue_bank_cue WHERE bank_id = ?1", [id])?;
+                id
+            }
+            None => {
+                let id = self.create_hot_cue_bank(name)?;
+                self.conn.execute(
+                    "UPDATE hot_cue_bank SET source_id = ?2 WHERE id = ?1",
+                    params![id, source_id],
+                )?;
+                id
+            }
+        };
+        for pad in pads.iter().filter(|p| p.slot < BANK_PADS) {
+            self.set_hot_cue_bank_cue(id, Some(pad.slot), pad.clone())?;
+        }
+        Ok(id)
     }
 
     pub fn delete_hot_cue_bank(&self, bank: i64) -> Result<()> {

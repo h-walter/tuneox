@@ -117,6 +117,9 @@ export const TRACK_COLORS: Record<TrackColor, string> = {
   purple: "#9a6bf0",
 };
 
+/** rekordbox's playlist icon colours, 1–8 (the track colour order). */
+export const PLAYLIST_COLORS = Object.entries(TRACK_COLORS).map(([name, hex], i) => ({ id: i + 1, name, hex }));
+
 export type ColumnId =
   | "position"
   | "artwork"

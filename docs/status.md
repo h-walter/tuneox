@@ -65,6 +65,7 @@ _Last updated: 2026-12-11_
 - **Decks:** four decks, key lock, key shift/sync, slip, reverse, brake, loop roll, the deck INFO tab and phrase bars (D04–D09), keyboard mapping (D12), audio device selection (X02).
 - **Performance:** master meters and limiter (X05), headphone cue and output routing (X03–X04), Beat FX, Colour FX and Release FX (F01–F03), the sampler (S01), recording (Q01), automix (Y01) and MIX POINT LINK (Y02, `player_mix_point_link` and LINK on the automix strip), MIDI controllers with rekordbox's own mappings and MIDI Learn (H01–H02), stems via Demucs with per-deck mutes and Stem Cues on hot cues (S03–S04).
 - **AI:** the AI panel, change sets and backups of agent edits (AI01–AI04).
+- **2026-12-11 (P3 library batch):** playlist icon colours and playlist artwork (P04), Active Censor regions played reversed or muted on the decks (C12), rekordbox 7.3's other tables imported (M10: censor, icon colours, hot cue banks, sampler lists, Tag List, stem cues, browser menus), the Explorer (L11: `list_directory`, `preview_file`), and device library backup/restore for sticks (U11). Library schema 27.
 
 ## In progress
 
@@ -104,6 +105,8 @@ Shipping: [releasing.md](releasing.md) covers updating your installed app from t
 - Hot cues A–P (C02/M02): the engine and cue panel have 16 pads; rekordbox kinds 10–17 import as I–P, and schema 15 converts cues already imported as memory cues. Cue colours and names can be edited (C04, `set_cue_color`/`set_cue_comment`). Still open: checking I–P against a library where rekordbox set them.
 
 ## Decision log
+
+- **2026-12-11** Censoring is applied at the deck's read head, not by moving it: inside a region the output is the track mirrored about the region (reverse) or silence (mute) while the position runs on, so playback comes out of a region on time without slip bookkeeping. Explorer files are previewed without importing, but loading one onto a deck adds it first: a deck's waveform, cues and grid all come from the library.
 
 - **2026-12-09** Library connections start transactions with `BEGIN IMMEDIATE`. Under WAL, a deferred transaction on a connection that hadn't written yet failed at once with "database is locked" when another connection held the write lock, ignoring the lock wait. In the app, that meant a deck edit made while an import was running could fail, get reset off the deck, and be lost; found by checking I02 against the running app.
 - **2026-12-09** Added music is copied into one flat TuneOx folder, `~/Music/TuneOx/Collection`, and the library points at the copy, so deleting or moving the original loses nothing. Earlier tracks and rekordbox imports stay at their own paths unless consolidated (`consolidate_tracks`), which never deletes the originals; a consolidated track's path survives rekordbox re-imports (`track.path_edited`).

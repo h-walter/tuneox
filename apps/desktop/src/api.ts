@@ -55,6 +55,8 @@ export interface Playlist {
   kind: PlaylistKind;
   position: number;
   track_count: number;
+  /** Icon colour, rekordbox's palette: 1 pink … 8 purple; absent for none. */
+  color?: number;
 }
 
 /** A playlist after a change to its tracks. */
@@ -221,6 +223,20 @@ export interface UsbHistory {
 }
 
 /** A stick's tracks (ids are the stick's own, not library ids), playlists and histories. */
+/** A device library backup (`backup_usb`). */
+export interface UsbBackup {
+  path: string;
+  stick_name: string;
+  stick_id: string | null;
+  /** Seconds since 1970. */
+  created_at: number;
+  device_library: boolean;
+  onelibrary: boolean;
+  audio: boolean;
+  files: number;
+  bytes: number;
+}
+
 export interface UsbLibrary {
   name: string;
   tracks: Track[];
@@ -340,6 +356,11 @@ export const api = {
   createPlaylist: (name: string, parentId: number | null, folder: boolean) =>
     run<Playlist>("create_playlist", { name, parent_id: parentId, folder }),
   renamePlaylist: (id: number, name: string) => run<Playlist>("rename_playlist", { id, name }),
+  setPlaylistColor: (id: number, color: number | null) => run<Playlist>("set_playlist_color", { id, color }),
+  playlistArtwork: (id: number) =>
+    run<{ track_id: number | null; media_type: string | null; data_base64: string | null }>("get_playlist_artwork", {
+      id,
+    }),
   createSmartPlaylist: (name: string, parentId: number | null, rules: SmartRules) =>
     run<Playlist>("create_smart_playlist", { name, parent_id: parentId, rules }),
   updateSmartPlaylist: (id: number, rules: SmartRules) => run<Playlist>("update_smart_playlist", { id, rules }),
@@ -378,6 +399,10 @@ export const api = {
   exportRekordboxXml: (path: string) =>
     run<{ tracks: number; playlists: number; cues: number; beat_grids: number }>("export_rekordbox_xml", { path }),
   devices: () => run<{ devices: Device[] }>("list_devices").then((r) => r.devices),
+  backupUsb: (path: string) => run<UsbBackup>("backup_usb", { path }),
+  usbBackups: () => run<{ backups: UsbBackup[] }>("list_usb_backups").then((r) => r.backups),
+  restoreUsb: (backup: string, path: string, force: boolean) =>
+    run<{ files: number; bytes: number }>("restore_usb", { backup, path, force }),
   usbLibrary: (path: string) => run<UsbLibrary>("read_usb_library", { path }),
   /** Adds stick tracks to the library (audio stays on the stick); returns library ids. */
   importUsbTracks: (path: string, trackIds: number[]) =>

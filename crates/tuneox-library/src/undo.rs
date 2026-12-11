@@ -34,6 +34,7 @@ const TRACKED: &[&str] = &[
     "track_phrase",
     "stem_cue",
     "tag_list",
+    "censor",
 ];
 
 /// How many edits are kept, and at most how many bytes of them: a big

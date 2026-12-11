@@ -42,6 +42,7 @@ import {
   type View,
 } from "./components/Sidebar";
 import { TrackTable } from "./components/TrackTable";
+import { Explorer } from "./components/Explorer";
 import { TrackDetail } from "./components/TrackDetail";
 import { DualPlayer } from "./components/decks/DualPlayer";
 import { ExportDialog } from "./components/ExportDialog";
@@ -57,7 +58,7 @@ import { toast } from "./decks/toast";
 import { onUndone, pushUndo, undoLast } from "./undo";
 import { forgetThumbnail, refreshThumbnailMarks } from "./decks/thumbnails";
 import { onTracksEdited, trackData, tracksEdited } from "./decks/trackData";
-import { forgetArtwork } from "./components/Artwork";
+import { forgetArtwork, PlaylistArtwork } from "./components/Artwork";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import {
@@ -405,6 +406,14 @@ export default function App() {
         if (r && old !== undefined) pushUndo(`Renamed to "${name}"`, () => api.renamePlaylist(id, old));
       });
     },
+    setColor: async (ids, color) => {
+      const old = playlists.filter((p) => ids.includes(p.id)).map((p) => [p.id, p.color ?? null] as const);
+      for (const id of ids) if ((await attempt(api.setPlaylistColor(id, color))) === null) break;
+      await afterEdit();
+      pushUndo(color ? "Coloured playlist" : "Cleared playlist colour", async () => {
+        for (const [id, c] of old) await api.setPlaylistColor(id, c);
+      });
+    },
     move: async (ids, target) => {
       const before = playlists.filter((p) => ids.includes(p.id)).sort((x, y) => x.position - y.position);
       try {
@@ -542,6 +551,15 @@ export default function App() {
       const songs = r.home.tracks_added ? `, ${r.home.tracks_added} new songs copied to this Mac` : "";
       const skipped = r.skipped_entries ? ` · ${r.skipped_entries} entries skipped` : "";
       toast(`${name}: ${r.playlists} playlists in ${r.folders + 1} folders${songs}${skipped}`);
+    },
+    backup: async (path) => {
+      const r = await attempt(api.backupUsb(path));
+      if (r) toast(`Backed up ${r.stick_name}: ${r.files} files, ${(r.bytes / 1e6).toFixed(1)} MB`);
+    },
+    backups: () => api.usbBackups(),
+    restore: async (path, backup, force) => {
+      const r = await stickEdit(api.restoreUsb(backup.path, path, force));
+      if (r) toast(`Restored ${backup.stick_name}'s library: ${r.files} files`);
     },
   };
   const addToStick = useCallback(
@@ -1195,6 +1213,8 @@ export default function App() {
           ? "Trash"
           : view.kind === "tag_list"
             ? "Tag List"
+          : view.kind === "explorer"
+            ? "Explorer"
           : view.kind === "history"
             ? (() => {
                 const h = histories.find((x) => x.id === view.id);
@@ -1763,6 +1783,9 @@ export default function App() {
           ) : (
             <>
               <div className="view-title">
+                {view.kind === "playlist" && (
+                  <PlaylistArtwork playlistId={view.id} trackCount={base.length} />
+                )}
                 <h1>{title}</h1>
                 {view.kind === "trash" && (
                   <>
@@ -1795,6 +1818,21 @@ export default function App() {
                   </span>
                 )}
               </div>
+              {view.kind === "explorer" ? (
+                <Explorer
+                  path={view.path}
+                  onOpen={(path) => setView({ kind: "explorer", path })}
+                  onAdd={async (paths) => {
+                    const r = await attempt(api.addFiles(paths));
+                    if (!r) return [];
+                    await load();
+                    toast(`Added ${r.added.length} ${r.added.length === 1 ? "track" : "tracks"}`);
+                    if (r.added.length) analyze();
+                    return r.track_ids;
+                  }}
+                  onLoad={loadToFreeDeck}
+                />
+              ) : (
               <TrackTable
                 items={items}
                 issues={issuesFor}
@@ -1824,6 +1862,7 @@ export default function App() {
                 onRowDoubleClick={loadToFreeDeck}
                 onRowContextMenu={(_trackId, x, y) => setMenu({ x, y })}
               />
+              )}
             </>
           )}
         </main>

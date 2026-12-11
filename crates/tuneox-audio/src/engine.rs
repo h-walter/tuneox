@@ -134,6 +134,9 @@ struct DeckMeta {
     /// Colour and comment of the library cues loaded with the track, by
     /// [`HotCue::tag`] − 1. Strings stay here, off the audio thread.
     cue_meta: Vec<CueMeta>,
+    /// The censor regions on the deck, as last set.
+    censors: Vec<crate::CensorState>,
+    censor_off: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -279,6 +282,7 @@ impl Shared {
         state.slip_position_us = s.slip_position.map(us);
         state.loop_roll = s.rolling;
         state.braking = s.braking;
+        state.censor_off = meta.censor_off;
         let Some(pcm) = meta.pcm.as_ref() else {
             return state;
         };
@@ -312,6 +316,7 @@ impl Shared {
         state.last_loop = s.last_loop.map(|lp| loop_state(lp, s.last_loop_beats));
         state.loop_in_us = s.loop_in.map(us);
         state.scrubbing = s.scrubbing;
+        state.censors = meta.censors.clone();
         // Colours and comments join the cues here, off the audio thread.
         let info = |cue: &HotCue| {
             (cue.tag as usize)
@@ -916,6 +921,7 @@ impl Engine {
             meta.has_grid = grid.is_some();
             meta.beat_grid = request.beat_grid.clone();
             meta.cue_meta = cue_meta;
+            meta.censors.clear();
             (pcm, meta.load_id)
         };
 
@@ -1494,6 +1500,52 @@ impl Engine {
     pub fn set_slip(&self, deck: u8, on: bool) -> Result<DeckState> {
         let index = Self::deck_index(deck)?;
         self.send(Control::Slip { deck: index, on })?;
+        self.deck(deck)
+    }
+
+    /// Puts `censors` (rekordbox's Active Censor regions) on every deck
+    /// holding `track`, replacing what's there. Past [`crate::CENSORS`]
+    /// regions are dropped.
+    pub fn set_censors(&self, track: TrackId, censors: &[crate::CensorState]) -> Result<()> {
+        let mut sorted = censors.to_vec();
+        sorted.retain(|c| c.end_us > c.start_us);
+        sorted.sort_by_key(|c| c.start_us);
+        sorted.truncate(crate::deck::CENSORS);
+        let mut table = [None; crate::deck::CENSORS];
+        for (slot, c) in table.iter_mut().zip(&sorted) {
+            *slot = Some(crate::deck::Censor {
+                start: c.start_us as f64 / 1e6,
+                end: c.end_us as f64 / 1e6,
+                reverse: c.reverse,
+            });
+        }
+        let targets: Vec<(usize, u64)> = {
+            let mut decks = lock(&self.inner.shared.decks);
+            decks
+                .iter_mut()
+                .enumerate()
+                .filter(|(_, d)| d.track_id == Some(track))
+                .map(|(i, d)| {
+                    d.censors = sorted.clone();
+                    (i, d.load_id)
+                })
+                .collect()
+        };
+        for (deck, load_id) in targets {
+            self.send(Control::SetCensors {
+                deck,
+                load_id,
+                censors: table,
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Censoring on (the default) or off for one deck.
+    pub fn set_censor(&self, deck: u8, on: bool) -> Result<DeckState> {
+        let index = Self::deck_index(deck)?;
+        lock(&self.inner.shared.decks)[index].censor_off = !on;
+        self.send(Control::CensorOn { deck: index, on })?;
         self.deck(deck)
     }
 
