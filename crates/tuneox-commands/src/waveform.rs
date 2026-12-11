@@ -53,56 +53,59 @@ impl Command for GetWaveform {
     type Output = GetWaveformOutput;
 
     fn run(ctx: &mut Context, input: GetWaveformInput) -> Result<GetWaveformOutput> {
-        let GetWaveformInput {
-            track_id,
-            style,
-            resolution,
-        } = input;
-        let what = format!("{} {} waveform", style.as_str(), resolution.as_str());
-        let Some(dir) = ctx.library.analysis_dir(track_id)? else {
-            if let Some(waveform) = ctx
-                .library
-                .generated_waveform(track_id, style, resolution)?
-            {
-                return Ok(output(track_id, resolution, waveform));
-            }
-            return Err(match ctx.library.track(track_id)? {
-                None => Error::NotFound(format!("track {track_id}")),
-                Some(_) => Error::NotFound(format!(
-                    "track {track_id} has no analysis, so no {what} (analyze_tracks makes one)"
-                )),
-            });
-        };
-        let path = Path::new(&dir).join(format!(
-            "ANLZ0000.{}",
-            anlz::waveform_file_extension(style, resolution)
-        ));
-        let bytes = match std::fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Err(Error::NotFound(format!(
-                    "track {track_id} has no {what}: {} is missing",
-                    path.display()
-                )));
-            }
-            Err(e) => return Err(e.into()),
-        };
-        let waveform = AnlzFile::parse(bytes)
-            .and_then(|anlz| anlz.waveform(style, resolution))
-            .map_err(|e| {
-                Error::Io(std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    format!("{}: {e}", path.display()),
-                ))
-            })?
-            .ok_or_else(|| {
-                Error::NotFound(format!(
-                    "track {track_id} has no {what} in {}",
-                    path.display()
-                ))
-            })?;
-        Ok(output(track_id, resolution, waveform))
+        let waveform = load_waveform(&ctx.library, input.track_id, input.style, input.resolution)?;
+        Ok(output(input.track_id, input.resolution, waveform))
     }
+}
+
+/// A track's waveform: from its rekordbox analysis files, or TuneOx's own.
+pub(crate) fn load_waveform(
+    library: &tuneox_library::Library,
+    track_id: TrackId,
+    style: WaveformStyle,
+    resolution: WaveformResolution,
+) -> Result<Waveform> {
+    let what = format!("{} {} waveform", style.as_str(), resolution.as_str());
+    let Some(dir) = library.analysis_dir(track_id)? else {
+        if let Some(waveform) = library.generated_waveform(track_id, style, resolution)? {
+            return Ok(waveform);
+        }
+        return Err(match library.track(track_id)? {
+            None => Error::NotFound(format!("track {track_id}")),
+            Some(_) => Error::NotFound(format!(
+                "track {track_id} has no analysis, so no {what} (analyze_tracks makes one)"
+            )),
+        });
+    };
+    let path = Path::new(&dir).join(format!(
+        "ANLZ0000.{}",
+        anlz::waveform_file_extension(style, resolution)
+    ));
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(Error::NotFound(format!(
+                "track {track_id} has no {what}: {} is missing",
+                path.display()
+            )));
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let waveform = AnlzFile::parse(bytes)
+        .and_then(|anlz| anlz.waveform(style, resolution))
+        .map_err(|e| {
+            Error::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("{}: {e}", path.display()),
+            ))
+        })?
+        .ok_or_else(|| {
+            Error::NotFound(format!(
+                "track {track_id} has no {what} in {}",
+                path.display()
+            ))
+        })?;
+    Ok(waveform)
 }
 
 pub struct GetPhrases;
@@ -139,7 +142,7 @@ pub struct PhraseOut {
 
 impl Command for GetPhrases {
     const NAME: &'static str = "get_phrases";
-    const DESCRIPTION: &'static str = "A track's phrases (Intro, Up, Down, Chorus, Verse, Bridge, Outro) from rekordbox's phrase analysis, by beat on the beat grid; empty when the track has none (TuneOx's own analysis doesn't find phrases).";
+    const DESCRIPTION: &'static str = "A track's phrases (Intro, Up, Down, Chorus, Verse, Bridge, Outro) from rekordbox's phrase analysis, by beat on the beat grid; empty when the track has none (or TuneOx's own phrase analysis, see detect_phrases).";
     const EFFECT: Effect = Effect::Read;
     type Input = GetPhrasesInput;
     type Output = GetPhrasesOutput;
