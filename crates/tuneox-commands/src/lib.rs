@@ -77,7 +77,10 @@ pub use artwork::{
     SetArtworkInput, SetArtworkOutput,
 };
 pub use audio_device::{ListAudioDevices, OutputRoutingOutput, SetAudioDevice, SetOutputRouting};
-pub use automix::{AutomixSet, AutomixSetInput, AutomixStart, AutomixStartInput, AutomixStop};
+pub use automix::{
+    AutomixSet, AutomixSetInput, AutomixStart, AutomixStartInput, AutomixStop, MixPointLink,
+    MixPointLinkInput,
+};
 pub use backup::{BackupLibrary, RestoreLibrary};
 pub use change_sets::{
     ApplyChangeSet, ApplyChangeSetInput, ApplyChangeSetOutput, ChangeSetIdInput, ChangeSetOutput,
@@ -146,9 +149,10 @@ pub use import_rekordbox::{
 };
 pub use library::{
     GetBeatGrid, GetBeatGridInput, GetBeatGridOutput, GetPlaylist, GetPlaylistInput,
-    GetPlaylistOutput, GetTrack, GetTrackInput, GetTrackOutput, GridSummary, LibrarySummary,
-    LibrarySummaryOutput, ListPlaylists, ListPlaylistsOutput, ListTracks, ListTracksInput,
-    ListTracksOutput, NoInput, SearchTracks, SearchTracksInput, SearchTracksOutput,
+    GetPlaylistOutput, GetTagList, GetTrack, GetTrackInput, GetTrackOutput, GridSummary,
+    LibrarySummary, LibrarySummaryOutput, ListPlaylists, ListPlaylistsOutput, ListTracks,
+    ListTracksInput, ListTracksOutput, NoInput, SearchTracks, SearchTracksInput,
+    SearchTracksOutput, SetTagList, SetTagListInput,
 };
 pub use midi::{ListMidiDevices, LoadControllerMapping, MidiLearn};
 pub use missing::{AutoRelocate, ListMissingFiles, RelocateTracks};
@@ -182,10 +186,13 @@ pub use sampler::{
     SamplerSetInput, SamplerStatus,
 };
 pub use saves::{Save, SaveFailure, Saver};
-pub use stems::{DeckStemSet, SeparateStems, StemsStatus};
+pub use stems::{DeckStemSet, SeparateStems, SetStemCue, SetStemCueInput, StemCue, StemsStatus};
 pub use stick_cues::{ImportUsbCues, ImportUsbCuesOutput};
 pub use stick_home::{Home, ImportUsbChanges, ImportUsbLibrary, ImportUsbLibraryOutput};
-pub use suggest::{SuggestTracks, SuggestTracksInput};
+pub use suggest::{
+    CueSuggestion, SuggestCues, SuggestCuesInput, SuggestCuesOutput, SuggestTracks,
+    SuggestTracksInput,
+};
 pub use trash::{
     CountOutput, EmptyTrash, EmptyTrashInput, ListTrash, ListTrashOutput, RemoveTracks,
     RestoreFromTrash, TrackIdsInput, TrashedTrack,
@@ -544,6 +551,11 @@ registry![
     SamplerStatus,
     AutomixStart,
     AutomixStop,
+    MixPointLink,
+    SuggestCues,
+    GetTagList,
+    SetTagList,
+    SetStemCue,
     AutomixSet,
     ListMidiDevices,
     LoadControllerMapping,

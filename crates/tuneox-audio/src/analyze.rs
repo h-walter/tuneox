@@ -38,6 +38,37 @@ pub fn analyze_file(path: &Path) -> Result<Analysis, String> {
     Ok(analyze(frames, pcm.sample_rate() as f64))
 }
 
+/// Decodes `path` and gives the bass level (RMS below 150 Hz, dB) of each
+/// span between consecutive `bounds_us`: where the kick and bass come and go.
+pub fn bass_levels(path: &Path, bounds_us: &[i64]) -> Result<Vec<f32>, String> {
+    let pcm = TrackPcm::default();
+    crate::decode::decode(path, &pcm, None)?;
+    let n = pcm.decoded_frames();
+    let rate = pcm.sample_rate() as f64;
+    let mut low = [Biquad::lowpass(rate, 150.0), Biquad::lowpass(rate, 150.0)];
+    let mut sums = vec![(0f64, 0u64); bounds_us.len().saturating_sub(1)];
+    let mut span = 0;
+    for i in 0..n as i64 {
+        let (l, r) = pcm.frame(i, n);
+        let y = run(&mut low, (l + r) * 0.5) as f64;
+        let t = i as f64 * 1e6 / rate;
+        while span < sums.len() && t >= bounds_us[span + 1] as f64 {
+            span += 1;
+        }
+        if span == sums.len() {
+            break;
+        }
+        if t >= bounds_us[span] as f64 {
+            sums[span].0 += y * y;
+            sums[span].1 += 1;
+        }
+    }
+    Ok(sums
+        .iter()
+        .map(|&(sum, count)| (10.0 * (sum / count.max(1) as f64 + 1e-10).log10()) as f32)
+        .collect())
+}
+
 /// Analyses stereo frames in −1…1 at `rate` Hz.
 pub fn analyze(frames: impl Iterator<Item = (f32, f32)>, rate: f64) -> Analysis {
     let mut loudness = Loudness::new(rate);

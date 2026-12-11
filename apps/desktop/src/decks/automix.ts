@@ -1,6 +1,7 @@
 // Automix's state, shared by its strip and the playlist menu.
 
 import { run } from "../api";
+import { store } from "./store";
 import { toast } from "./toast";
 
 export interface AutomixState {
@@ -12,6 +13,8 @@ export interface AutomixState {
   fading: boolean;
   /** Track ids still to come after the one waiting. */
   queued: (number | null)[];
+  /** The armed MIX POINT LINK. */
+  link?: { from_deck: number; out_us: number; to_deck: number; in_us: number; sync: boolean } | null;
 }
 
 let state: AutomixState = { on: false, fade_secs: 8, sync: true, deck: 1, fading: false, queued: [] };
@@ -36,4 +39,18 @@ export const automixStore = {
   start: (playlistId: number) => call("automix_start", { playlist_id: playlistId, fade_secs: state.fade_secs, sync: state.sync }),
   stop: () => call("automix_stop"),
   set: (input: { fade_secs?: number; sync?: boolean }) => call("automix_set", input),
+  /** MIX POINT LINK: the playing deck's next memory cue is the mix-out
+   * point; the other deck comes in from where it's cued. */
+  link() {
+    if (state.link) return call("player_mix_point_link", { clear: true });
+    const [a, b] = [store.view(1).state, store.view(2).state];
+    const [from, to] = b.playing && !a.playing ? [b, a] : [a, b];
+    const fromDeck = from === a ? 1 : 2;
+    const out = from.memory_cues.map((c) => c.start_us).find((us) => us > from.position_us);
+    if (out == null || to.track_id == null) {
+      toast(new Error("For MIX POINT LINK, cue the next track where it should come in, and put a memory cue at the mix-out point on the other deck"));
+      return Promise.resolve();
+    }
+    return call("player_mix_point_link", { from_deck: fromDeck, out_us: out, to_deck: 3 - fromDeck, in_us: to.position_us, sync: state.sync });
+  },
 };

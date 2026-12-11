@@ -16,10 +16,10 @@ export function AutomixStrip() {
     automixStore.refresh();
   }, []);
   useEffect(() => {
-    if (!state.on) return;
+    if (!state.on && !state.link) return;
     const timer = setInterval(automixStore.refresh, 1000);
     return () => clearInterval(timer);
-  }, [state.on]);
+  }, [state.on, state.link]);
   return (
     <div className="automix" title="Automix: right-click a playlist and choose Automix">
       <span className={`strip-label${state.on ? " on" : ""}`}>
@@ -38,6 +38,17 @@ export function AutomixStrip() {
       </select>
       <DeckButton active={state.sync} title="Beat-sync each track to the one before" onClick={() => automixStore.set({ sync: !state.sync })}>
         SYNC
+      </DeckButton>
+      <DeckButton
+        active={!!state.link}
+        title={
+          state.link
+            ? `MIX POINT LINK armed: deck ${state.link.to_deck} comes in when deck ${state.link.from_deck} reaches its mix-out point (click to cancel)`
+            : "MIX POINT LINK: the other deck comes in from where it's cued when this one reaches its next memory cue"
+        }
+        onClick={automixStore.link}
+      >
+        LINK
       </DeckButton>
       {state.on && (
         <DeckButton title="Stop automix (the decks keep playing)" onClick={automixStore.stop}>

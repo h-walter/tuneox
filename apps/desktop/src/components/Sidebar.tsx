@@ -10,6 +10,8 @@ export type View =
   | { kind: "playlist"; id: number }
   /** Tracks removed from the collection. */
   | { kind: "trash" }
+  /** Tracks put aside for the set (rekordbox's Tag List). */
+  | { kind: "tag_list" }
   /** A play history session brought home from a stick. */
   | { kind: "history"; id: number }
   /** The collection tracks with a My Tag. */
@@ -495,6 +497,17 @@ export function Sidebar({
       </div>
       {/* Always in the same place, however long the tree gets. */}
       <div className="sidebar-pinned">
+        <button
+          className={`tree-item${view.kind === "tag_list" ? " selected" : ""}`}
+          data-track-drop="tag_list"
+          title="Tag List: tracks put aside for the set. Drop tracks here, or right-click › Add to Tag List."
+          onClick={() => onSelect({ kind: "tag_list" })}
+        >
+          <span className="tree-icon" aria-hidden>
+            ☰
+          </span>
+          <span className="tree-name">Tag List</span>
+        </button>
         <button
           className={`tree-item trash${view.kind === "trash" ? " selected" : ""}`}
           data-track-drop="trash"
