@@ -102,7 +102,7 @@ export function TrackDetail({
           ))}
       </dl>
 
-      {rowOf && <RelatedTracks trackId={track.id} rowOf={rowOf} />}
+      {rowOf && <RelatedTracks trackId={track.id} rowOf={rowOf} version={version} />}
 
       <section>
         <h3>Beat grid</h3>

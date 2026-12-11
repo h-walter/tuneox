@@ -153,3 +153,16 @@ export function forgetThumbnail(trackId: number): void {
   for (const style of STYLES) resolved.delete(`${trackId}|${style}`);
   for (const source of SOURCES) queue.want(`${trackId}|${source}`)();
 }
+
+/** Reads cue markers again (the library changed): `ids`, or every track a
+ *  row shows; markers of other tracks are dropped. */
+export async function refreshThumbnailMarks(ids?: number[]): Promise<void> {
+  const shown = ids ?? [...listeners.keys()];
+  const fresh = await Promise.all(shown.map((id) => api.track(id).then((d) => previewMarks(d.cues), () => null)));
+  if (!ids) marks.clear();
+  shown.forEach((id, i) => {
+    const now = fresh[i];
+    if (now) marks.set(id, now);
+    notify(id);
+  });
+}

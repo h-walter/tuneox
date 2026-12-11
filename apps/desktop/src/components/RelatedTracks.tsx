@@ -28,7 +28,16 @@ const RULES: [RelatedRule["field"], string][] = [
   ["my_tag", "Shares a My Tag"],
 ];
 
-export function RelatedTracks({ trackId, rowOf }: { trackId: number; rowOf: (id: number) => TrackRow | undefined }) {
+export function RelatedTracks({
+  trackId,
+  rowOf,
+  version,
+}: {
+  trackId: number;
+  rowOf: (id: number) => TrackRow | undefined;
+  /** Bumped when the track's tags change. */
+  version?: number;
+}) {
   const [setName, setSetName] = useState(() => localStorage.getItem(PICKED));
   const [sets, setSets] = useState<RelatedRuleSet[]>([]);
   const [used, setUsed] = useState<RelatedRuleSet | null>(null);
@@ -51,7 +60,7 @@ export function RelatedTracks({ trackId, rowOf }: { trackId: number; rowOf: (id:
     return () => {
       current = false;
     };
-  }, [trackId, setName, sets.length]);
+  }, [trackId, setName, sets.length, version]);
 
   const pick = (name: string) => {
     localStorage.setItem(PICKED, name);

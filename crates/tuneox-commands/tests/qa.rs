@@ -326,7 +326,7 @@ fn the_cli_drives_the_app_serving_the_library() {
 #[ignore = "needs TUNEOX_QA_LIBRARY"]
 fn background_analysis_throughput() {
     let Some(path) = qa_library() else { return };
-    let analyzer = tuneox_commands::Analyzer::start(&path).unwrap();
+    let analyzer = tuneox_commands::Analyzer::start(&path, None).unwrap();
     let mut ctx =
         Context::new(Library::open(&path).unwrap(), Some(path.clone())).with_analyzer(analyzer);
     let tracks = local_tracks(&ctx.library);

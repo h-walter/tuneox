@@ -14,10 +14,14 @@ const CACHED = 400;
 // An agent may have set artwork (or undone it): fetch again.
 const shown = new Set<() => void>();
 onLibraryChanged((command) => {
-  if (ISSUE_COMMANDS.has(command)) return;
+  if (!ISSUE_COMMANDS.has(command)) forgetArtwork();
+});
+
+/** Fetches every image again, e.g. after artwork was set or undone. */
+export function forgetArtwork(): void {
   cache.clear();
   shown.forEach((refresh) => refresh());
-});
+}
 
 function artwork(trackId: number) {
   let url = cache.get(trackId);

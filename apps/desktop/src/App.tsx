@@ -55,8 +55,9 @@ import { Splitter } from "./components/Splitter";
 import { ContextMenu, Dialog, Toasts, type MenuItem } from "./components/decks/Overlays";
 import { toast } from "./decks/toast";
 import { onUndone, pushUndo, undoLast } from "./undo";
-import { forgetThumbnail } from "./decks/thumbnails";
-import { trackData } from "./decks/trackData";
+import { forgetThumbnail, refreshThumbnailMarks } from "./decks/thumbnails";
+import { onTracksEdited, trackData, tracksEdited } from "./decks/trackData";
+import { forgetArtwork } from "./components/Artwork";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import {
@@ -171,8 +172,35 @@ export default function App() {
   const [myTags, setMyTags] = useState<MyTag[]>([]);
   const refreshMyTags = useCallback(async () => setMyTags(await api.listMyTags()), []);
 
+  const [detailVersion, setDetailVersion] = useState(0);
+  // A track's library data changed (cues, grid, tags): read it again
+  // wherever it shows.
+  useEffect(
+    () =>
+      onTracksEdited(async (ids) => {
+        ids.forEach((id) => trackData.refresh(id));
+        refreshThumbnailMarks(ids);
+        setDetailVersion((v) => v + 1);
+        const fresh = await Promise.all(ids.map((id) => api.track(id).catch(() => null)));
+        setTracks((current) => {
+          const next = new Map(current);
+          for (const d of fresh) if (d && next.has(d.track.id)) next.set(d.track.id, toRow(d.track));
+          return next;
+        });
+      }),
+    [],
+  );
+  // Set once pollAnalysis exists, for the outside-edit listener above it.
+  const pollRef = useRef(() => {});
   const load = useCallback(async () => {
     setLoading({ loaded: 0, total: 0 });
+    // Anything may have changed: the decks, thumbnails, artwork, the detail
+    // pane and the open view read it again too.
+    trackData.refreshAll();
+    refreshThumbnailMarks();
+    forgetArtwork();
+    setDetailVersion((v) => v + 1);
+    setView((v) => ({ ...v }));
     try {
       setPlaylists(await api.playlists());
       refreshTrash();
@@ -247,6 +275,7 @@ export default function App() {
         loadIssues().catch(() => {});
         return;
       }
+      if (command === "analyze_tracks") pollRef.current();
       clearTimeout(timer);
       timer = setTimeout(async () => {
         load();
@@ -812,6 +841,8 @@ export default function App() {
     setPlaylists(await api.playlists());
     if (openPlaylist !== null) setPlaylistIds(await api.playlistTrackIds(openPlaylist));
     await refreshTrash();
+    refreshMyTags(); // their counts are of tracks in the collection
+    refreshDupes();
     setSelectedKeys(new Set());
   };
   // The Tag List: edited from the track menu or by dropping tracks on it.
@@ -852,7 +883,6 @@ export default function App() {
 
   // Editing tags of the selected tracks.
   const [editing, setEditing] = useState<TrackRow[] | null>(null);
-  const [detailVersion, setDetailVersion] = useState(0);
   const saveEdits = async (rows: TrackRow[], changes: TrackChanges) => {
     setEditing(null);
     const { analysis_locked, ...tags } = changes;
@@ -868,7 +898,7 @@ export default function App() {
         for (const d of fresh) next.set(d.track.id, toRow(d.track));
         return next;
       });
-      setDetailVersion((v) => v + 1);
+      tracksEdited(ids);
       return;
     }
     setTracks((current) => {
@@ -879,7 +909,7 @@ export default function App() {
       }
       return next;
     });
-    setDetailVersion((v) => v + 1);
+    tracksEdited(ids);
   };
   const selectedRows = () => {
     const ids = new Set(base.filter((item) => selectedKeys.has(itemKey(item))).map((item) => item.row.id));
@@ -942,6 +972,7 @@ export default function App() {
       polling.current = false;
     }
   }, []);
+  pollRef.current = pollAnalysis;
   const analyze = useCallback(
     async (ids?: number[]) => {
       const r = await api.analyzeTracks(ids).catch(() => ({ count: 0 }));
@@ -1372,10 +1403,7 @@ export default function App() {
             added += r?.added ?? 0;
           }
           toast(added ? `Added ${added} memory cue${added > 1 ? "s" : ""} at phrase changes, drops and breaks` : "No new cues to suggest");
-          if (added) {
-            chosen.forEach((id) => trackData.forget(id));
-            setDetailVersion((v) => v + 1);
-          }
+          if (added) tracksEdited(chosen);
         },
       });
     if (!onDevice)

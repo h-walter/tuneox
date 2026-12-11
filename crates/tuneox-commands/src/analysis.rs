@@ -90,8 +90,9 @@ pub struct Analyzer {
 }
 
 impl Analyzer {
-    /// Starts workers (half the CPU cores) on the library at `path`.
-    pub fn start(path: &Path) -> Result<Self> {
+    /// Starts workers (half the CPU cores) on the library at `path`. With
+    /// `engine`, a deck holding a track shows its new analysis at once.
+    pub fn start(path: &Path, engine: Option<tuneox_audio::Engine>) -> Result<Self> {
         let shared: Shared = Arc::default();
         let workers = std::thread::available_parallelism()
             .map_or(2, |n| n.get() / 2)
@@ -100,9 +101,10 @@ impl Analyzer {
             let mut library = Library::open(path)?;
             library.set_lock_wait(std::time::Duration::from_secs(10))?;
             let shared = shared.clone();
+            let engine = engine.clone();
             std::thread::Builder::new()
                 .name("tuneox-analyze".into())
-                .spawn(move || work(&library, &shared))?;
+                .spawn(move || work(&library, &shared, engine.as_ref()))?;
         }
         Ok(Self { shared })
     }
@@ -112,7 +114,7 @@ impl Analyzer {
     }
 }
 
-fn work(library: &Library, shared: &Shared) {
+fn work(library: &Library, shared: &Shared, engine: Option<&tuneox_audio::Engine>) {
     let (state, wake) = &**shared;
     loop {
         let (id, redo_grid) = {
@@ -125,7 +127,12 @@ fn work(library: &Library, shared: &Shared) {
                 s = wake.wait(s).unwrap_or_else(|e| e.into_inner());
             }
         };
+        let loaded = engine.filter(|e| !e.decks_with(id).is_empty());
+        let before = loaded.and_then(|_| crate::decks::deck_view(library, id).ok());
         let ok = analyze_one(library, id, redo_grid);
+        if let (Some(engine), Some(before)) = (loaded, before) {
+            crate::decks::push_deck_views(engine, library, &[(id, before)]);
+        }
         let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
         s.running -= 1;
         if ok {
@@ -578,11 +585,16 @@ mod tests {
             "a loud sine gets turned down a little: {gain}"
         );
 
-        // With an analyzer: queued, then finished in the background.
+        // With an analyzer: queued, then finished in the background, and a
+        // deck already holding the track takes its new auto gain.
+        let engine = tuneox_audio::Engine::offline(48_000);
         let mut ctx = Context::new(Library::open(&db).unwrap(), Some(db.clone()))
-            .with_analyzer(Analyzer::start(&db).unwrap());
+            .with_engine(engine.clone())
+            .with_analyzer(Analyzer::start(&db, Some(engine.clone())).unwrap());
         ctx.music_folder = Some(dir.path().join("Music"));
         run(&mut ctx, "add_files", json!({ "paths": [b] }));
+        run(&mut ctx, "deck_load", json!({ "deck": 1, "track_id": 2 }));
+        assert_eq!(engine.mixer().channels[0].auto_gain_db, 0.0);
         assert_eq!(run(&mut ctx, "analyze_tracks", json!({}))["count"], 1);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
         let status = loop {
@@ -593,6 +605,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
         };
         assert_eq!(status["finished"], json!([2]), "{status}");
+        assert!(engine.mixer().channels[0].auto_gain_db < 0.0);
         assert_eq!(
             run(
                 &mut ctx,

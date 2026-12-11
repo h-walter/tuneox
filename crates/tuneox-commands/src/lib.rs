@@ -448,7 +448,17 @@ fn run_typed<C: Command>(ctx: &mut Context, input: Value) -> Result<Value> {
     } else {
         None
     };
+    // What the decks show from the library, to update after the edit.
+    let decks_before = match ctx.running_engine() {
+        Some(engine) if C::EFFECT != Effect::Read && !C::PLAYER => {
+            Some(decks::deck_views(engine, &ctx.library))
+        }
+        _ => None,
+    };
     let output = C::run(ctx, input);
+    if let (Some(before), Some(engine)) = (&decks_before, ctx.running_engine()) {
+        decks::push_deck_views(engine, &ctx.library, before);
+    }
     if let Some(recording) = recording {
         // A command that failed part way still keeps what it changed undoable.
         ctx.library.finish(recording, C::NAME)?;

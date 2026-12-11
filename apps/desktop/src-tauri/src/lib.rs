@@ -148,7 +148,7 @@ fn open_contexts() -> Result<Contexts, String> {
     }
     // Deck edits save in the background so a deck never waits on SQLite;
     // a failed save resets the decks and tells the window.
-    let saver = Saver::start(&path, engine, |failure| {
+    let saver = Saver::start(&path, engine.clone(), |failure| {
         eprintln!(
             "couldn't save {} on track {}: {}",
             failure.what, failure.track_id, failure.error
@@ -160,8 +160,13 @@ fn open_contexts() -> Result<Contexts, String> {
     .map_err(|e| e.to_string())?;
     player = player.with_saver(saver);
     // TuneOx's own analysis runs on background threads, off the command lock.
-    library = library.with_analyzer(Analyzer::start(&path).map_err(|e| e.to_string())?);
-    let background = Context::new(open()?, Some(path.clone()));
+    library =
+        library.with_analyzer(Analyzer::start(&path, engine.clone()).map_err(|e| e.to_string())?);
+    let mut background = Context::new(open()?, Some(path.clone()));
+    if let Some(engine) = &engine {
+        // Not for deck commands: so a stick's cue edits show on the decks.
+        background = background.with_engine(engine.clone());
+    }
     let catalog = tuneox_commands::catalog();
     let names = |keep: fn(&tuneox_commands::CommandInfo) -> bool| {
         Arc::new(catalog.iter().filter(|c| keep(c)).map(|c| c.name).collect())

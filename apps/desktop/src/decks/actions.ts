@@ -10,7 +10,7 @@ import { FINE_JUMP_US, LOOP_SIZES, TAP_RESET_MS, jumpBeats, tapBpm } from "./gri
 import { settings, ZOOM_SPANS, DEFAULT_ZOOM, type QuantizeValue, type SyncPhase } from "./settings";
 import { store } from "./store";
 import { toast } from "./toast";
-import { trackData } from "./trackData";
+import { trackData, tracksEdited } from "./trackData";
 import { pushUndo } from "../undo";
 import { deckLetter, shownDecks, type AutoCue, type BendDirection, type ButtonAction, type DeckId, type DeckState, type MixerState } from "./types";
 
@@ -480,10 +480,15 @@ export function copyCues(from: number, to: number[]): void {
     .copyCues(from, to)
     .then((r) => {
       refreshDecks();
+      const ids = r.tracks.map((t) => t.track_id);
+      tracksEdited(ids);
       const n = r.tracks.length;
       toast(`Cues pasted onto ${n} track${n === 1 ? "" : "s"}`);
       pushUndo("Cues pasted", () =>
-        Promise.all(r.tracks.map((t) => commands.setCues(t.track_id, t.previous))).then(refreshDecks),
+        Promise.all(r.tracks.map((t) => commands.setCues(t.track_id, t.previous))).then(() => {
+          refreshDecks();
+          tracksEdited(ids);
+        }),
       );
     })
     .catch(toast);
@@ -498,10 +503,12 @@ async function gridEdit(label: string, edit: Promise<GridEdit>): Promise<void> {
     const r = await edit;
     trackData.setGrid(r.track_id, r.beats);
     refreshDecks();
+    tracksEdited([r.track_id]); // the row's BPM and the detail pane
     pushUndo(label, async () => {
       await commands.setBeatGrid(r.track_id, r.previous);
       trackData.setGrid(r.track_id, r.previous);
       refreshDecks();
+      tracksEdited([r.track_id]);
     });
   } catch (e) {
     toast(e);
