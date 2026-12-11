@@ -6,6 +6,9 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { run } from "../api";
 import type { SaveFailure } from "./errors";
 import type {
+  BeatFx,
+  ColorFx,
+  FxChannel,
   Beat,
   BendDirection,
   AutoCue,
@@ -34,6 +37,12 @@ export interface MixerInput {
   auto_gain_db?: number;
   crossfader?: number;
   master_volume?: number;
+  color_fx?: ColorFx;
+  color?: number;
+  cue?: boolean;
+  cue_mix?: number;
+  phones_level?: number;
+  booth_level?: number;
 }
 
 const deck = (name: string) => (d: DeckId) => run<DeckState>(name, { deck: d });
@@ -57,6 +66,12 @@ export interface GridEdit {
 }
 
 export const commands = {
+  fxSet: (input: BeatFxInput) => run<MixerState>("fx_set", input),
+  fxEnable: (on: boolean) => run<MixerState>("fx_enable", { on }),
+  recordStart: () => run<Recording>("record_start", {}),
+  recordStop: () => run<Recording>("record_stop"),
+  recordStatus: () => run<Recording | null>("record_status"),
+  fxRelease: (deck: DeckId, fx: "vinyl_brake" | "backspin" | "echo_out") => run<DeckState>("fx_release", { deck, fx }),
   load: (d: DeckId, trackId: number) => run<DeckState>("deck_load", { deck: d, track_id: trackId }),
   play: deck("deck_play"),
   pause: deck("deck_pause"),
@@ -137,6 +152,33 @@ export function onDeckEvent(handler: (event: DeckEvent) => void): Promise<Unlist
 
 export function onMixerEvent(handler: (mixer: MixerState) => void): Promise<UnlistenFn> {
   return listen<MixerState>("tuneox://mixer", (event) => handler(event.payload));
+}
+
+/** Peak meters (linear, 1 = full scale) and the master limiter's gain reduction in dB. */
+export interface Levels {
+  channels: [number, number];
+  master: [number, number];
+  limiter_db: number;
+}
+
+/** A recording of the master, finished or going. */
+export interface Recording {
+  path: string;
+  seconds: number;
+  dropped_frames: number;
+  error: string | null;
+}
+
+/** Beat FX settings to change; left out, a setting stays. */
+export interface BeatFxInput {
+  fx?: BeatFx;
+  beats?: number;
+  level?: number;
+  channel?: FxChannel;
+}
+
+export function onLevelsEvent(handler: (levels: Levels) => void): Promise<UnlistenFn> {
+  return listen<Levels>("tuneox://levels", (event) => handler(event.payload));
 }
 
 export function onSaveFailed(handler: (failure: SaveFailure) => void): Promise<UnlistenFn> {

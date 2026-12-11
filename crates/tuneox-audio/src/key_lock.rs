@@ -9,7 +9,6 @@
 use signalsmith_stretch::Stretch;
 
 use crate::deck::{Loop, read};
-use crate::pcm::TrackPcm;
 
 /// Rates outside this range play without key lock (pitch follows tempo).
 pub(crate) const MIN_RATE: f64 = 0.25;
@@ -89,7 +88,7 @@ impl KeyLock {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn render(
         &mut self,
-        pcm: &TrackPcm,
+        pcm: &impl crate::deck::Frames,
         readable: usize,
         done: bool,
         pos: f64,
@@ -134,7 +133,14 @@ impl KeyLock {
         true
     }
 
-    fn prime(&mut self, pcm: &TrackPcm, readable: usize, feed: f64, rate: f64, device_rate: f64) {
+    fn prime(
+        &mut self,
+        pcm: &impl crate::deck::Frames,
+        readable: usize,
+        feed: f64,
+        rate: f64,
+        device_rate: f64,
+    ) {
         let sample_rate = pcm.sample_rate() as f64;
         let frames = self.preroll.len() / 2;
         for k in 0..frames {

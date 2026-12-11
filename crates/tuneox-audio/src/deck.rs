@@ -15,6 +15,7 @@
 
 use std::sync::Arc;
 
+use crate::fx::ReleaseFx;
 use crate::grid::Grid;
 use crate::key_lock::{self, KeyLock};
 use crate::pcm::TrackPcm;
@@ -36,6 +37,17 @@ pub const MAX_LOOP_BEATS: f64 = 512.0;
 /// Effective tempo limits.
 pub const MIN_BPM: f64 = 40.0;
 pub const MAX_BPM: f64 = 499.0;
+/// A backspin's starting speed, backwards.
+const BACKSPIN_SPEED: f64 = 3.0;
+
+/// A Release FX in progress.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Release {
+    pub kind: ReleaseFx,
+    pub left: u32,
+    pub total: u32,
+}
+
 /// Speed change while a pitch bend button is held. rekordbox nudges through
 /// its jog-ring speed (`setJogRingSpeed(±0.1)`), whose percent is unknown;
 /// 4 % is a clearly audible but controllable nudge.
@@ -239,6 +251,10 @@ pub(crate) struct LoadedTrack {
 pub(crate) struct Deck {
     pub load_id: u64,
     pub pcm: Option<Arc<TrackPcm>>,
+    /// The track's stems, once separated and attached.
+    pub stems: Option<Arc<Stems>>,
+    /// Vocals, drums, bass, other: 0 mutes, 1 is as separated.
+    pub stem_gains: [f32; 4],
     pub grid: Option<Box<Grid>>,
 
     pub pos: f64,
@@ -271,6 +287,8 @@ pub(crate) struct Deck {
     /// Quantize resolution in beats (rekordbox EXPORT's "Quantize Beat
     /// Value": 1/8, 1/4, 1/2 or 1), the same on all decks.
     pub quantize_beats: f64,
+    /// A Release FX playing out.
+    pub release: Option<Release>,
     /// −1 while bending back, +1 forward.
     pub bend: i8,
     /// Tempo factor without sync's phase correction or a pitch bend.
@@ -308,6 +326,8 @@ impl Default for Deck {
         Self {
             load_id: 0,
             pcm: None,
+            stems: None,
+            stem_gains: [1.0; 4],
             grid: None,
             pos: 0.0,
             play_latched: false,
@@ -329,6 +349,7 @@ impl Default for Deck {
             quantize: true,
             quantize_beats: 1.0,
             bend: 0,
+            release: None,
             nominal_rate: 1.0,
             rate: 1.0,
             key_lock: false,
@@ -397,6 +418,7 @@ impl Deck {
     /// the caller can free it off the audio thread.
     pub fn load(&mut self, track: LoadedTrack) -> (Option<Arc<TrackPcm>>, Option<Box<Grid>>) {
         let old = (self.pcm.take(), self.grid.take());
+        self.stem_gains = [1.0; 4];
         self.load_id = track.load_id;
         self.pcm = Some(track.pcm);
         self.grid = track.grid;
@@ -416,6 +438,7 @@ impl Deck {
         self.scrub = None;
         self.stalled = false;
         self.bend = 0;
+        self.release = None;
         // The old track's audio is about to be freed: cut it rather than fade.
         self.tail = None;
         self.audible = false;
@@ -1062,12 +1085,45 @@ impl Deck {
         }
     }
 
-    /// The pitch bend's speed factor right now.
+    /// The pitch bend's (and a release's) speed factor right now.
     pub fn bend_factor(&self) -> f64 {
-        if self.moving() {
-            1.0 + self.bend as f64 * PITCH_BEND
-        } else {
-            1.0
+        if !self.moving() {
+            return 1.0;
+        }
+        let release = match self.release {
+            Some(r) => {
+                let t = r.left as f64 / r.total as f64;
+                match r.kind {
+                    ReleaseFx::VinylBrake => t,
+                    ReleaseFx::Backspin => -BACKSPIN_SPEED * t * t,
+                    ReleaseFx::EchoOut => 1.0,
+                }
+            }
+            None => 1.0,
+        };
+        (1.0 + self.bend as f64 * PITCH_BEND) * release
+    }
+
+    /// Starts a Release FX lasting `frames`; the deck pauses at its end.
+    pub fn start_release(&mut self, kind: ReleaseFx, frames: u32) {
+        if self.moving() && self.scrub.is_none() {
+            let frames = frames.max(1);
+            self.release = Some(Release {
+                kind,
+                left: frames,
+                total: frames,
+            });
+        }
+    }
+
+    /// Counts a release down; pauses the deck where it ends.
+    pub fn tick_release(&mut self, frames: u32) {
+        if let Some(r) = &mut self.release {
+            r.left = r.left.saturating_sub(frames);
+            if r.left == 0 || !self.moving() || self.pos <= 0.0 {
+                self.release = None;
+                self.pause();
+            }
         }
     }
 
@@ -1179,14 +1235,26 @@ impl Deck {
             shadow.pos =
                 (shadow.pos + self.rate * left.len() as f64 / device_rate).min(pcm.duration_secs());
         }
-        let ended = self.render_track(&pcm, left, right, device_rate);
+        // With every stem at 1 the deck plays the track itself.
+        let stems = self.stems.take();
+        let ended = match &stems {
+            Some(stems) if self.stem_gains != [1.0; 4] && stems[0].sample_rate() != 0 => {
+                let mix = StemMix {
+                    stems,
+                    gains: self.stem_gains,
+                };
+                self.render_track(&mix, left, right, device_rate)
+            }
+            _ => self.render_track(&*pcm, left, right, device_rate),
+        };
+        self.stems = stems;
         self.pcm = Some(pcm);
         ended
     }
 
     fn render_track(
         &mut self,
-        pcm: &TrackPcm,
+        pcm: &impl Frames,
         left: &mut [f32],
         right: &mut [f32],
         device_rate: f64,
@@ -1296,7 +1364,8 @@ impl Deck {
                     self.audible = true;
                     self.last_step = step;
                     let before = self.pos;
-                    self.pos += step;
+                    // A backspin stops at the start.
+                    self.pos = (self.pos + step).max(0.0);
                     if let Some(lp) = self.active_loop
                         && before < lp.end - WRAP_EPSILON
                         && self.pos >= lp.end - WRAP_EPSILON
@@ -1350,7 +1419,7 @@ impl Deck {
     #[inline]
     fn render_scrub_sample(
         &mut self,
-        pcm: &TrackPcm,
+        pcm: &impl Frames,
         readable: usize,
         end: f64,
         device_rate: f64,
@@ -1408,9 +1477,75 @@ impl Deck {
     }
 }
 
+/// Audio a deck reads: a track, or its stems mixed at the deck's levels.
+pub(crate) trait Frames {
+    fn frame(&self, index: i64, readable: usize) -> (f32, f32);
+    fn sample_rate(&self) -> u32;
+    fn decoded_frames(&self) -> usize;
+    fn is_done(&self) -> bool;
+}
+
+impl Frames for TrackPcm {
+    #[inline]
+    fn frame(&self, index: i64, readable: usize) -> (f32, f32) {
+        TrackPcm::frame(self, index, readable)
+    }
+    fn sample_rate(&self) -> u32 {
+        TrackPcm::sample_rate(self)
+    }
+    fn decoded_frames(&self) -> usize {
+        TrackPcm::decoded_frames(self)
+    }
+    fn is_done(&self) -> bool {
+        TrackPcm::is_done(self)
+    }
+}
+
+/// A track's separated stems: vocals, drums, bass, other.
+pub type Stems = [Arc<TrackPcm>; 4];
+
+/// Stems summed at per-stem levels.
+pub(crate) struct StemMix<'a> {
+    pub stems: &'a Stems,
+    pub gains: [f32; 4],
+}
+
+impl Frames for StemMix<'_> {
+    #[inline]
+    fn frame(&self, index: i64, readable: usize) -> (f32, f32) {
+        let (mut l, mut r) = (0.0, 0.0);
+        for (stem, gain) in self.stems.iter().zip(self.gains) {
+            if gain > 0.0 {
+                let (a, b) = stem.frame(index, readable);
+                l += a * gain;
+                r += b * gain;
+            }
+        }
+        (l, r)
+    }
+    fn sample_rate(&self) -> u32 {
+        self.stems[0].sample_rate()
+    }
+    fn decoded_frames(&self) -> usize {
+        self.stems
+            .iter()
+            .map(|s| s.decoded_frames())
+            .min()
+            .unwrap_or(0)
+    }
+    fn is_done(&self) -> bool {
+        self.stems.iter().all(|s| s.is_done())
+    }
+}
+
 /// The track at `t` seconds, cubic-interpolated.
 #[inline]
-pub(crate) fn read(pcm: &TrackPcm, sample_rate: f64, readable: usize, t: f64) -> (f32, f32) {
+pub(crate) fn read(
+    pcm: &(impl Frames + ?Sized),
+    sample_rate: f64,
+    readable: usize,
+    t: f64,
+) -> (f32, f32) {
     let x = t * sample_rate;
     let base = x.floor();
     let frac = (x - base) as f32;

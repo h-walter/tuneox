@@ -127,7 +127,7 @@ pub(crate) fn track_gain_db(
 }
 
 /// A library track and its audio file.
-fn track_file(ctx: &Context, id: TrackId) -> Result<(TrackInfo, PathBuf)> {
+pub(crate) fn track_file(ctx: &Context, id: TrackId) -> Result<(TrackInfo, PathBuf)> {
     let track = ctx
         .library
         .track(id)?
@@ -155,21 +155,26 @@ impl Command for DeckLoad {
         let id = input.track_id;
         // Cues set a moment ago may still be on their way to the library.
         ctx.flush_saves();
-        let (info, path) = track_file(ctx, id)?;
-        let request = LoadRequest {
-            track_id: Some(id),
-            source: Source::File(path),
-            beat_grid: ctx.library.beat_grid(id)?,
-            cues: ctx.library.cues(id)?,
-            bpm: info.bpm,
-            duration_secs: info.duration_secs,
-            auto_gain_db: match input.auto_gain_db {
-                Some(db) => Some(db),
-                None => track_gain_db(&ctx.library, id, &info)?,
-            },
-        };
+        let mut request = load_request(ctx, id)?;
+        if input.auto_gain_db.is_some() {
+            request.auto_gain_db = input.auto_gain_db;
+        }
         Ok(ctx.engine()?.load(deck, request)?)
     }
+}
+
+/// A library track with its grid, cues and auto gain, ready for a deck.
+pub(crate) fn load_request(ctx: &Context, id: TrackId) -> Result<LoadRequest> {
+    let (info, path) = track_file(ctx, id)?;
+    Ok(LoadRequest {
+        track_id: Some(id),
+        source: Source::File(path),
+        beat_grid: ctx.library.beat_grid(id)?,
+        cues: ctx.library.cues(id)?,
+        bpm: info.bpm,
+        duration_secs: info.duration_secs,
+        auto_gain_db: track_gain_db(&ctx.library, id, &info)?,
+    })
 }
 
 deck_command!(
@@ -913,15 +918,32 @@ pub struct MixerSetInput {
     pub kill_high: Option<bool>,
     /// Auto gain in dB (rekordbox's A-GAIN), −24 to +24.
     pub auto_gain_db: Option<f32>,
+    /// Sound Colour FX (filter, space, dub_echo, noise, crush), as fx_set_color.
+    #[serde(default)]
+    pub color_fx: Option<tuneox_audio::ColorFx>,
+    /// Colour knob, −1…1 (0 = off), as fx_set_color.
+    #[serde(default)]
+    pub color: Option<f32>,
     /// −1 = deck 1 only, 0 = both, 1 = deck 2 only.
     pub crossfader: Option<f32>,
     /// 0–1.
     pub master_volume: Option<f32>,
+    /// The channel's headphone CUE, as mixer_set_cue.
+    #[serde(default)]
+    pub cue: Option<bool>,
+    /// Headphones' cue/master mix: 0 = cue only, 1 = master only.
+    #[serde(default)]
+    pub cue_mix: Option<f32>,
+    /// Headphone and booth levels, 0–1.
+    #[serde(default)]
+    pub phones_level: Option<f32>,
+    #[serde(default)]
+    pub booth_level: Option<f32>,
 }
 
 impl Command for MixerSet {
     const NAME: &'static str = "mixer_set";
-    const DESCRIPTION: &'static str = "Changes any of: a channel's (`deck` 1–4) low/mid/high kills (`kill_low`/`kill_mid`/`kill_high`, independent of the EQ), auto gain (`auto_gain_db`), fader (`volume`, 0–1) and 3-band EQ (`eq_low`/`eq_mid`/`eq_high` in dB, −80 kills, up to +6); the crossfader (−1 = the A side, decks 1 and 3 … 1 = the B side, decks 2 and 4); the master volume (0–1). Settings left out don't change; values are clamped to their ranges. Like rekordbox, an `auto_gain_db` change is saved as the loaded track's auto gain in the library, so the track loads with it next time. rekordbox's DUAL PLAYER has only the kills, auto gain and crossfader.";
+    const DESCRIPTION: &'static str = "Changes any of: a channel's (`deck` 1–4) low/mid/high kills (`kill_low`/`kill_mid`/`kill_high`, independent of the EQ), auto gain (`auto_gain_db`), fader (`volume`, 0–1) and 3-band EQ (`eq_low`/`eq_mid`/`eq_high` in dB, −80 kills, up to +6); the crossfader (−1 = the A side, decks 1 and 3 … 1 = the B side, decks 2 and 4); the master volume (0–1); a channel's headphone `cue`, the headphones' `cue_mix` (0 = cue … 1 = master) and `phones_level`, and the `booth_level` (0–1). Settings left out don't change; values are clamped to their ranges. Like rekordbox, an `auto_gain_db` change is saved as the loaded track's auto gain in the library, so the track loads with it next time. rekordbox's DUAL PLAYER has only the kills, auto gain and crossfader.";
     // An auto gain change on a loaded deck saves the trim to the library.
     const EFFECT: Effect = Effect::Edit;
     const PLAYER: bool = true;
@@ -940,8 +962,15 @@ impl Command for MixerSet {
             kill_mid: input.kill_mid,
             kill_high: input.kill_high,
             auto_gain_db: input.auto_gain_db,
+            color_fx: input.color_fx,
+            color: input.color,
             crossfader: input.crossfader,
             master_volume: input.master_volume,
+            cue: input.cue,
+            cue_mix: input.cue_mix,
+            phones_level: input.phones_level,
+            booth_level: input.booth_level,
+            beat_fx: Default::default(),
         };
         let engine = ctx.engine()?.clone();
         let mixer = engine.set_mixer(update)?;
@@ -956,6 +985,165 @@ impl Command for MixerSet {
             })?;
         }
         Ok(mixer)
+    }
+}
+
+pub struct FxSetColor;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FxSetColorInput {
+    /// The channel, 1 or 2.
+    pub deck: u8,
+    /// filter, space, dub_echo, noise or crush.
+    #[serde(default)]
+    pub fx: Option<tuneox_audio::ColorFx>,
+    /// The colour knob, −1…1: 0 is off; filter is a low-pass to the left and a
+    /// high-pass to the right; the others go darker left and brighter right.
+    #[serde(default)]
+    pub knob: Option<f32>,
+}
+
+impl Command for FxSetColor {
+    const NAME: &'static str = "fx_set_color";
+    const DESCRIPTION: &'static str = "Sets a channel's Sound Colour FX (filter, space, dub_echo, noise, crush) and/or its knob (−1…1, 0 = off), as a DJM mixer's COLOR knob. The dub echo follows the deck's tempo (¾ beat). Left out, a setting doesn't change.";
+    const EFFECT: Effect = Effect::Playback;
+    const PLAYER: bool = true;
+    type Input = FxSetColorInput;
+    type Output = MixerState;
+
+    fn run(ctx: &mut Context, input: FxSetColorInput) -> Result<MixerState> {
+        let deck = check_deck(input.deck)?;
+        Ok(ctx.engine()?.set_mixer(MixerSettingsUpdate {
+            deck: Some(deck),
+            color_fx: input.fx,
+            color: input.knob,
+            ..Default::default()
+        })?)
+    }
+}
+
+pub struct FxSet;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FxSetInput {
+    /// delay, echo, reverb, flanger, phaser, filter, roll or trans.
+    #[serde(default)]
+    pub fx: Option<tuneox_audio::BeatFx>,
+    /// Effect time in beats of the channel's tempo, 1/16 to 16 (e.g. 0.25, 0.5, 0.75, 1, 2, 4).
+    #[serde(default)]
+    pub beats: Option<f32>,
+    /// Level/depth, 0–1.
+    #[serde(default)]
+    pub level: Option<f32>,
+    /// "1", "2" or "master".
+    #[serde(default)]
+    pub channel: Option<tuneox_audio::FxChannel>,
+}
+
+impl Command for FxSet {
+    const NAME: &'static str = "fx_set";
+    const DESCRIPTION: &'static str = "Sets the Beat FX: effect (delay, echo, reverb, flanger, phaser, filter, roll, trans), time in beats (1/16–16, of the assigned deck's tempo, or the sync master's on master), level/depth 0–1 and channel (\"1\", \"2\" or \"master\"). Left out, a setting doesn't change. fx_enable turns it on and off.";
+    const EFFECT: Effect = Effect::Playback;
+    const PLAYER: bool = true;
+    type Input = FxSetInput;
+    type Output = MixerState;
+
+    fn run(ctx: &mut Context, input: FxSetInput) -> Result<MixerState> {
+        Ok(ctx.engine()?.set_mixer(MixerSettingsUpdate {
+            beat_fx: tuneox_audio::BeatFxUpdate {
+                fx: input.fx,
+                beats: input.beats,
+                level: input.level,
+                channel: input.channel,
+                on: None,
+            },
+            ..Default::default()
+        })?)
+    }
+}
+
+pub struct FxEnable;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FxEnableInput {
+    pub on: bool,
+}
+
+impl Command for FxEnable {
+    const NAME: &'static str = "fx_enable";
+    const DESCRIPTION: &'static str = "Turns the Beat FX on or off (its effect, beats, level and channel are set with fx_set). Roll captures from the moment it's turned on.";
+    const EFFECT: Effect = Effect::Playback;
+    const PLAYER: bool = true;
+    type Input = FxEnableInput;
+    type Output = MixerState;
+
+    fn run(ctx: &mut Context, input: FxEnableInput) -> Result<MixerState> {
+        Ok(ctx.engine()?.set_mixer(MixerSettingsUpdate {
+            beat_fx: tuneox_audio::BeatFxUpdate {
+                on: Some(input.on),
+                ..Default::default()
+            },
+            ..Default::default()
+        })?)
+    }
+}
+
+pub struct FxRelease;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FxReleaseInput {
+    /// 1 or 2.
+    pub deck: u8,
+    /// vinyl_brake, backspin or echo_out.
+    pub fx: tuneox_audio::ReleaseFx,
+    /// How long it takes to stop, in beats (¼–16); default 1.
+    #[serde(default)]
+    pub beats: Option<f64>,
+}
+
+impl Command for FxRelease {
+    const NAME: &'static str = "fx_release";
+    const DESCRIPTION: &'static str = "Release FX on a playing deck, ending with it paused: vinyl_brake (slows to a stop), backspin (spins back, slowing to a stop) or echo_out (echoes on, the deck stops after `beats`, the echoes ring on for 8 beats). `beats` (default 1) is the time to stop at the deck's tempo.";
+    const EFFECT: Effect = Effect::Playback;
+    const PLAYER: bool = true;
+    type Input = FxReleaseInput;
+    type Output = DeckState;
+
+    fn run(ctx: &mut Context, input: FxReleaseInput) -> Result<DeckState> {
+        Ok(ctx
+            .engine()?
+            .release(input.deck, input.fx, input.beats.unwrap_or(1.0))?)
+    }
+}
+
+pub struct MixerSetCue;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MixerSetCueInput {
+    /// 1 or 2.
+    pub deck: u8,
+    pub on: bool,
+}
+
+impl Command for MixerSetCue {
+    const NAME: &'static str = "mixer_set_cue";
+    const DESCRIPTION: &'static str = "A channel's headphone CUE button: a cued channel is heard in the headphones before its fader, mixed with the master by mixer_set's cue_mix. Headphones need their own output or split mode (set_output_routing).";
+    const EFFECT: Effect = Effect::Playback;
+    const PLAYER: bool = true;
+    type Input = MixerSetCueInput;
+    type Output = MixerState;
+
+    fn run(ctx: &mut Context, input: MixerSetCueInput) -> Result<MixerState> {
+        Ok(ctx.engine()?.set_mixer(MixerSettingsUpdate {
+            deck: Some(input.deck),
+            cue: Some(input.on),
+            ..Default::default()
+        })?)
     }
 }
 
@@ -2403,6 +2591,243 @@ mod tests {
     }
 
     #[test]
+    fn sampler_slots_fill_from_playlists_and_come_back_at_launch() {
+        let mut f = fixture();
+        let (track, no_grid) = (f.track, f.no_grid);
+        let ctx = &mut f.ctx;
+        let state = run(ctx, "sampler_load", json!({ "slot": 3, "track_id": track }));
+        assert_eq!(state["slots"][0]["slot"], 3);
+        assert_eq!(state["slots"][0]["bpm"], 120.0);
+        run(
+            ctx,
+            "sampler_set",
+            json!({ "slot": 3, "mode": "loop", "gain": 0.5, "sync": true, "volume": 0.6 }),
+        );
+        let state = run(ctx, "sampler_play", json!({ "slot": 3, "action": "play" }));
+        assert_eq!(state["slots"][0]["playing"], true);
+        render(&f.engine, 0.1);
+        let ctx = &mut f.ctx;
+        run(ctx, "sampler_play", json!({ "slot": 3, "action": "stop" }));
+
+        // A sampler playlist fills slots 9 and 10.
+        let list = run(ctx, "create_playlist", json!({ "name": "Samples" }));
+        let id = list["id"].as_i64().unwrap();
+        run(
+            ctx,
+            "add_to_playlist",
+            json!({ "id": id, "track_ids": [no_grid, track] }),
+        );
+        let state = run(ctx, "sampler_load", json!({ "slot": 9, "playlist_id": id }));
+        let slots: Vec<_> = state["slots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| (s["slot"].clone(), s["track_id"].clone()))
+            .collect();
+        assert_eq!(
+            slots,
+            [
+                (json!(3), json!(track)),
+                (json!(9), json!(no_grid)),
+                (json!(10), json!(track))
+            ]
+        );
+        run(ctx, "sampler_load", json!({ "slot": 10 }));
+
+        // The next launch loads them again, settings and all.
+        let engine = Engine::offline(RATE);
+        let next = Context::new(
+            Library::open(&f.library_path).unwrap(),
+            Some(f.library_path.clone()),
+        );
+        crate::sampler::restore(&next, &engine);
+        let state = engine.sampler();
+        assert_eq!(state.volume, 0.6);
+        assert_eq!(
+            state.slots.iter().map(|s| s.slot).collect::<Vec<_>>(),
+            [3, 9]
+        );
+        let three = &state.slots[0].settings;
+        assert_eq!(
+            (three.mode, three.gain, three.sync),
+            (tuneox_audio::SamplerMode::Loop, 0.5, true)
+        );
+    }
+
+    #[test]
+    fn automix_plays_a_playlist_on_the_decks() {
+        let mut f = fixture();
+        let (track, no_grid) = (f.track, f.no_grid);
+        let ctx = &mut f.ctx;
+        let list = run(ctx, "create_playlist", json!({ "name": "Set" }));
+        let id = list["id"].as_i64().unwrap();
+        run(
+            ctx,
+            "add_to_playlist",
+            json!({ "id": id, "track_ids": [track, no_grid] }),
+        );
+        let state = run(
+            ctx,
+            "automix_start",
+            json!({ "playlist_id": id, "fade_secs": 2 }),
+        );
+        assert_eq!(state["on"], true);
+        assert_eq!(state["fade_secs"], 2.0);
+        // The files decode in the background; automix starts deck 1 once it can.
+        for _ in 0..200 {
+            render(&f.engine, 0.02);
+            if f.engine.deck(1).unwrap().playing {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let ctx = &mut f.ctx;
+        let status = run(ctx, "player_status", json!({}));
+        assert_eq!(status["decks"][0]["track_id"], track);
+        assert_eq!(status["decks"][0]["playing"], true);
+        assert_eq!(
+            status["decks"][1]["track_id"], no_grid,
+            "the next track waits"
+        );
+        let state = run(ctx, "automix_set", json!({ "sync": false }));
+        assert_eq!(state["sync"], false);
+        let state = run(ctx, "automix_stop", json!({}));
+        assert_eq!(state["on"], false);
+    }
+
+    #[test]
+    fn midi_controls_drive_the_decks_and_mixer() {
+        use crate::midi::{MidiHost, parse_rekordbox_csv};
+        let mut f = fixture();
+        let track = f.track;
+        let ctx = &mut f.ctx;
+        run(ctx, "deck_load", json!({ "deck": 1, "track_id": track }));
+        f.engine
+            .wait_until_loaded(1, Duration::from_secs(10))
+            .unwrap();
+        let ctx = &mut f.ctx;
+        let status = run(ctx, "player_status", json!({}));
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let log = sent.clone();
+        let host = MidiHost::offline(move |name, input| {
+            log.lock().unwrap().push((name.to_string(), input));
+            None
+        });
+        host.set_mapping(
+            parse_rekordbox_csv(
+                "PlayPause,PlayPause,Button,900B,0,1,,,900B,0,1,,,,\n\
+                 Sync,Sync,Button,9058,0,1,,,9058,0,1,,,,\n\
+                 TempoSlider,TempoSlider,KnobSliderHiRes,B000,0,1,,,,,,,,,\n\
+                 ChannelFader,ChannelFader,KnobSliderHiRes,B013,0,1,,,,,,,,,\n\
+                 EQLow,EQLow,KnobSliderHiRes,B00F,0,1,,,,,,,,,\n\
+                 PAD3_HotCue,PAD3_PadMode1,Pad,9002,7,9,,,9002,7,9,,,,\n\
+                 PAD4_BeatLoop,PAD4_PadMode4,Pad,9063,7,9,,,9063,7,9,,,,\n\
+                 HeadphoneCue,HeadphoneCue,Button,9054,0,1,,,9054,0,1,,,,\n\
+                 JogPitchBend,JogPitchBend,JogRotate,B021,0,1,,,,,,,,,\n",
+            ),
+            status,
+        );
+        for message in [
+            [0x90, 0x0B, 0x7F],
+            [0x90, 0x58, 0x7F],
+            [0xB0, 0x00, 0x60],
+            [0xB0, 0x13, 0x40],
+            [0xB0, 0x0F, 0x00],
+            [0x97, 0x02, 0x7F],
+            [0x97, 0x02, 0x00],
+            [0x97, 0x63, 0x7F],
+            [0x90, 0x54, 0x7F],
+            [0xB0, 0x21, 0x3E],
+        ] {
+            host.handle(&message);
+        }
+        let sent = sent.lock().unwrap().clone();
+        assert_eq!(sent.len(), 10, "{sent:?}");
+        // Every command a control makes is one the player runs.
+        let ctx = &mut f.ctx;
+        for (name, input) in sent {
+            run(ctx, &name, input);
+        }
+        let status = run(ctx, "player_status", json!({}));
+        let deck = &status["decks"][0];
+        assert_eq!(deck["playing"], true);
+        assert!(deck["tempo_percent"].as_f64().unwrap() > 0.0);
+        let slots: Vec<_> = deck["hot_cues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["slot"].as_u64())
+            .collect();
+        assert!(slots.contains(&Some(2)), "PAD3 set hot cue C: {slots:?}");
+        assert_eq!(deck["loop"]["beats"], 2.0);
+        assert_eq!(deck["pitch_bend"], "back");
+        let ch = &status["mixer"]["channels"][0];
+        assert_eq!(ch["cue"], true);
+        assert!((ch["volume"].as_f64().unwrap() - 0.504).abs() < 0.01);
+        assert!(ch["eq_low"].as_f64().unwrap() < -60.0);
+    }
+
+    #[test]
+    fn stems_are_separated_cached_and_played_at_their_levels() {
+        let mut f = fixture();
+        let track = f.track;
+        // Stands in for Demucs: each stem is a copy of the track.
+        let script = f.library_path.with_file_name("fake-demucs");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\nwhile [ $# -gt 1 ]; do [ \"$1\" = -o ] && out=$2; shift; done\n\
+             mkdir -p \"$out/htdemucs\"\nfor s in vocals drums bass other; do cp \"$1\" \"$out/htdemucs/$s.wav\"; done\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        *crate::stems::SEPARATOR.lock().unwrap() = Some(script);
+        let ctx = &mut f.ctx;
+        let err = run_json(ctx, "deck_stem_set", json!({ "deck": 1, "vocals": 0 }))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("empty"), "{err}");
+        let out = run(ctx, "separate_stems", json!({ "track_ids": [track] }));
+        assert!(
+            ["separating", "done"].contains(&out[0]["state"].as_str().unwrap()),
+            "{out}"
+        );
+        let mut state = out[0]["state"].clone();
+        for _ in 0..500 {
+            state = run(ctx, "stems_status", json!({ "track_ids": [track] }))[0]["state"].clone();
+            if state != "separating" {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(state, "done");
+        let folder = f
+            .library_path
+            .with_file_name("Stems")
+            .join(track.to_string());
+        assert!(folder.join("vocals.wav").is_file() && folder.join("other.wav").is_file());
+        run(ctx, "deck_load", json!({ "deck": 1, "track_id": track }));
+        f.engine
+            .wait_until_loaded(1, Duration::from_secs(10))
+            .unwrap();
+        let ctx = &mut f.ctx;
+        let deck = run(
+            ctx,
+            "deck_stem_set",
+            json!({ "deck": 1, "vocals": 0, "bass": 0.5 }),
+        );
+        render(&f.engine, 0.05);
+        let deck_now = f.engine.deck(1).unwrap();
+        assert_eq!(deck_now.stems, Some([0.0, 1.0, 0.5, 1.0]), "{deck}");
+        let ctx = &mut f.ctx;
+        let deck = run(ctx, "deck_stem_set", json!({ "deck": 1, "drums": 0 }));
+        assert_eq!(deck["stems"], json!([0.0, 0.0, 0.5, 1.0]));
+        // Cached: asking again doesn't redo it.
+        let again = run(ctx, "separate_stems", json!({ "track_ids": [track] }));
+        assert_eq!(again[0]["state"], "done");
+    }
+
+    #[test]
     fn deck_commands_are_playback_commands() {
         let catalog = catalog();
         let effect = |name: &str| catalog.iter().find(|c| c.name == name).unwrap().effect;
@@ -2418,9 +2843,11 @@ mod tests {
         }
         // Every deck, mixer, preview and player command runs on the player.
         for info in &catalog {
-            let player = ["deck_", "mixer_", "player_", "preview_"]
-                .iter()
-                .any(|prefix| info.name.starts_with(prefix));
+            let player = [
+                "deck_", "mixer_", "player_", "preview_", "fx_", "record_", "sampler_", "automix_",
+            ]
+            .iter()
+            .any(|prefix| info.name.starts_with(prefix));
             assert_eq!(info.player, player, "{}", info.name);
         }
         for name in [

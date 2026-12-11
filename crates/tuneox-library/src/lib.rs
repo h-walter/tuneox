@@ -12,7 +12,7 @@ use tuneox_core::{
 };
 
 const SCHEMA: &str = include_str!("schema.sql");
-const SCHEMA_VERSION: i64 = 24;
+const SCHEMA_VERSION: i64 = 25;
 
 /// Upgrades from each older schema version: `MIGRATIONS[n]` takes a library
 /// from version n + 1 to n + 2. New libraries get `schema.sql` directly.
@@ -192,6 +192,15 @@ CREATE TABLE IF NOT EXISTS hot_cue_bank_cue (
     PRIMARY KEY (bank_id, slot)
 );
 ",
+    // 24 → 25: audio embeddings for similar tracks.
+    "CREATE TABLE IF NOT EXISTS track_embedding (
+         track_id INTEGER PRIMARY KEY REFERENCES track (id) ON DELETE CASCADE,
+         vector   BLOB NOT NULL
+     );
+     CREATE TABLE IF NOT EXISTS track_phrase (
+         track_id INTEGER PRIMARY KEY REFERENCES track (id) ON DELETE CASCADE,
+         phrases  TEXT NOT NULL
+     );",
 ];
 
 #[derive(Debug, thiserror::Error)]

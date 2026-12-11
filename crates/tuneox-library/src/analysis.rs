@@ -61,6 +61,60 @@ impl Library {
     /// detected tempo becomes its beat grid unless it has one, and its BPM
     /// unless its tags were edited in TuneOx; a detected key (with its
     /// confidence) becomes its key the same way.
+    /// Stores a track's audio embedding.
+    pub fn save_embedding(&self, track: TrackId, embedding: &[f32]) -> Result<()> {
+        let bytes: Vec<u8> = embedding.iter().flat_map(|v| v.to_le_bytes()).collect();
+        self.conn.execute(
+            "INSERT OR REPLACE INTO track_embedding (track_id, vector) VALUES (?1, ?2)",
+            params![track, bytes],
+        )?;
+        Ok(())
+    }
+
+    /// A track's phrases as edited in TuneOx (JSON), if they were.
+    pub fn phrases(&self, track: TrackId) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT phrases FROM track_phrase WHERE track_id = ?1",
+                [track],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Stores edited phrases (JSON), or with `None` goes back to rekordbox's.
+    pub fn set_phrases(&self, track: TrackId, phrases: Option<&str>) -> Result<()> {
+        match phrases {
+            Some(p) => self.conn.execute(
+                "INSERT OR REPLACE INTO track_phrase (track_id, phrases) VALUES (?1, ?2)",
+                params![track, p],
+            )?,
+            None => self
+                .conn
+                .execute("DELETE FROM track_phrase WHERE track_id = ?1", [track])?,
+        };
+        Ok(())
+    }
+
+    /// Every track's audio embedding.
+    pub fn embeddings(&self) -> Result<Vec<(TrackId, Vec<f32>)>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT track_id, vector FROM track_embedding")?;
+        let rows = stmt.query_map([], |r| {
+            let bytes: Vec<u8> = r.get(1)?;
+            let values = bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| f32::from_le_bytes(*b))
+                .collect();
+            Ok((r.get(0)?, values))
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn save_analysis(
         &self,

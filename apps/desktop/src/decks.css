@@ -560,6 +560,31 @@
   align-self: stretch;
 }
 
+.master .phones {
+  display: flex;
+  gap: 4px;
+  justify-content: center;
+}
+
+.beat-fx {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 4px;
+  border-bottom: 1px solid var(--d-line);
+}
+
+.beat-fx select,
+.color-fx {
+  width: 52px;
+  font-size: 9px;
+  background: #111;
+  color: #ccc;
+  border: 1px solid var(--d-line);
+}
+
 .master {
   display: flex;
   flex-direction: column;
@@ -568,6 +593,44 @@
   padding: 6px 8px;
   border-top: 1px solid var(--d-line);
   border-bottom: 1px solid var(--d-line);
+}
+
+.meter {
+  position: relative;
+  align-self: stretch;
+  width: 5px;
+  background: linear-gradient(to top, #3c3 0%, #3c3 70%, #ec3 85%, #e33 100%);
+  border-radius: 1px;
+  overflow: hidden;
+}
+
+/* Covers the unlit part of the meter, from the top. */
+.meter-mask {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  background: #111;
+}
+
+.meter.hot {
+  box-shadow: 0 0 0 1px #e33;
+}
+
+.master-meters {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 28px;
+}
+
+.master-meters .limit {
+  font-size: 9px;
+  color: var(--d-dim, #666);
+}
+
+.master-meters .limit.on {
+  color: #e33;
 }
 
 /* Deck header: info row, overview, function row */
@@ -1432,6 +1495,70 @@ body.dragging-track * {
   font: inherit;
   font-weight: 600;
   cursor: pointer;
+}
+
+.sampler {
+  border-top: 1px solid var(--d-line);
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sampler-head,
+.sampler-slot {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sampler-pads {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 3px;
+}
+
+.sampler .pad {
+  height: 26px;
+  font-size: 9px;
+  overflow: hidden;
+  white-space: nowrap;
+  background: #1a1a1a;
+  color: #777;
+  border: 1px solid var(--d-line);
+  border-radius: 3px;
+}
+
+.sampler .pad.loaded {
+  color: #ddd;
+  background: #26303a;
+}
+
+.sampler .pad.playing {
+  background: #2f7fd0;
+  color: #fff;
+}
+
+.sampler .pad.selected {
+  outline: 1px solid #aaa;
+}
+
+.automix {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-top: 1px solid var(--d-line);
+}
+
+.automix .strip-label.on {
+  color: #4fa3ff;
+}
+
+.mix-extras .stems {
+  display: flex;
+  gap: 2px;
+  align-items: center;
 }
 
 /* BANK tab: list picker and actions above the pads. */

@@ -71,6 +71,8 @@ export interface DeckState {
   master_tempo: boolean;
   /** Key shift in semitones, −12…12. */
   key_shift: number;
+  /** Stem levels (vocals, drums, bass, other) once the track's stems are attached. */
+  stems: [number, number, number, number] | null;
   /** SLIP: reverse, scratching, pausing and beat loops leave the track running underneath. */
   slip: boolean;
   /** REV: playing backwards. */
@@ -132,6 +134,9 @@ export interface DeckEvent extends DeckState {
   sent_at_ms: number;
 }
 
+/** A channel's Sound Colour FX. */
+export type ColorFx = "filter" | "space" | "dub_echo" | "noise" | "crush";
+
 export interface ChannelState {
   deck: DeckId;
   volume: number;
@@ -142,9 +147,32 @@ export interface ChannelState {
   kill_mid: boolean;
   kill_high: boolean;
   auto_gain_db: number;
+  color_fx: ColorFx;
+  /** The colour knob, −1…1; 0 is off. */
+  color: number;
+  /** Heard in the headphones. */
+  cue: boolean;
+}
+
+export type BeatFx = "delay" | "echo" | "reverb" | "flanger" | "phaser" | "filter" | "roll" | "trans";
+export type FxChannel = "1" | "2" | "master";
+
+export interface BeatFxState {
+  fx: BeatFx;
+  /** 1/16 … 16 beats. */
+  beats: number;
+  /** Level/depth 0–1. */
+  level: number;
+  on: boolean;
+  channel: FxChannel;
 }
 
 export interface MixerState {
+  beat_fx: BeatFxState;
+  /** Headphones: 0 = cue only, 1 = master only. */
+  cue_mix: number;
+  phones_level: number;
+  booth_level: number;
   /** Decks 1–4. */
   channels: ChannelState[];
   /** −1 = the A side only (decks 1 and 3) … 1 = the B side only (2 and 4). */
@@ -230,6 +258,7 @@ export function emptyDeck(deck: DeckId): DeckState {
     quantize: true,
     master_tempo: false,
     key_shift: 0,
+    stems: null,
     slip: false,
     reverse: false,
     slip_position_us: null,
@@ -258,8 +287,19 @@ export function emptyMixer(): MixerState {
     kill_mid: false,
     kill_high: false,
     auto_gain_db: 0,
+    color_fx: "filter",
+    color: 0,
+    cue: false,
   });
-  return { channels: DECKS.map(channel), crossfader: 0, master_volume: 1 };
+  return {
+    channels: DECKS.map(channel),
+    crossfader: 0,
+    master_volume: 1,
+    beat_fx: { fx: "delay", beats: 1, level: 0.5, on: false, channel: "master" },
+    cue_mix: 0,
+    phones_level: 0.8,
+    booth_level: 0.8,
+  };
 }
 
 export const deckLetter = (deck: DeckId) => "ABCD"[deck - 1];

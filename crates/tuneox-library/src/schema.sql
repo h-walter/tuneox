@@ -138,6 +138,19 @@ CREATE TABLE analysis (
     key_confidence     REAL
 );
 
+-- TuneOx's audio embedding per track (little-endian f32s), for Track
+-- Suggestion; also for tracks with rekordbox analysis.
+CREATE TABLE IF NOT EXISTS track_embedding (
+    track_id INTEGER PRIMARY KEY REFERENCES track (id) ON DELETE CASCADE,
+    vector   BLOB NOT NULL
+);
+
+-- Phrases edited in TuneOx (JSON), used instead of rekordbox's.
+CREATE TABLE IF NOT EXISTS track_phrase (
+    track_id INTEGER PRIMARY KEY REFERENCES track (id) ON DELETE CASCADE,
+    phrases  TEXT NOT NULL
+);
+
 -- Play history: sessions players recorded on sticks (history.rs).
 CREATE TABLE history (
     id          INTEGER PRIMARY KEY,

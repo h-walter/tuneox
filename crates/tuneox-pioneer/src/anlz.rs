@@ -311,7 +311,8 @@ pub struct Phrase {
     pub fill: bool,
 }
 
-fn phrase_label(mood: PhraseMood, kind: u16) -> &'static str {
+/// rekordbox's name for a phrase kind in a mood.
+pub fn phrase_label(mood: PhraseMood, kind: u16) -> &'static str {
     match (mood, kind) {
         (_, 1) => "Intro",
         (PhraseMood::High, 2) => "Up",

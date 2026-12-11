@@ -29,6 +29,17 @@ fn analyze_one(library: &Library, id: TrackId, redo_grid: bool) -> bool {
         return false;
     };
     let analysis = analyze_file(Path::new(&track.info.path));
+    // rekordbox's analysis (or a locked one) stays; only the embedding is added.
+    let keep = track.info.analysis_locked || library.analysis_dir(id).ok().flatten().is_some();
+    if keep {
+        return match &analysis {
+            Ok(a) => a
+                .embedding
+                .as_ref()
+                .is_some_and(|e| library.save_embedding(id, e).is_ok()),
+            Err(_) => false,
+        };
+    }
     let result = match &analysis {
         Ok(a) => {
             let gain = a.loudness_lufs.map(|l| {
@@ -37,16 +48,22 @@ fn analyze_one(library: &Library, id: TrackId, redo_grid: bool) -> bool {
             });
             let tempo = a.tempo.as_ref().map(|t| (t.bpm, &t.grid));
             let key = a.key.map(|k| (k.key, k.confidence));
-            library.save_analysis(
-                id,
-                a.loudness_lufs,
-                gain,
-                &a.waveforms,
-                tempo,
-                key,
-                None,
-                redo_grid,
-            )
+            library
+                .save_analysis(
+                    id,
+                    a.loudness_lufs,
+                    gain,
+                    &a.waveforms,
+                    tempo,
+                    key,
+                    None,
+                    redo_grid,
+                )
+                .and_then(|()| {
+                    a.embedding
+                        .as_ref()
+                        .map_or(Ok(()), |e| library.save_embedding(id, e))
+                })
         }
         Err(e) => library.save_analysis(id, None, None, &[], None, None, Some(e), false),
     };
@@ -134,6 +151,11 @@ pub struct AnalyzeTracksInput {
     /// hand). Leave out for every collection track that has no analysis yet.
     #[serde(default)]
     pub ids: Option<Vec<TrackId>>,
+    /// Also compute audio embeddings (for suggest_tracks) for every
+    /// collection track without one, including tracks with rekordbox
+    /// analysis, whose analysis is left as it is. Decodes each track once.
+    #[serde(default)]
+    pub embeddings: bool,
 }
 
 impl Command for AnalyzeTracks {
@@ -150,7 +172,8 @@ impl Command for AnalyzeTracks {
     fn run(ctx: &mut Context, input: AnalyzeTracksInput) -> Result<CountOutput> {
         // Asked for by name (the track menu's Analyze): redo the grid too.
         let redo_grid = input.ids.is_some();
-        let ids = match input.ids {
+        let asked = input.ids.clone();
+        let mut ids = match input.ids {
             None => ctx.library.tracks_to_analyze()?,
             Some(ids) => {
                 let mut keep = Vec::new();
@@ -167,6 +190,33 @@ impl Command for AnalyzeTracks {
                 keep
             }
         };
+        if input.embeddings {
+            let have: std::collections::HashSet<TrackId> = ctx
+                .library
+                .embeddings()?
+                .into_iter()
+                .map(|(id, _)| id)
+                .collect();
+            let candidates = match asked {
+                Some(asked) => asked,
+                None => {
+                    let mut all = Vec::new();
+                    let mut offset = 0;
+                    loop {
+                        let page = ctx.library.tracks(offset, 1000)?;
+                        if page.is_empty() {
+                            break;
+                        }
+                        offset += page.len() as u32;
+                        all.extend(page.into_iter().map(|t| t.id));
+                    }
+                    all
+                }
+            };
+            ids.extend(candidates.into_iter().filter(|id| !have.contains(id)));
+            ids.sort_unstable();
+            ids.dedup();
+        }
         let count = ids.len() as u64;
         match &ctx.analyzer {
             Some(analyzer) => {
@@ -331,6 +381,80 @@ mod tests {
 
     fn run(ctx: &mut Context, name: &str, input: Value) -> Value {
         run_json(ctx, name, input).unwrap()
+    }
+
+    /// A mono 16-bit WAV of `secs` seconds from `f(t)`.
+    fn write_signal(path: &Path, secs: f64, f: impl Fn(f64, u32) -> f64) {
+        let rate = 44_100u32;
+        let data: Vec<u8> = (0..(secs * rate as f64) as u32)
+            .flat_map(|i| {
+                ((f(i as f64 / rate as f64, i) * 16384.0).clamp(-32768.0, 32767.0) as i16)
+                    .to_le_bytes()
+            })
+            .collect();
+        let mut body = b"WAVEfmt ".to_vec();
+        body.extend(16u32.to_le_bytes());
+        body.extend([1u16, 1].map(u16::to_le_bytes).concat());
+        body.extend(rate.to_le_bytes());
+        body.extend((rate * 2).to_le_bytes());
+        body.extend([2u16, 16].map(u16::to_le_bytes).concat());
+        body.extend(b"data");
+        body.extend((data.len() as u32).to_le_bytes());
+        body.extend(data);
+        let mut file = b"RIFF".to_vec();
+        file.extend((body.len() as u32).to_le_bytes());
+        file.extend(body);
+        std::fs::write(path, file).unwrap();
+    }
+
+    /// Kick on the beat, noisy hat on the off-beat.
+    fn groove(bpm: f64) -> impl Fn(f64, u32) -> f64 {
+        move |t, i| {
+            let period = 60.0 / bpm;
+            let since = t % period;
+            let noise = ((i.wrapping_mul(1_103_515_245).wrapping_add(12_345) >> 16) as f64
+                / 32_768.0)
+                - 1.0;
+            let hat = (t + period / 2.0) % period;
+            0.8 * (-since * 25.0).exp() * (2.0 * std::f64::consts::PI * 55.0 * since).sin()
+                + 0.2 * noise * (-hat * 60.0).exp()
+        }
+    }
+
+    #[test]
+    fn computes_track_embeddings() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = ["a.wav", "b.wav", "pad.wav"].map(|n| dir.path().join(n));
+        write_signal(&paths[0], 16.0, groove(124.0));
+        write_signal(&paths[1], 16.0, groove(126.0));
+        // A slow chord pad: no beat, all mid-range.
+        write_signal(&paths[2], 16.0, |t, _| {
+            [220.0, 277.0, 330.0]
+                .iter()
+                .map(|f| 0.25 * (2.0 * std::f64::consts::PI * f * t).sin())
+                .sum::<f64>()
+                * (0.7 + 0.3 * (t * 0.5).sin())
+        });
+        let db = dir.path().join("library.db");
+        let mut ctx = Context::new(Library::open(&db).unwrap(), Some(db.clone()));
+        ctx.music_folder = Some(dir.path().join("Music"));
+        run(&mut ctx, "add_files", json!({ "paths": paths }));
+        run(&mut ctx, "analyze_tracks", json!({}));
+        let embeddings = ctx.library.embeddings().unwrap();
+        assert_eq!(embeddings.len(), 3);
+        assert!(
+            embeddings
+                .iter()
+                .all(|(_, e)| e.len() == 24 && e.iter().all(|v| v.is_finite()))
+        );
+        // The other groove sounds most like the first, the pad least.
+        let out = run(&mut ctx, "suggest_tracks", json!({ "track_id": 1 }));
+        assert_eq!(out[0]["track_id"], 2, "{out}");
+        assert!(out[0]["sound"].as_f64() > out[1]["sound"].as_f64(), "{out}");
+        assert!(
+            out[0]["tempo"].as_f64().unwrap() > 0.5,
+            "124 vs 126 BPM: {out}"
+        );
     }
 
     #[test]

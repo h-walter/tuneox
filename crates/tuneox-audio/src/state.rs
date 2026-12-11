@@ -54,6 +54,9 @@ pub struct DeckState {
     /// Key shift in semitones (−12…12): the pitch moves, the tempo doesn't.
     #[serde(default)]
     pub key_shift: i8,
+    /// Levels of the deck's stems (vocals, drums, bass, other), once its
+    /// track's stems are attached.
+    pub stems: Option<[f32; 4]>,
     /// SLIP: reverse, scratching, pausing and beat loops leave the track
     /// running underneath; playback picks up there when they end.
     #[serde(default)]
@@ -197,6 +200,7 @@ impl DeckState {
             quantize: true,
             master_tempo: false,
             key_shift: 0,
+            stems: None,
             slip: false,
             reverse: false,
             slip_position_us: None,
@@ -232,6 +236,14 @@ pub struct ChannelState {
     pub kill_high: bool,
     /// Per-track loudness trim in dB (rekordbox's A-GAIN).
     pub auto_gain_db: f32,
+    /// Sound Colour FX on this channel, and its knob: −1…1, 0 = off.
+    #[serde(default)]
+    pub color_fx: crate::ColorFx,
+    #[serde(default)]
+    pub color: f32,
+    /// Heard in the headphones.
+    #[serde(default)]
+    pub cue: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -243,6 +255,17 @@ pub struct MixerState {
     pub crossfader: f32,
     /// 0–1 (linear gain).
     pub master_volume: f32,
+    /// The Beat FX.
+    #[serde(default)]
+    pub beat_fx: crate::BeatFxSettings,
+    /// Headphones: 0 = cue only, 1 = master only.
+    #[serde(default)]
+    pub cue_mix: f32,
+    /// Headphone and booth levels, 0–1.
+    #[serde(default)]
+    pub phones_level: f32,
+    #[serde(default)]
+    pub booth_level: f32,
 }
 
 /// The audio output the engine plays through.
@@ -379,6 +402,8 @@ pub enum EngineEvent {
     Deck(Box<DeckEvent>),
     Mixer(MixerState),
     Preview(Box<PreviewEvent>),
+    /// Meter levels, about 20 times a second while there's signal.
+    Levels(crate::mixer::Levels),
 }
 
 fn yes() -> bool {

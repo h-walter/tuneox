@@ -27,6 +27,8 @@ use crate::state::{
 use crate::{Error, Result};
 
 /// Commands that can wait in the queue before the audio thread takes them.
+/// How often automix checks the decks.
+const AUTOMIX_TICK: Duration = Duration::from_millis(20);
 const QUEUE: usize = 256;
 /// How long a command waits for the audio thread to apply it.
 const COMMAND_TIMEOUT: Duration = Duration::from_millis(500);
@@ -103,13 +105,15 @@ pub enum ScrubAction {
 /// controls the same engine, which stops when the last one is dropped.
 #[derive(Clone)]
 pub struct Engine {
-    inner: Arc<Inner>,
+    pub(crate) inner: Arc<Inner>,
 }
 
-struct Inner {
+pub(crate) struct Inner {
     shared: Arc<Shared>,
     threads: Mutex<Vec<JoinHandle<()>>>,
     output: Option<Mutex<mpsc::Sender<OutputMessage>>>,
+    recording: Mutex<Option<crate::record::Writer>>,
+    pub(crate) automix: Mutex<crate::automix::Automix>,
 }
 
 pub(crate) enum Clock {
@@ -138,6 +142,23 @@ struct CueMeta {
     comment: Option<String>,
 }
 
+/// A sample for a sampler slot.
+pub struct SamplerRequest {
+    pub track_id: Option<TrackId>,
+    pub source: Source,
+    /// The sample's BPM, for sync.
+    pub bpm: Option<f64>,
+    pub duration_secs: Option<f64>,
+}
+
+#[derive(Default)]
+struct SlotMeta {
+    track_id: Option<TrackId>,
+    path: Option<PathBuf>,
+    bpm: Option<f64>,
+    pcm: Option<Arc<TrackPcm>>,
+}
+
 #[derive(Default)]
 pub(crate) struct PreviewMeta {
     pub load_id: u64,
@@ -156,6 +177,7 @@ pub(crate) struct Shared {
     garbage: Mutex<rtrb::Consumer<Garbage>>,
     decks: Mutex<[DeckMeta; DECKS]>,
     pub preview: Mutex<PreviewMeta>,
+    sampler: Mutex<[SlotMeta; crate::SAMPLER_SLOTS]>,
     pub clock: Clock,
     pub output_info: Mutex<Option<OutputInfo>>,
     /// Output latency the device last reported, in microseconds.
@@ -190,6 +212,7 @@ impl Shared {
             garbage: Mutex::new(garbage_rx),
             decks: Mutex::new(Default::default()),
             preview: Mutex::new(PreviewMeta::default()),
+            sampler: Mutex::new(Default::default()),
             clock,
             output_info: Mutex::new(None),
             latency_us: AtomicU64::new(0),
@@ -250,6 +273,7 @@ impl Shared {
         state.quantize = s.quantize;
         state.master_tempo = s.key_lock;
         state.key_shift = s.key_shift;
+        state.stems = s.stems.then_some(s.stem_gains);
         state.slip = s.slip;
         state.reverse = s.reverse;
         state.slip_position_us = s.slip_position.map(us);
@@ -455,12 +479,19 @@ pub(crate) fn mixer_state(settings: &MixerSettings) -> MixerState {
             kill_mid: c.kill[1],
             kill_high: c.kill[2],
             auto_gain_db: c.auto_gain_db,
+            color_fx: c.color_fx,
+            color: c.color,
+            cue: c.cue,
         }
     };
     MixerState {
         channels: std::array::from_fn(channel),
         crossfader: settings.crossfader,
         master_volume: settings.master_volume,
+        beat_fx: settings.beat_fx,
+        cue_mix: settings.cue_mix,
+        phones_level: settings.phones_level,
+        booth_level: settings.booth_level,
     }
 }
 
@@ -491,13 +522,28 @@ impl Engine {
                 }
             })
             .map_err(|e| Error::Output(format!("couldn't start the event thread: {e}")))?;
-        Ok(Engine {
+        let engine = Engine {
             inner: Arc::new(Inner {
                 shared,
                 threads: Mutex::new(vec![output_thread, events]),
                 output: Some(Mutex::new(output)),
+                recording: Mutex::new(None),
+                automix: Mutex::default(),
             }),
-        })
+        };
+        // Automix's clock. Detached: it holds the engine only for a tick
+        // and ends once the engine's gone.
+        let weak = Arc::downgrade(&engine.inner);
+        std::thread::Builder::new()
+            .name("tuneox-automix".into())
+            .spawn(move || {
+                while let Some(inner) = weak.upgrade() {
+                    Engine { inner }.automix_tick();
+                    std::thread::sleep(AUTOMIX_TICK);
+                }
+            })
+            .map_err(|e| Error::Output(format!("couldn't start the automix thread: {e}")))?;
+        Ok(engine)
     }
 
     /// An engine without a device, for tests and offline rendering. Time
@@ -509,6 +555,8 @@ impl Engine {
                 shared: Shared::new(sample_rate, Clock::Virtual),
                 threads: Mutex::new(Vec::new()),
                 output: None,
+                recording: Mutex::new(None),
+                automix: Mutex::default(),
             }),
         }
     }
@@ -530,6 +578,7 @@ impl Engine {
             core.update(now);
         }
         self.inner.shared.collect_garbage();
+        self.automix_tick();
     }
 
     #[cfg(test)]
@@ -555,6 +604,141 @@ impl Engine {
     }
 
     /// The output sample rate.
+    /// Starts recording the master to `path` (24-bit; AIFF for `.aif`/`.aiff`,
+    /// else WAV).
+    pub fn record_start(&self, path: &std::path::Path) -> Result<crate::Recording> {
+        let mut recording = lock(&self.inner.recording);
+        if let Some(writer) = recording.as_ref() {
+            return Err(Error::InvalidInput(format!(
+                "already recording to {}",
+                writer.status().path
+            )));
+        }
+        let (tap, writer) = crate::record::start(path, self.sample_rate())?;
+        self.send(Control::Record(Some(tap)))?;
+        let status = writer.status();
+        *recording = Some(writer);
+        Ok(status)
+    }
+
+    /// Stops recording and finishes the file.
+    pub fn record_stop(&self) -> Result<crate::Recording> {
+        let writer = lock(&self.inner.recording)
+            .take()
+            .ok_or_else(|| Error::InvalidInput("not recording".into()))?;
+        self.send(Control::Record(None))?;
+        Ok(writer.finish(false))
+    }
+
+    fn slot_index(slot: u8) -> Result<usize> {
+        match slot {
+            1..=16 => Ok(slot as usize - 1),
+            _ => Err(Error::InvalidInput(format!(
+                "sampler slots are 1–16, not {slot}"
+            ))),
+        }
+    }
+
+    /// Loads a sample into a slot (stopping it), or empties it with `None`.
+    pub fn sampler_load(
+        &self,
+        slot: u8,
+        request: Option<SamplerRequest>,
+    ) -> Result<crate::SamplerState> {
+        let index = Self::slot_index(slot)?;
+        let shared = &self.inner.shared;
+        let (pcm, bpm) = {
+            let decks = lock(&shared.decks);
+            let mut slots = lock(&shared.sampler);
+            let meta = &mut slots[index];
+            *meta = SlotMeta::default();
+            if let Some(request) = request {
+                let path = match &request.source {
+                    Source::File(path) => Some(path.clone()),
+                    Source::Samples { .. } => None,
+                };
+                let pcm = already_decoded(path.as_deref(), decks.iter().map(|d| (&d.path, &d.pcm)))
+                    .unwrap_or_else(|| decode_source(&request.source, request.duration_secs));
+                *meta = SlotMeta {
+                    track_id: request.track_id,
+                    path,
+                    bpm: request.bpm,
+                    pcm: Some(pcm),
+                };
+            }
+            (meta.pcm.clone(), meta.bpm)
+        };
+        self.send(Control::SamplerLoad {
+            slot: index,
+            pcm,
+            bpm,
+        })?;
+        Ok(self.sampler())
+    }
+
+    /// Plays a slot from the top (retriggering it if it's playing), or stops it.
+    pub fn sampler_play(&self, slot: u8, play: bool) -> Result<crate::SamplerState> {
+        let slot = Self::slot_index(slot)?;
+        self.send(Control::SamplerPlay { slot, play })?;
+        Ok(self.sampler())
+    }
+
+    /// Changes a slot's mode, gain or sync, and/or the sampler volume.
+    pub fn sampler_set(
+        &self,
+        slot: Option<u8>,
+        mode: Option<crate::SamplerMode>,
+        gain: Option<f32>,
+        sync: Option<bool>,
+        volume: Option<f32>,
+    ) -> Result<crate::SamplerState> {
+        if gain.into_iter().chain(volume).any(|v| !v.is_finite()) {
+            return Err(Error::InvalidInput("sampler levels must be numbers".into()));
+        }
+        let slot = match slot {
+            Some(slot) => {
+                let index = Self::slot_index(slot)?;
+                let mut settings = self.inner.shared.snapshot().sampler.slots[index].0;
+                settings.mode = mode.unwrap_or(settings.mode);
+                settings.gain = gain.map_or(settings.gain, |g| g.clamp(0.0, 1.0));
+                settings.sync = sync.unwrap_or(settings.sync);
+                Some((index, settings))
+            }
+            None if mode.is_some() || gain.is_some() || sync.is_some() => {
+                return Err(Error::InvalidInput("say which slot (1–16)".into()));
+            }
+            None => None,
+        };
+        self.send(Control::SamplerSet { slot, volume })?;
+        Ok(self.sampler())
+    }
+
+    pub fn sampler(&self) -> crate::SamplerState {
+        let snapshot = self.inner.shared.snapshot().sampler;
+        let slots = lock(&self.inner.shared.sampler);
+        crate::SamplerState {
+            volume: snapshot.volume,
+            slots: slots
+                .iter()
+                .enumerate()
+                .filter(|(_, m)| m.pcm.is_some())
+                .map(|(i, m)| crate::SamplerSlotState {
+                    slot: i as u8 + 1,
+                    track_id: m.track_id,
+                    path: m.path.as_ref().map(|p| p.display().to_string()),
+                    bpm: m.bpm,
+                    settings: snapshot.slots[i].0,
+                    playing: snapshot.slots[i].1,
+                })
+                .collect(),
+        }
+    }
+
+    /// The recording in progress, if any.
+    pub fn recording(&self) -> Option<crate::Recording> {
+        lock(&self.inner.recording).as_ref().map(|w| w.status())
+    }
+
     pub fn sample_rate(&self) -> u32 {
         self.inner.shared.device_rate.load(Ordering::Relaxed)
     }
@@ -563,8 +747,14 @@ impl Engine {
     /// keep going; the sound drops out for the moment the device takes to
     /// open.
     pub fn set_output(&self, choice: OutputChoice) -> Result<()> {
-        *lock(&self.inner.shared.choice) = choice;
-        if let Some(output) = &self.inner.output {
+        let routing = choice.routing;
+        let old = std::mem::replace(&mut *lock(&self.inner.shared.choice), choice.clone());
+        self.send(Control::Routing(routing))?;
+        // Only a new device, buffer or rate needs the stream reopened.
+        let device_changed = OutputChoice { routing, ..old } != choice;
+        if let Some(output) = &self.inner.output
+            && device_changed
+        {
             let _ = lock(output).send(OutputMessage::Reopen);
         }
         Ok(())
@@ -639,6 +829,11 @@ impl Engine {
         let index = Self::deck_index(deck)?;
         let shared = &self.inner.shared;
         Ok(shared.deck_state(&shared.snapshot(), index))
+    }
+
+    /// Peak meters and the master limiter's gain reduction.
+    pub fn levels(&self) -> crate::mixer::Levels {
+        self.inner.shared.snapshot().levels
     }
 
     pub fn mixer(&self) -> MixerState {
@@ -766,6 +961,12 @@ impl Engine {
         let index = self.require_grid(deck)?;
         self.send(control(index))?;
         self.deck(deck)
+    }
+
+    /// Plays a Release FX over `beats`, ending with the deck paused.
+    pub fn release(&self, deck: u8, kind: crate::ReleaseFx, beats: f64) -> Result<DeckState> {
+        let beats = beats.clamp(0.25, 16.0);
+        self.on_track(deck, |deck| Control::Release { deck, kind, beats })
     }
 
     pub fn play(&self, deck: u8) -> Result<DeckState> {
@@ -1255,6 +1456,30 @@ impl Engine {
         self.deck(deck)
     }
 
+    /// Attaches stems (vocals, drums, bass, other) to the track on a deck,
+    /// decoding them in the background; `None` detaches them.
+    pub fn deck_stems(&self, deck: u8, stems: Option<[Source; 4]>) -> Result<DeckState> {
+        let index = Self::deck_index(deck)?;
+        let load_id = lock(&self.inner.shared.decks)[index].load_id;
+        let stems = stems.map(|s| Arc::new(s.map(|source| decode_source(&source, None))));
+        self.send(Control::Stems {
+            deck: index,
+            load_id,
+            stems,
+        })?;
+        self.deck(deck)
+    }
+
+    /// Levels (0–1) of a deck's stems: vocals, drums, bass, other.
+    pub fn set_stem_gains(&self, deck: u8, gains: [f32; 4]) -> Result<DeckState> {
+        let index = Self::deck_index(deck)?;
+        self.send(Control::StemGains {
+            deck: index,
+            gains: gains.map(|g| g.clamp(0.0, 1.0)),
+        })?;
+        self.deck(deck)
+    }
+
     /// Key shift in semitones (−12…12) for one deck.
     pub fn set_key_shift(&self, deck: u8, semitones: i8) -> Result<DeckState> {
         let index = Self::deck_index(deck)?;
@@ -1374,9 +1599,12 @@ impl Engine {
             update.eq_mid,
             update.eq_high,
             update.auto_gain_db,
+            update.color,
         ]
         .iter()
         .any(Option::is_some)
+            || update.color_fx.is_some()
+            || update.cue.is_some()
             || [update.kill_low, update.kill_mid, update.kill_high]
                 .iter()
                 .any(Option::is_some);
@@ -1391,8 +1619,14 @@ impl Engine {
             update.eq_mid,
             update.eq_high,
             update.auto_gain_db,
+            update.color,
             update.crossfader,
             update.master_volume,
+            update.beat_fx.beats,
+            update.beat_fx.level,
+            update.cue_mix,
+            update.phones_level,
+            update.booth_level,
         ];
         if finite.iter().flatten().any(|v| !v.is_finite()) {
             return Err(Error::InvalidInput("mixer values must be numbers".into()));
@@ -1403,8 +1637,15 @@ impl Engine {
             eq: [update.eq_low, update.eq_mid, update.eq_high],
             kill: [update.kill_low, update.kill_mid, update.kill_high],
             auto_gain_db: update.auto_gain_db,
+            color_fx: update.color_fx,
+            color: update.color,
             crossfader: update.crossfader,
             master_volume: update.master_volume,
+            beat_fx: update.beat_fx,
+            cue: update.cue,
+            cue_mix: update.cue_mix,
+            phones_level: update.phones_level,
+            booth_level: update.booth_level,
         }))?;
         Ok(self.mixer())
     }
@@ -1434,12 +1675,27 @@ pub struct MixerSettingsUpdate {
     pub kill_mid: Option<bool>,
     pub kill_high: Option<bool>,
     pub auto_gain_db: Option<f32>,
+    /// The channel's Sound Colour FX, and its knob (−1…1, 0 = off).
+    pub color_fx: Option<crate::ColorFx>,
+    pub color: Option<f32>,
     pub crossfader: Option<f32>,
     pub master_volume: Option<f32>,
+    /// Beat FX changes.
+    pub beat_fx: crate::BeatFxUpdate,
+    /// The channel's headphone CUE.
+    pub cue: Option<bool>,
+    /// Headphones: 0 = cue only, 1 = master only.
+    pub cue_mix: Option<f32>,
+    pub phones_level: Option<f32>,
+    pub booth_level: Option<f32>,
 }
 
 impl Drop for Inner {
     fn drop(&mut self) {
+        // A recording still going is finished, so the file plays.
+        if let Some(writer) = lock(&self.recording).take() {
+            writer.finish(true);
+        }
         self.shared.shutdown.store(true, Ordering::Relaxed);
         if let Some(output) = &self.output {
             let _ = lock(output).send(OutputMessage::Stop);

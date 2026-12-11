@@ -12,6 +12,7 @@ mod app_settings;
 mod apple_music;
 mod artwork;
 mod audio_device;
+mod automix;
 mod backup;
 mod change_sets;
 mod cue_edit;
@@ -29,17 +30,22 @@ pub mod host;
 mod hot_cue_banks;
 mod import_rekordbox;
 mod library;
+pub mod midi;
 mod missing;
 mod my_tags;
 mod player_settings;
 mod playlist_files;
 mod playlists;
 mod quality;
+mod record;
 mod related;
+mod sampler;
 mod saves;
+pub(crate) mod stems;
 mod stick_cues;
 mod stick_home;
 mod stick_manifest;
+mod suggest;
 mod trash;
 mod undo;
 mod waveform;
@@ -70,7 +76,8 @@ pub use artwork::{
     FindTracksWithoutArtworkOutput, GetArtwork, GetArtworkInput, GetArtworkOutput, SetArtwork,
     SetArtworkInput, SetArtworkOutput,
 };
-pub use audio_device::{ListAudioDevices, SetAudioDevice};
+pub use audio_device::{ListAudioDevices, OutputRoutingOutput, SetAudioDevice, SetOutputRouting};
+pub use automix::{AutomixSet, AutomixSetInput, AutomixStart, AutomixStartInput, AutomixStop};
 pub use backup::{BackupLibrary, RestoreLibrary};
 pub use change_sets::{
     ApplyChangeSet, ApplyChangeSetInput, ApplyChangeSetOutput, ChangeSetIdInput, ChangeSetOutput,
@@ -93,12 +100,13 @@ pub use decks::{
     DeckSeekInput, DeckSetBpm, DeckSetBpmInput, DeckSetMaster, DeckSetMasterTempo,
     DeckSetMasterTempoInput, DeckSetQuantize, DeckSetQuantizeInput, DeckSetTempo,
     DeckSetTempoInput, DeckSetTempoRange, DeckSetTempoRangeInput, DeckSlip, DeckSwitchInput,
-    DeckSync, DeckSyncInput, DeckTempoReset, GetPlayerStatus, LoopFactor, MemoryCueAction,
-    MemoryCueStep, MemoryCueTargetInput, MixerSet, MixerSetInput, PlayerSetAutoCue,
-    PlayerSetAutoCueInput, PlayerSetHotCueAutoLoad, PlayerSetHotCueGate, PlayerSetHotCueGateInput,
-    PlayerSetQuantizeValue, PlayerSetQuantizeValueInput, PlayerSetSmartCue, PlayerSetSyncPhase,
-    PlayerSetSyncPhaseInput, PreviewPlay, PreviewPlayInput, PreviewStop, ScrubActionInput,
-    SyncType,
+    DeckSync, DeckSyncInput, DeckTempoReset, FxEnable, FxEnableInput, FxRelease, FxReleaseInput,
+    FxSet, FxSetColor, FxSetColorInput, FxSetInput, GetPlayerStatus, LoopFactor, MemoryCueAction,
+    MemoryCueStep, MemoryCueTargetInput, MixerSet, MixerSetCue, MixerSetCueInput, MixerSetInput,
+    PlayerSetAutoCue, PlayerSetAutoCueInput, PlayerSetHotCueAutoLoad, PlayerSetHotCueGate,
+    PlayerSetHotCueGateInput, PlayerSetQuantizeValue, PlayerSetQuantizeValueInput,
+    PlayerSetSmartCue, PlayerSetSyncPhase, PlayerSetSyncPhaseInput, PreviewPlay, PreviewPlayInput,
+    PreviewStop, ScrubActionInput, SyncType,
 };
 pub use device_playlists::*;
 pub use devices::{
@@ -142,6 +150,7 @@ pub use library::{
     LibrarySummaryOutput, ListPlaylists, ListPlaylistsOutput, ListTracks, ListTracksInput,
     ListTracksOutput, NoInput, SearchTracks, SearchTracksInput, SearchTracksOutput,
 };
+pub use midi::{ListMidiDevices, LoadControllerMapping, MidiLearn};
 pub use missing::{AutoRelocate, ListMissingFiles, RelocateTracks};
 pub use my_tags::{
     CreateMyTag, CreateMyTagInput, CreateMyTagOutput, DeleteMyTag, GetMyTagTracks,
@@ -166,10 +175,17 @@ pub use quality::{
     DismissTrackIssuesInput, DismissedIssue, FileQuality, ListTrackIssues, ListTrackIssuesOutput,
     Quality, TrackQuality,
 };
+pub use record::{RecordStart, RecordStartInput, RecordStatus, RecordStop};
 pub use related::{RelatedTracks, SaveRelatedTracksRule};
+pub use sampler::{
+    SamplerAction, SamplerLoad, SamplerLoadInput, SamplerPlay, SamplerPlayInput, SamplerSet,
+    SamplerSetInput, SamplerStatus,
+};
 pub use saves::{Save, SaveFailure, Saver};
+pub use stems::{DeckStemSet, SeparateStems, StemsStatus};
 pub use stick_cues::{ImportUsbCues, ImportUsbCuesOutput};
 pub use stick_home::{Home, ImportUsbChanges, ImportUsbLibrary, ImportUsbLibraryOutput};
+pub use suggest::{SuggestTracks, SuggestTracksInput};
 pub use trash::{
     CountOutput, EmptyTrash, EmptyTrashInput, ListTrash, ListTrashOutput, RemoveTracks,
     RestoreFromTrash, TrackIdsInput, TrashedTrack,
@@ -181,6 +197,7 @@ pub use waveform::{
     GetPhrases, GetPhrasesInput, GetPhrasesOutput, GetWaveform, GetWaveformInput,
     GetWaveformOutput, PhraseOut,
 };
+pub use waveform::{SetPhrases, SetPhrasesInput};
 
 /// What running a command can change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
@@ -306,7 +323,9 @@ impl Context {
     /// asked to play.
     pub fn engine(&mut self) -> Result<&Engine> {
         if self.engine.is_none() {
-            self.engine = Some(Engine::start_with(audio_device::saved(self))?);
+            let engine = Engine::start_with(audio_device::saved(self))?;
+            sampler::restore(self, &engine);
+            self.engine = Some(engine);
         }
         Ok(self.engine.as_ref().expect("just started"))
     }
@@ -515,6 +534,25 @@ registry![
     SetSettings,
     ListAudioDevices,
     SetAudioDevice,
+    SetOutputRouting,
+    RecordStart,
+    RecordStop,
+    RecordStatus,
+    SamplerLoad,
+    SamplerPlay,
+    SamplerSet,
+    SamplerStatus,
+    AutomixStart,
+    AutomixStop,
+    AutomixSet,
+    ListMidiDevices,
+    LoadControllerMapping,
+    MidiLearn,
+    SeparateStems,
+    StemsStatus,
+    DeckStemSet,
+    SuggestTracks,
+    SetPhrases,
     RelatedTracks,
     SaveRelatedTracksRule,
     ListMissingFiles,
@@ -620,6 +658,11 @@ registry![
     PlayerSetQuantizeValue,
     PlayerSetSyncPhase,
     MixerSet,
+    FxSetColor,
+    FxSet,
+    FxEnable,
+    FxRelease,
+    MixerSetCue,
     PreviewPlay,
     PreviewStop,
     GetPlayerStatus,

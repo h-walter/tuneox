@@ -23,11 +23,13 @@
 //! caller's thread, with time advanced by [`Engine::render`], for tests.
 
 mod analyze;
+mod automix;
 mod core;
 mod deck;
 mod decode;
 mod engine;
 mod events;
+mod fx;
 mod grid;
 mod key_detect;
 mod key_lock;
@@ -36,6 +38,8 @@ mod output;
 mod pcm;
 mod preview;
 mod quality;
+mod record;
+mod sampler;
 mod state;
 mod tempo;
 
@@ -43,18 +47,25 @@ mod tempo;
 mod tests;
 
 pub use analyze::{Analysis, COLUMNS_PER_SECOND, analyze_file};
+pub use automix::{AutomixSettings, AutomixState};
+pub use core::BeatFxUpdate;
 pub use deck::{
     MAX_BPM, MAX_LOOP_BEATS, MAX_SAVED_MEMORY_CUES, MIN_BPM, MIN_LOOP_BEATS, PITCH_BEND,
 };
 pub use decode::{embedded_artwork, mp3_lead_in_frames, read_tags};
+pub use engine::SamplerRequest;
 pub use engine::{
     Engine, LoadRequest, MemoryCueTarget, MixerSettingsUpdate, OFFLINE_SAMPLE_RATE, PreviewRequest,
     QUANTIZE_BEAT_VALUES, ScrubAction, Source, TEMPO_RANGES,
 };
+pub use fx::{BeatFx, BeatFxSettings, ColorFx, FxChannel, MAX_FX_BEATS, MIN_FX_BEATS, ReleaseFx};
 pub use key_detect::DetectedKey;
+pub use mixer::Levels;
 pub use mixer::{AUTO_GAIN_MAX_DB, AUTO_GAIN_MIN_DB, EQ_KILL_DB, EQ_MAX_DB};
-pub use output::{OutputChoice, OutputDevice, output_devices};
+pub use output::{MixerMode, OutputChoice, OutputDevice, OutputRouting, output_devices};
 pub use quality::{Bandwidth, bandwidth};
+pub use record::Recording;
+pub use sampler::{SAMPLER_SLOTS, SamplerMode, SamplerSlotState, SamplerState, SlotSettings};
 pub use state::{
     AutoCue, BendDirection, ChannelState, DeckEvent, DeckState, EngineEvent, HotCueState,
     LoopState, MemoryCueState, MixerState, OutputInfo, PlayerStatus, PreviewEvent, PreviewState,

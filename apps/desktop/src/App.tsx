@@ -78,6 +78,7 @@ const AUTO_CUE_LABEL: Record<AutoCue, string> = {
   memory_cue: "Auto Cue: memory",
 };
 import { beginTrackDrag, setTrackDropHandler } from "./decks/drag";
+import { samplerStore } from "./decks/sampler";
 import { useDeckEngine, useSettings } from "./decks/hooks";
 import { useDeckKeys } from "./decks/keyboard";
 import { settings as deckSettings, type QuantizeValue } from "./decks/settings";
@@ -546,6 +547,8 @@ export default function App() {
         addTracksRef.current(Number(target.playlistId), trackIds);
       } else if (target.trackDrop === "device-playlist") {
         addToStick(target.devicePath!, Number(target.playlistId), trackIds);
+      } else if (target.trackDrop === "sampler") {
+        samplerStore.load(Number(target.slot), trackIds[0]);
       } else if (target.trackDrop === "trash") {
         removeTracks(trackIds);
       } else if (target.trackDrop === "new") {
@@ -1349,6 +1352,15 @@ export default function App() {
       { label: "Load to Deck B", onSelect: () => loadTrack(2, chosen[0]) },
     ];
     if (chosen.length === 1) items.push({ label: "Replace file…", onSelect: () => replaceFile(chosen[0]) });
+    if (!onDevice)
+      items.push({
+        label: "Separate stems",
+        onSelect: () =>
+          run("separate_stems", { track_ids: chosen }).then(
+            () => toast(`Separating stems of ${chosen.length} track${chosen.length > 1 ? "s" : ""}…`),
+            toast,
+          ),
+      });
     if (!onDevice) {
       items.push({
         label: `Reload tags from file${plural}`,

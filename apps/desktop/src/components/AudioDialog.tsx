@@ -3,9 +3,12 @@
 // default output until it's back.
 
 import { useCallback, useEffect, useState } from "react";
-import { api, type AudioDevices, type OutputChoice } from "../api";
+import { api, run, type AudioDevices, type OutputChoice, type OutputRouting } from "../api";
 
 const BUFFERS = [64, 128, 256, 512, 1024, 2048];
+const DEFAULT_ROUTING: OutputRouting = { mode: "internal", master: 1, phones: null, split_cue: false, booth: null };
+/** Output pairs a device with `outputs` outputs has: 1–2, 3–4, … */
+export const pairs = (outputs: number) => Array.from({ length: Math.floor(outputs / 2) }, (_, i) => 2 * i + 1);
 
 export function AudioDialog({ onClose }: { onClose: () => void }) {
   const [audio, setAudio] = useState<AudioDevices | null>(null);
@@ -91,8 +94,14 @@ export function AudioDialog({ onClose }: { onClose: () => void }) {
                   : ` No device in use: ${out.error ?? "unknown"}.`)}
             </p>
             {out?.note && <p className="dialog-warning">{out.note}</p>}
+            <Routing
+              routing={audio.choice.routing ?? DEFAULT_ROUTING}
+              outputs={out?.channels ?? 2}
+              onChange={(routing) => choose({ routing })}
+            />
           </>
         )}
+        <Midi />
         {problem && <p className="edit-problem">{problem}</p>}
         <div className="dialog-buttons">
           <button className="primary" onClick={onClose}>
@@ -101,5 +110,138 @@ export function AudioDialog({ onClose }: { onClose: () => void }) {
         </div>
       </div>
     </div>
+  );
+}
+
+/** Mixer mode and which outputs carry the master, headphones and booth. */
+function Routing({
+  routing,
+  outputs,
+  onChange,
+}: {
+  routing: OutputRouting;
+  outputs: number;
+  onChange: (routing: OutputRouting) => void;
+}) {
+  const set = (change: Partial<OutputRouting>) => onChange({ ...routing, ...change });
+  const pair = (label: string, value: number | null, change: (v: number | null) => void, none?: string) => (
+    <label className="dialog-field">
+      <span>{label}</span>
+      <select value={value ?? ""} onChange={(e) => change(e.target.value ? Number(e.target.value) : null)}>
+        {none && <option value="">{none}</option>}
+        {pairs(Math.max(outputs, value ? value + 1 : 0)).map((p) => (
+          <option key={p} value={p}>
+            Outputs {p}–{p + 1}
+            {p + 1 > outputs ? " (not on this device)" : ""}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+  const external = routing.mode === "external";
+  return (
+    <>
+      <label className="dialog-field">
+        <span>Mixer mode</span>
+        <select
+          value={routing.mode}
+          title="Internal: TuneOx mixes. External: each deck unmixed on its own outputs, for a DJ mixer."
+          onChange={(e) => set({ mode: e.target.value as OutputRouting["mode"] })}
+        >
+          <option value="internal">Internal (TuneOx mixes)</option>
+          <option value="external">External mixer (deck 1 and 2 on their own outputs)</option>
+        </select>
+      </label>
+      {pair(external ? "Deck 1 (deck 2 on the next pair)" : "Master", routing.master, (v) => set({ master: v ?? 1 }))}
+      {!external && (
+        <>
+          {pair("Headphones", routing.phones, (phones) => set({ phones }), "None")}
+          <label className="dialog-field">
+            <span>Split cue</span>
+            <input
+              type="checkbox"
+              checked={routing.split_cue}
+              title="Headphones split: cue in the left ear, master in the right"
+              onChange={(e) => set({ split_cue: e.target.checked })}
+            />
+          </label>
+          {pair("Booth", routing.booth, (booth) => set({ booth }), "None")}
+        </>
+      )}
+    </>
+  );
+}
+
+interface MidiDevices {
+  inputs: string[];
+  rekordbox_mappings: string[];
+  host: {
+    connected: string[];
+    mapping: string | null;
+    bindings: number;
+    learned: { function: string; deck: number }[];
+    learning: { function: string; deck: number } | null;
+  } | null;
+}
+
+const LEARNABLE = ["PlayPause", "Cue", "Sync", "HeadphoneCue", "LoopIn", "LoopOut", "ReloopExit", "ChannelFader", "TempoSlider", "EQHigh", "EQMid", "EQLow", "CrossFader", "MasterLevel"];
+
+/** MIDI controllers: which rekordbox mapping to use, and MIDI Learn. */
+function Midi() {
+  const [devices, setDevices] = useState<MidiDevices | null>(null);
+  const [learn, setLearn] = useState({ function: "PlayPause", deck: 1 });
+  const [problem, setProblem] = useState<string | null>(null);
+  const refresh = useCallback(() => run<MidiDevices>("list_midi_devices").then(setDevices, (e) => setProblem(String(e))), []);
+  useEffect(() => {
+    refresh();
+    const timer = setInterval(refresh, 1000);
+    return () => clearInterval(timer);
+  }, [refresh]);
+  const call = (name: string, input: object) => run(name, input).then(refresh, (e) => setProblem(String(e)));
+  if (!devices) return null;
+  const host = devices.host;
+  return (
+    <>
+      <h3>MIDI controllers</h3>
+      <p className="muted">{host?.connected.length ? `Connected: ${host.connected.join(", ")}` : "No MIDI controller connected."}</p>
+      <label className="dialog-field">
+        <span>Controller mapping</span>
+        <select
+          title="rekordbox MIDI mapping for the controller"
+          value={host?.mapping ?? ""}
+          onChange={(e) => e.target.value && call("load_controller_mapping", { mapping: e.target.value })}
+        >
+          <option value="">None</option>
+          {devices.rekordbox_mappings.map((m) => (
+            <option key={m} value={m}>
+              {m}
+            </option>
+          ))}
+        </select>
+      </label>
+      {devices.rekordbox_mappings.length === 0 && <p className="muted">Install rekordbox to use its controller mappings.</p>}
+      <div className="dialog-field">
+        <span>MIDI Learn</span>
+        <select value={learn.function} onChange={(e) => setLearn({ ...learn, function: e.target.value })}>
+          {LEARNABLE.map((f) => (
+            <option key={f}>{f}</option>
+          ))}
+        </select>
+        <select value={learn.deck} onChange={(e) => setLearn({ ...learn, deck: Number(e.target.value) })}>
+          <option value={1}>Deck 1</option>
+          <option value={2}>Deck 2</option>
+        </select>
+        <button
+          title="Learn: move a control on the controller next"
+          onClick={() => call("midi_learn", host?.learning ? {} : learn)}
+        >
+          {host?.learning ? "Waiting… (cancel)" : "Learn"}
+        </button>
+        {!!host?.learned.length && (
+          <button onClick={() => call("midi_learn", { clear: true })}>Forget {host.learned.length} learned</button>
+        )}
+      </div>
+      {problem && <p className="edit-problem">{problem}</p>}
+    </>
   );
 }

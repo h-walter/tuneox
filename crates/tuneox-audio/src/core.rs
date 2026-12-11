@@ -52,6 +52,37 @@ pub(crate) enum Control {
     },
     Play(usize),
     Pause(usize),
+    /// Attaches (or detaches) stems to the track loaded as `load_id`.
+    Stems {
+        deck: usize,
+        load_id: u64,
+        stems: Option<Arc<crate::deck::Stems>>,
+    },
+    StemGains {
+        deck: usize,
+        gains: [f32; 4],
+    },
+    Routing(crate::OutputRouting),
+    SamplerLoad {
+        slot: usize,
+        pcm: Option<Arc<TrackPcm>>,
+        bpm: Option<f64>,
+    },
+    SamplerPlay {
+        slot: usize,
+        play: bool,
+    },
+    SamplerSet {
+        slot: Option<(usize, crate::SlotSettings)>,
+        volume: Option<f32>,
+    },
+    /// Starts (Some) or stops recording the master.
+    Record(Option<crate::record::Tap>),
+    Release {
+        deck: usize,
+        kind: crate::ReleaseFx,
+        beats: f64,
+    },
     Cue {
         deck: usize,
         press: bool,
@@ -190,14 +221,32 @@ pub struct MixerUpdate {
     /// low, mid, high kills.
     pub kill: [Option<bool>; 3],
     pub auto_gain_db: Option<f32>,
+    pub color_fx: Option<crate::ColorFx>,
+    pub color: Option<f32>,
     pub crossfader: Option<f32>,
     pub master_volume: Option<f32>,
+    pub beat_fx: BeatFxUpdate,
+    pub cue: Option<bool>,
+    pub cue_mix: Option<f32>,
+    pub phones_level: Option<f32>,
+    pub booth_level: Option<f32>,
+}
+
+/// Beat FX changes; `None` leaves a setting alone.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct BeatFxUpdate {
+    pub fx: Option<crate::BeatFx>,
+    pub beats: Option<f32>,
+    pub level: Option<f32>,
+    pub on: Option<bool>,
+    pub channel: Option<crate::FxChannel>,
 }
 
 /// Things to free off the audio thread.
 #[expect(dead_code, reason = "held only so they're dropped by the event thread")]
 pub(crate) enum Garbage {
     Track(Arc<TrackPcm>),
+    Stems(Arc<crate::deck::Stems>),
     Grid(Box<Grid>),
 }
 
@@ -218,6 +267,8 @@ pub(crate) struct DeckSnapshot {
     pub quantize: bool,
     pub key_lock: bool,
     pub key_shift: i8,
+    pub stems: bool,
+    pub stem_gains: [f32; 4],
     pub slip: bool,
     pub reverse: bool,
     pub slip_position: Option<f64>,
@@ -252,6 +303,8 @@ pub(crate) struct Snapshot {
     pub decks: [DeckSnapshot; DECKS],
     pub preview: PreviewSnapshot,
     pub mixer: MixerSettings,
+    pub levels: crate::mixer::Levels,
+    pub sampler: crate::sampler::SamplerSnapshot,
     pub hot_cue_gate: bool,
     pub smart_cue: bool,
     pub auto_cue: crate::AutoCue,
@@ -286,6 +339,13 @@ pub(crate) struct Core {
     /// Left/right for each deck, then the preview voice.
     voice_buffers: [[f32; SUB_BLOCK]; 2 * DECKS + 2],
     block: Box<[f32]>,
+    /// The cue bus and the unmixed decks for the same frames.
+    cue_block: Box<[f32]>,
+    deck_block: Box<[f32]>,
+    /// Where each signal goes on the device.
+    pub(crate) routing: crate::OutputRouting,
+    recorder: Option<crate::record::Tap>,
+    sampler: crate::sampler::Sampler,
     frames_rendered: u64,
 }
 
@@ -313,6 +373,11 @@ impl Core {
             applied_seq: 0,
             voice_buffers: [[0.0; SUB_BLOCK]; 2 * DECKS + 2],
             block: vec![0.0; MAX_BLOCK * 2].into_boxed_slice(),
+            cue_block: vec![0.0; MAX_BLOCK * 2].into_boxed_slice(),
+            deck_block: vec![0.0; MAX_BLOCK * 2 * DECKS].into_boxed_slice(),
+            routing: crate::OutputRouting::default(),
+            recorder: None,
+            sampler: Default::default(),
             frames_rendered: 0,
         };
         core.publish(0.0);
@@ -357,26 +422,65 @@ impl Core {
             let (voices, preview) = self.voice_buffers.split_at_mut(2 * DECKS);
             for (deck, [l, r]) in self.decks.iter_mut().zip(voices.as_chunks_mut::<2>().0) {
                 deck.render(&mut l[..n], &mut r[..n], rate);
+                deck.tick_release(n as u32);
             }
             let (lp, rp) = preview.split_at_mut(1);
             let (lp, rp) = (&mut lp[0][..n], &mut rp[0][..n]);
             lp.fill(0.0);
             rp.fill(0.0);
             self.preview.render(lp, rp, rate);
+            for i in 0..n {
+                let at = 2 * DECKS * (start + i);
+                for d in 0..DECKS {
+                    self.deck_block[at + 2 * d] = voices[2 * d][i];
+                    self.deck_block[at + 2 * d + 1] = voices[2 * d + 1][i];
+                }
+            }
+            let bpm = |d: &Deck| d.original_bpm().map(|b| b * d.nominal_rate);
+            // The sync master's tempo, else the first deck that has one.
+            let master_bpm = self
+                .master
+                .and_then(|m| bpm(&self.decks[m]))
+                .or_else(|| self.decks.iter().find_map(bpm));
+            self.sampler.render(lp, rp, rate, master_bpm);
+            let mut bpms = [None; DECKS + 1];
+            for (b, d) in bpms.iter_mut().zip(&self.decks) {
+                *b = bpm(d);
+            }
+            bpms[DECKS] = master_bpm;
             let decks: [(&[f32], &[f32]); DECKS] =
                 std::array::from_fn(|d| (&voices[2 * d][..n], &voices[2 * d + 1][..n]));
             self.mixer.process(
                 &decks,
+                bpms,
                 (lp, rp),
                 &mut self.block[2 * start..2 * (start + n)],
             );
+            self.cue_block[2 * start..2 * (start + n)].copy_from_slice(&self.mixer.cue[..2 * n]);
             if let Some(finished) = self.preview.take_finished() {
                 self.discard(Garbage::Track(finished));
             }
             start += n;
         }
         self.frames_rendered += frames as u64;
+        if let Some(tap) = &mut self.recorder {
+            tap.push(&self.block[..2 * frames]);
+        }
         &self.block[..2 * frames]
+    }
+
+    /// Frame `i` of the last rendered block, on every bus.
+    pub(crate) fn buses(&self, i: usize) -> crate::output::Buses {
+        let s = &self.mixer.settings;
+        let d = &self.deck_block[2 * DECKS * i..2 * DECKS * (i + 1)];
+        crate::output::Buses {
+            master: [self.block[2 * i], self.block[2 * i + 1]],
+            cue: [self.cue_block[2 * i], self.cue_block[2 * i + 1]],
+            decks: std::array::from_fn(|k| [d[2 * k], d[2 * k + 1]]),
+            cue_mix: s.cue_mix,
+            phones_level: s.phones_level,
+            booth_level: s.booth_level,
+        }
     }
 
     /// Fills interleaved stereo `out`, the first frame heard at `at_ms`.
@@ -419,6 +523,9 @@ impl Core {
             Control::Load { deck, track } => {
                 let gain_db = track.gain_db;
                 let (pcm, grid) = self.decks[deck].load(track);
+                if let Some(stems) = self.decks[deck].stems.take() {
+                    self.discard(Garbage::Stems(stems));
+                }
                 self.decks[deck].after_load(self.auto_cue, self.hot_cue_auto_load);
                 if let Some(pcm) = pcm {
                     self.discard(Garbage::Track(pcm));
@@ -436,6 +543,48 @@ impl Core {
                 }
             }
             Control::Pause(deck) => self.decks[deck].pause(),
+            Control::Stems {
+                deck,
+                load_id,
+                stems,
+            } => {
+                let d = &mut self.decks[deck];
+                let stems = if d.load_id == load_id { stems } else { None };
+                if let Some(old) = std::mem::replace(&mut d.stems, stems) {
+                    self.discard(Garbage::Stems(old));
+                }
+            }
+            Control::StemGains { deck, gains } => self.decks[deck].stem_gains = gains,
+            Control::Routing(routing) => self.routing = routing,
+            Control::SamplerLoad { slot, pcm, bpm } => {
+                let s = &mut self.sampler.slots[slot];
+                s.playing = false;
+                s.bpm = bpm;
+                if let Some(old) = std::mem::replace(&mut s.pcm, pcm) {
+                    self.discard(Garbage::Track(old));
+                }
+            }
+            Control::SamplerPlay { slot, play } => self.sampler.play(slot, play),
+            Control::SamplerSet { slot, volume } => {
+                if let Some((slot, settings)) = slot {
+                    self.sampler.slots[slot].settings = settings;
+                }
+                if let Some(volume) = volume {
+                    self.sampler.volume = volume.clamp(0.0, 1.0);
+                }
+            }
+            // The old tap only lets go of the ring; the writer frees it.
+            Control::Record(tap) => self.recorder = tap,
+            Control::Release { deck, kind, beats } => {
+                let d = &mut self.decks[deck];
+                let bpm = d.original_bpm().filter(|b| *b > 0.0).unwrap_or(120.0) * d.nominal_rate;
+                let beat = 60.0 / bpm * self.device_rate;
+                d.start_release(kind, (beats * beat) as u32);
+                if kind == crate::ReleaseFx::EchoOut && d.release.is_some() {
+                    let tail = (beats + crate::fx::ECHO_OUT_TAIL_BEATS) * beat;
+                    self.mixer.channels[deck].release.echo_out(tail as u32);
+                }
+            }
             Control::Cue { deck, press } => {
                 if press {
                     self.decks[deck].cue_press();
@@ -669,12 +818,46 @@ impl Core {
             if let Some(db) = update.auto_gain_db {
                 channel.auto_gain_db = db.clamp(AUTO_GAIN_MIN_DB, AUTO_GAIN_MAX_DB);
             }
+            if let Some(fx) = update.color_fx {
+                channel.color_fx = fx;
+            }
+            if let Some(knob) = update.color {
+                channel.color = knob.clamp(-1.0, 1.0);
+            }
+            if let Some(cue) = update.cue {
+                channel.cue = cue;
+            }
         }
         if let Some(x) = update.crossfader {
             settings.crossfader = x.clamp(-1.0, 1.0);
         }
         if let Some(volume) = update.master_volume {
             settings.master_volume = volume.clamp(0.0, 1.0);
+        }
+        for (value, setting) in [
+            (update.cue_mix, &mut settings.cue_mix),
+            (update.phones_level, &mut settings.phones_level),
+            (update.booth_level, &mut settings.booth_level),
+        ] {
+            if let Some(v) = value {
+                *setting = v.clamp(0.0, 1.0);
+            }
+        }
+        let (fx, b) = (&mut settings.beat_fx, update.beat_fx);
+        if let Some(kind) = b.fx {
+            fx.fx = kind;
+        }
+        if let Some(beats) = b.beats {
+            fx.beats = beats.clamp(crate::MIN_FX_BEATS, crate::MAX_FX_BEATS);
+        }
+        if let Some(level) = b.level {
+            fx.level = level.clamp(0.0, 1.0);
+        }
+        if let Some(on) = b.on {
+            fx.on = on;
+        }
+        if let Some(channel) = b.channel {
+            fx.channel = channel;
         }
     }
 
@@ -797,6 +980,8 @@ impl Core {
                 position: self.preview.pos,
             },
             mixer: self.mixer.settings,
+            levels: self.mixer.levels,
+            sampler: self.sampler.snapshot(),
             hot_cue_gate: self.hot_cue_gate,
             smart_cue: self.smart_cue,
             auto_cue: self.auto_cue,
@@ -836,6 +1021,8 @@ impl Core {
             quantize: d.quantize,
             key_lock: d.key_lock,
             key_shift: d.key_shift,
+            stems: d.stems.is_some(),
+            stem_gains: d.stem_gains,
             slip: d.slip,
             reverse: d.reverse,
             slip_position: d.slip_position(),

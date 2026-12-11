@@ -280,20 +280,6 @@ fn write_wav(path: &Path, sample_rate: u32, samples: &[f32]) {
     std::fs::write(path, file).unwrap();
 }
 
-/// 80-bit IEEE extended, as AIFF stores its sample rate.
-fn extended(value: u32) -> [u8; 10] {
-    let mut mantissa = value as u64;
-    let mut exponent: u16 = 16383 + 63;
-    while mantissa & (1 << 63) == 0 {
-        mantissa <<= 1;
-        exponent -= 1;
-    }
-    let mut out = [0u8; 10];
-    out[..2].copy_from_slice(&exponent.to_be_bytes());
-    out[2..].copy_from_slice(&mantissa.to_be_bytes());
-    out
-}
-
 fn write_aiff(path: &Path, sample_rate: u32, samples: &[f32]) {
     let data: Vec<u8> = samples
         .iter()
@@ -304,7 +290,7 @@ fn write_aiff(path: &Path, sample_rate: u32, samples: &[f32]) {
     comm.extend_from_slice(&2i16.to_be_bytes());
     comm.extend_from_slice(&frames.to_be_bytes());
     comm.extend_from_slice(&16i16.to_be_bytes());
-    comm.extend_from_slice(&extended(sample_rate));
+    comm.extend_from_slice(&crate::record::extended(sample_rate));
     let mut body = Vec::new();
     body.extend_from_slice(b"AIFF");
     body.extend_from_slice(b"COMM");
@@ -2771,6 +2757,7 @@ fn switches_output_device() {
             device: Some(real.name.clone()),
             buffer_frames: Some(512),
             sample_rate: real.sample_rates.last().copied(),
+            ..Default::default()
         })
         .unwrap();
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
@@ -2809,6 +2796,7 @@ fn switches_output_device() {
             device: Some(real.name.clone()),
             buffer_frames: None,
             sample_rate: Some(original),
+            ..Default::default()
         })
         .unwrap();
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
@@ -2820,6 +2808,400 @@ fn switches_output_device() {
         original,
         "back to the rate it had"
     );
+}
+
+// Release FX -------------------------------------------------------------------
+
+#[test]
+fn vinyl_brake_and_backspin_slow_to_a_stop_and_pause() {
+    use crate::ReleaseFx;
+    let engine = Engine::offline(RATE);
+    click_deck(&engine, 1, 120.0, 0.0, vec![]);
+    engine.play(1).unwrap();
+    render(&engine, 1.0);
+    // Brake over one beat (0.5 s): speed falls 1 → 0, so it travels 0.25 s.
+    engine.release(1, ReleaseFx::VinylBrake, 1.0).unwrap();
+    render(&engine, 1.0);
+    let state = engine.deck(1).unwrap();
+    assert!(!state.playing, "the brake ends paused");
+    assert_near(state.position_us, us(1.25), 5_000.0, "after the brake");
+
+    engine.seek(1, us(2.0)).unwrap();
+    engine.play(1).unwrap();
+    // Backspin over two beats (1 s): −3·t² from t = 1 to 0, so 1 s back.
+    engine.release(1, ReleaseFx::Backspin, 2.0).unwrap();
+    render(&engine, 1.5);
+    let state = engine.deck(1).unwrap();
+    assert!(!state.playing, "the backspin ends paused");
+    assert_near(state.position_us, us(1.0), 10_000.0, "after the backspin");
+}
+
+#[test]
+fn echo_out_stops_the_deck_and_its_echoes_ring_on_then_fade() {
+    use crate::ReleaseFx;
+    let engine = Engine::offline(RATE);
+    deck_one_only(&engine);
+    click_deck(&engine, 1, 120.0, 0.0, vec![]);
+    engine.play(1).unwrap();
+    render(&engine, 1.0);
+    engine.release(1, ReleaseFx::EchoOut, 1.0).unwrap();
+    render(&engine, 0.6);
+    let state = engine.deck(1).unwrap();
+    assert!(!state.playing, "the deck stops after a beat");
+    assert_near(
+        state.position_us,
+        us(1.5),
+        5_000.0,
+        "stopped after one beat",
+    );
+    // The echoes go on with the deck stopped…
+    let ringing = render(&engine, 1.0);
+    assert!(
+        ringing.iter().any(|x| x.abs() > 0.02),
+        "echoes after the stop"
+    );
+    // …and are gone once the tail's over (8 beats = 4 s).
+    render(&engine, 4.0);
+    let after = render(&engine, 0.5);
+    assert!(
+        after.iter().all(|x| x.abs() < 1e-4),
+        "silent after the tail"
+    );
+}
+
+// Headphones and routing --------------------------------------------------------
+
+#[test]
+fn routing_sends_master_phones_booth_and_decks_to_their_outputs() {
+    use crate::output::{Buses, route};
+    use crate::{MixerMode, OutputRouting};
+    let b = Buses {
+        master: [0.4, 0.2],
+        cue: [0.1, 0.3],
+        decks: [[0.5, 0.6], [0.7, 0.8], [0.0, 0.0], [0.0, 0.0]],
+        cue_mix: 0.0,
+        phones_level: 1.0,
+        booth_level: 0.5,
+    };
+    let mut out = [9.0; 6];
+    // Stereo by default: master on 1–2, nothing else.
+    route(&mut out, &b, &OutputRouting::default());
+    assert_eq!(out, [0.4, 0.2, 0.0, 0.0, 0.0, 0.0]);
+    // Phones on 3–4 (cue only, then half master), booth on 5–6.
+    let r = OutputRouting {
+        phones: Some(3),
+        booth: Some(5),
+        ..Default::default()
+    };
+    route(&mut out, &b, &r);
+    assert_eq!(out, [0.4, 0.2, 0.1, 0.3, 0.2, 0.1]);
+    route(&mut out, &Buses { cue_mix: 0.5, ..b }, &r);
+    assert!(
+        (out[2] - 0.25).abs() < 1e-6 && (out[3] - 0.25).abs() < 1e-6,
+        "{out:?}"
+    );
+    // Split on a stereo output: cue mono left, master mono right.
+    let mut two = [0.0; 2];
+    route(
+        &mut two,
+        &b,
+        &OutputRouting {
+            split_cue: true,
+            ..Default::default()
+        },
+    );
+    assert!(
+        (two[0] - 0.2).abs() < 1e-6 && (two[1] - 0.3).abs() < 1e-6,
+        "{two:?}"
+    );
+    // External mixer: each deck unmixed on its own pair; a pair past the device's outputs is dropped.
+    let ext = OutputRouting {
+        mode: MixerMode::External,
+        ..Default::default()
+    };
+    let mut four = [0.0; 4];
+    route(&mut four, &b, &ext);
+    assert_eq!(four, [0.5, 0.6, 0.7, 0.8]);
+    route(&mut two, &b, &ext);
+    assert_eq!(two, [0.5, 0.6]);
+}
+
+// Recording --------------------------------------------------------------------
+
+#[test]
+fn records_the_master_to_wav_and_aiff_files() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["set.wav", "set.aiff"] {
+        let engine = Engine::offline(RATE);
+        deck_one_only(&engine);
+        click_deck(&engine, 1, 120.0, 0.0, vec![]);
+        engine.play(1).unwrap();
+        let path = dir.path().join("Recordings").join(name);
+        engine.record_start(&path).unwrap();
+        assert!(
+            engine.record_start(&path).is_err(),
+            "one recording at a time"
+        );
+        let heard = render(&engine, 2.0);
+        assert!(engine.recording().is_some());
+        let done = engine.record_stop().unwrap();
+        assert_eq!(done.error, None);
+        assert_eq!(done.dropped_frames, 0);
+        assert!((done.seconds - 2.0).abs() < 1e-3, "{}", done.seconds);
+        // It holds what was heard, to 24-bit precision…
+        let bytes = std::fs::read(&path).unwrap();
+        let aiff = name.ends_with(".aiff");
+        let data = &bytes[if aiff { 54 } else { 44 }..];
+        assert_eq!(data.len(), heard.len() * 3);
+        let back: Vec<f32> = data
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|b| {
+                let b = if aiff {
+                    [b[2], b[1], b[0]]
+                } else {
+                    [b[0], b[1], b[2]]
+                };
+                (i32::from_le_bytes([0, b[0], b[1], b[2]]) >> 8) as f32 / 8_388_607.0
+            })
+            .collect();
+        let worst = back
+            .iter()
+            .zip(&heard)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0f32, f32::max);
+        assert!(worst < 1e-5, "{name}: off by {worst}");
+        assert!(heard.iter().any(|x| x.abs() > 0.1), "something was playing");
+        assert!(engine.record_stop().is_err(), "not recording now");
+        // …and loads like any other file.
+        let player = Engine::offline(RATE);
+        player.load(1, file(&path)).unwrap();
+        let state = player
+            .wait_until_loaded(1, Duration::from_secs(10))
+            .unwrap();
+        assert_eq!(state.error, None, "{name}");
+        assert_eq!(state.duration_us, 2_000_000, "{name}");
+    }
+}
+
+// Sampler ----------------------------------------------------------------------
+
+fn sample(seconds: f64, bpm: Option<f64>) -> crate::SamplerRequest {
+    crate::SamplerRequest {
+        track_id: None,
+        source: Source::Samples {
+            sample_rate: RATE,
+            channels: 2,
+            samples: tones(RATE, seconds, &[(440.0, 0.5)]),
+        },
+        bpm,
+        duration_secs: None,
+    }
+}
+
+/// Seconds into `out` the last sound is heard.
+fn last_sound(out: &[f32]) -> f64 {
+    let i = left(out)
+        .iter()
+        .rposition(|x| x.abs() > 1e-3)
+        .map_or(0, |i| i + 1);
+    i as f64 / RATE as f64
+}
+
+#[test]
+fn sampler_slots_play_one_shot_loop_gain_and_sync() {
+    use crate::SamplerMode;
+    let engine = Engine::offline(RATE);
+    let state = engine
+        .sampler_load(1, Some(sample(0.25, Some(60.0))))
+        .unwrap();
+    assert_eq!(state.slots.len(), 1);
+    assert_eq!(state.slots[0].slot, 1);
+    assert!(engine.sampler_load(17, None).is_err());
+
+    // One-shot: plays its 0.25 s once.
+    engine.sampler_play(1, true).unwrap();
+    let out = render(&engine, 0.6);
+    assert!(
+        (last_sound(&out) - 0.25).abs() < 0.01,
+        "{}",
+        last_sound(&out)
+    );
+    assert!(!engine.sampler().slots[0].playing, "done");
+
+    // Loop: still going a second later, until stopped.
+    engine
+        .sampler_set(Some(1), Some(SamplerMode::Loop), None, None, None)
+        .unwrap();
+    engine.sampler_play(1, true).unwrap();
+    let out = render(&engine, 1.0);
+    assert!(last_sound(&out) > 0.99);
+    engine.sampler_play(1, false).unwrap();
+    let out = render(&engine, 0.2);
+    assert!(last_sound(&out) < 0.01, "stopped with a short fade");
+
+    // Gain 0 is silent; the sampler volume scales every slot.
+    engine
+        .sampler_set(Some(1), Some(SamplerMode::OneShot), Some(0.0), None, None)
+        .unwrap();
+    engine.sampler_play(1, true).unwrap();
+    assert_eq!(last_sound(&render(&engine, 0.3)), 0.0);
+    engine
+        .sampler_set(Some(1), None, Some(1.0), None, Some(0.5))
+        .unwrap();
+    engine.sampler_play(1, true).unwrap();
+    let peak = left(&render(&engine, 0.2))
+        .iter()
+        .fold(0f32, |m, x| m.max(x.abs()));
+    assert!((peak - 0.25).abs() < 0.01, "0.5 × 0.5: {peak}");
+
+    // Sync: a 60 BPM sample with a 120 BPM deck plays twice as fast.
+    click_deck(&engine, 2, 120.0, 0.0, vec![]);
+    engine
+        .set_mixer(MixerSettingsUpdate {
+            deck: Some(2),
+            volume: Some(0.0),
+            ..Default::default()
+        })
+        .unwrap();
+    engine
+        .sampler_set(Some(1), None, None, Some(true), Some(1.0))
+        .unwrap();
+    render(&engine, 0.3);
+    engine.sampler_play(1, true).unwrap();
+    let out = render(&engine, 0.5);
+    assert!(
+        (last_sound(&out) - 0.125).abs() < 0.01,
+        "{}",
+        last_sound(&out)
+    );
+
+    // Emptied.
+    assert!(engine.sampler_load(1, None).unwrap().slots.is_empty());
+}
+
+// Automix ----------------------------------------------------------------------
+
+#[test]
+fn automix_plays_a_queue_through_with_beat_synced_crossfades() {
+    use crate::AutomixSettings;
+    let engine = Engine::offline(RATE);
+    let track = |id: i64, bpm: f64| {
+        let beats = (6.0 * bpm / 60.0) as usize;
+        LoadRequest {
+            track_id: Some(id),
+            ..samples(
+                RATE,
+                click_track(RATE, bpm, 0.0, 6.0),
+                Some(grid(0.0, bpm, beats)),
+                vec![],
+            )
+        }
+    };
+    let state = engine
+        .automix_start(
+            vec![track(1, 120.0), track(2, 126.0), track(3, 120.0)],
+            AutomixSettings {
+                fade_secs: 2.0,
+                sync: true,
+            },
+        )
+        .unwrap();
+    assert!(state.on);
+    // (seconds, deck 1 playing, deck 2 playing, crossfader, automix deck)
+    let mut log = Vec::new();
+    for step in 1..=400 {
+        render(&engine, 0.05);
+        let (d1, d2) = (engine.deck(1).unwrap(), engine.deck(2).unwrap());
+        log.push((
+            step as f64 * 0.05,
+            d1.playing,
+            d2.playing,
+            engine.mixer().crossfader,
+            engine.automix(),
+            d2.bpm,
+        ));
+    }
+    let at = |s: f64| log.iter().find(|l| (l.0 - s).abs() < 0.026).unwrap();
+    // Track 1 alone on deck 1, track 2 waiting on deck 2.
+    let early = at(1.0);
+    assert!(early.1 && !early.2 && early.3 == -1.0, "{early:?}");
+    assert_eq!(engine.automix().queued.len(), 0, "track 3 waits for deck 1");
+    // Two seconds before the end deck 2 comes in, synced to 120, and the
+    // crossfader moves across.
+    let mid = at(5.0);
+    assert!(mid.1 && mid.2 && mid.4.fading, "{mid:?}");
+    assert!(mid.3 > -0.2 && mid.3 < 0.2, "halfway: {}", mid.3);
+    assert!(
+        (mid.5.unwrap() - 120.0).abs() < 0.01,
+        "beat-synced to the playing track"
+    );
+    let swapped = at(6.5);
+    assert!(
+        !swapped.1 && swapped.2 && swapped.3 == 1.0 && swapped.4.deck == 2,
+        "{swapped:?}"
+    );
+    // Track 3 comes in on deck 1 the same way, then automix ends with the queue.
+    let third = log.iter().find(|l| l.0 > 7.0 && l.1).expect("deck 1 again");
+    // Deck 2 came in at 4 s playing its 126 BPM track at 120 (0.952×), so it
+    // lasts 6.3 s and the next fade is due 2 s before that: at 8.3 s.
+    let rate = 120.0 / 126.0;
+    let due = 4.0 + (6.0 - 2.0 * rate) / rate;
+    assert!(
+        (third.0 - due).abs() < 0.1,
+        "two seconds before deck 2's end: {} vs {due}",
+        third.0
+    );
+    let last = log.last().unwrap();
+    assert!(!last.1 && !last.2 && !last.4.on, "{last:?}");
+}
+
+#[test]
+fn stems_play_at_their_own_levels() {
+    let engine = Engine::offline(RATE);
+    deck_one_only(&engine);
+    // Four stems, one tone each; the track is their sum.
+    let freqs = [300.0, 500.0, 700.0, 900.0];
+    let parts: Vec<(f64, f32)> = freqs.iter().map(|&f| (f, 0.2)).collect();
+    engine
+        .load(1, samples(RATE, tones(RATE, 10.0, &parts), None, vec![]))
+        .unwrap();
+    let stem = |f: f64| Source::Samples {
+        sample_rate: RATE,
+        channels: 2,
+        samples: tones(RATE, 10.0, &[(f, 0.2)]),
+    };
+    let state = engine.deck_stems(1, Some(freqs.map(stem))).unwrap();
+    render(&engine, 0.01);
+    assert_eq!(
+        engine.deck(1).unwrap().stems,
+        Some([1.0; 4]),
+        "{:?}",
+        state.stems
+    );
+    engine.play(1).unwrap();
+    let heard = |out: &[f32]| freqs.map(|f| amplitude(&left(out), f, RATE));
+    let all = heard(&render(&engine, 0.5));
+    // Vocals off, drums at half.
+    engine.set_stem_gains(1, [0.0, 0.5, 1.0, 1.0]).unwrap();
+    render(&engine, 0.05);
+    let mixed = heard(&render(&engine, 0.5));
+    assert!(
+        db(mixed[0] / all[0]) < -40.0,
+        "vocals muted: {mixed:?} vs {all:?}"
+    );
+    assert!(
+        (db(mixed[1] / all[1]) + 6.0).abs() < 0.5,
+        "drums at half: {mixed:?}"
+    );
+    assert!(db(mixed[2] / all[2]).abs() < 0.5 && db(mixed[3] / all[3]).abs() < 0.5);
+    // A new track drops the stems and their levels.
+    engine
+        .load(1, samples(RATE, tones(RATE, 10.0, &parts), None, vec![]))
+        .unwrap();
+    render(&engine, 0.01);
+    assert_eq!(engine.deck(1).unwrap().stems, None);
 }
 
 // Slip, reverse, brake, loop roll ------------------------------------------------

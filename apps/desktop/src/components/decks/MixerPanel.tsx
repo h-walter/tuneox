@@ -3,9 +3,14 @@
 // TuneOx's extras (EQ knobs, channel faders, master volume) live behind the
 // "Mixer" toggle.
 
-import { mixerSet } from "../../decks/actions";
-import { useMixer, useTrackData, useDeck } from "../../decks/hooks";
-import type { DeckId } from "../../decks/types";
+import { useEffect, useState } from "react";
+import { applyEngineMixer, mixerSet } from "../../decks/actions";
+import { meterFill } from "../../decks/meter";
+import { commands, type BeatFxInput, type Recording } from "../../decks/commands";
+import { run } from "../../api";
+import { toast } from "../../decks/toast";
+import { useLevels, useMixer, useTrackData, useDeck } from "../../decks/hooks";
+import type { BeatFx, ColorFx, DeckId, FxChannel } from "../../decks/types";
 import { DeckButton, Fader, Knob } from "./controls";
 
 /** A-GAIN range: what the spec lets a track's gain apply. */
@@ -90,8 +95,27 @@ function formatEq(db: number): string {
   return db <= -80 ? "−∞ dB" : `${db > 0 ? "+" : ""}${db.toFixed(1)} dB`;
 }
 
+/** Colour FX names as the DJM shows them. */
+const COLOR_FX: Record<ColorFx, string> = {
+  filter: "FILTER",
+  space: "SPACE",
+  dub_echo: "DUB ECHO",
+  noise: "NOISE",
+  crush: "CRUSH",
+};
+
+function Meter({ level, title }: { level: number; title: string }) {
+  const fill = meterFill(level);
+  return (
+    <div className={`meter${level >= 0.966 ? " hot" : ""}`} title={title}>
+      <div className="meter-mask" style={{ height: `${(1 - fill) * 100}%` }} />
+    </div>
+  );
+}
+
 function ExtrasChannel({ deck }: { deck: DeckId }) {
   const mixer = useMixer();
+  const levels = useLevels();
   const channel = mixer.channels[deck - 1];
   const eq = (band: "eq_high" | "eq_mid" | "eq_low", label: string) => (
     <Knob
@@ -113,6 +137,30 @@ function ExtrasChannel({ deck }: { deck: DeckId }) {
         {eq("eq_high", "HI")}
         {eq("eq_mid", "MID")}
         {eq("eq_low", "LOW")}
+        <Knob
+          className="color"
+          size={26}
+          bipolar
+          label="COLOR"
+          value={channel.color}
+          min={-1}
+          max={1}
+          title={`Colour FX: ${COLOR_FX[channel.color_fx]}${channel.color === 0 ? " (off)" : ""} · double-click for off`}
+          onChange={(v) => mixerSet({ deck, color: Math.abs(v) < 0.02 ? 0 : Math.round(v * 100) / 100 })}
+          onReset={() => mixerSet({ deck, color: 0 })}
+        />
+        <select
+          className="color-fx"
+          value={channel.color_fx}
+          title="Colour FX for this channel"
+          onChange={(e) => mixerSet({ deck, color_fx: e.target.value as ColorFx })}
+        >
+          {(Object.keys(COLOR_FX) as ColorFx[]).map((fx) => (
+            <option key={fx} value={fx}>
+              {COLOR_FX[fx]}
+            </option>
+          ))}
+        </select>
       </div>
       <Fader
         className="channel-fader"
@@ -123,16 +171,181 @@ function ExtrasChannel({ deck }: { deck: DeckId }) {
         onChange={(v) => mixerSet({ deck, volume: Math.round(v * 1000) / 1000 })}
         onReset={() => mixerSet({ deck, volume: 1 })}
       />
+      <Meter level={levels.channels[deck - 1]} title={`Channel ${deck} level`} />
+      <DeckButton
+        className="cue-phones"
+        active={channel.cue}
+        title="Headphone cue for this channel"
+        onClick={() => mixerSet({ deck, cue: !channel.cue })}
+      >
+        🎧
+      </DeckButton>
     </div>
   );
 }
 
+const BEAT_FX: Record<BeatFx, string> = {
+  delay: "DELAY",
+  echo: "ECHO",
+  reverb: "REVERB",
+  flanger: "FLANGER",
+  phaser: "PHASER",
+  filter: "FILTER",
+  roll: "ROLL",
+  trans: "TRANS",
+};
+const FX_BEATS = [1 / 16, 1 / 8, 1 / 4, 1 / 2, 3 / 4, 1, 2, 4, 8, 16];
+const beatLabel = (b: number) => (b >= 1 ? String(b) : b === 0.75 ? "3/4" : `1/${Math.round(1 / b)}`);
+
+const fxSet = (input: BeatFxInput) => commands.fxSet(input).then(applyEngineMixer, toast);
+
+/** Beat FX: effect, time in beats, channel, level and ON, as a DJM's Beat FX section. */
+function BeatFxPanel() {
+  const { beat_fx: fx } = useMixer();
+  return (
+    <div className="beat-fx">
+      <span className="strip-label">BEAT FX</span>
+      <select value={fx.fx} title="Beat FX" onChange={(e) => fxSet({ fx: e.target.value as BeatFx })}>
+        {(Object.keys(BEAT_FX) as BeatFx[]).map((k) => (
+          <option key={k} value={k}>
+            {BEAT_FX[k]}
+          </option>
+        ))}
+      </select>
+      <select
+        value={fx.beats}
+        title="Beat FX time, in beats"
+        disabled={fx.fx === "reverb"}
+        onChange={(e) => fxSet({ beats: Number(e.target.value) })}
+      >
+        {FX_BEATS.map((b) => (
+          <option key={b} value={b}>
+            {beatLabel(b)}
+          </option>
+        ))}
+      </select>
+      <select value={fx.channel} title="Beat FX channel" onChange={(e) => fxSet({ channel: e.target.value as FxChannel })}>
+        <option value="1">CH 1</option>
+        <option value="2">CH 2</option>
+        <option value="master">MST</option>
+      </select>
+      <Knob
+        className="fx-level"
+        size={24}
+        label="LEVEL"
+        value={fx.level}
+        min={0}
+        max={1}
+        title={`Beat FX level/depth ${Math.round(fx.level * 100)} %`}
+        onChange={(v) => fxSet({ level: Math.round(v * 100) / 100 })}
+        onReset={() => fxSet({ level: 0.5 })}
+      />
+      <DeckButton
+        className="fx-on"
+        active={fx.on}
+        title="Beat FX on/off"
+        onClick={() => commands.fxEnable(!fx.on).then(applyEngineMixer, toast)}
+      >
+        ON
+      </DeckButton>
+      {([1, 2] as DeckId[]).map((deck) => (
+        <span key={deck} className="release-fx" title="Release FX: vinyl brake, backspin, echo out">
+          {deck}
+          <DeckButton title={`Vinyl brake deck ${deck}`} onClick={() => commands.fxRelease(deck, "vinyl_brake").catch(toast)}>
+            BRK
+          </DeckButton>
+          <DeckButton title={`Backspin deck ${deck}`} onClick={() => commands.fxRelease(deck, "backspin").catch(toast)}>
+            SPIN
+          </DeckButton>
+          <DeckButton title={`Echo out deck ${deck}`} onClick={() => commands.fxRelease(deck, "echo_out").catch(toast)}>
+            ECHO
+          </DeckButton>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+const STEM_NAMES = ["vocals", "drums", "bass", "other"] as const;
+
+/** Stem mutes for one deck: click a stem to mute or bring it back. */
+function StemButtons({ deck }: { deck: DeckId }) {
+  const { state } = useDeck(deck);
+  const levels = state.stems ?? [1, 1, 1, 1];
+  return (
+    <span className="stems" title="Stems: mute vocals, drums, bass or other">
+      {STEM_NAMES.map((name, i) => (
+        <DeckButton
+          key={name}
+          active={levels[i] > 0}
+          disabled={state.track_id == null}
+          title={`${levels[i] > 0 ? "Mute" : "Bring back"} the ${name} on deck ${deck}`}
+          onClick={() => run("deck_stem_set", { deck, [name]: levels[i] > 0 ? 0 : 1 }).catch(toast)}
+        >
+          {name.slice(0, 3).toUpperCase()}
+        </DeckButton>
+      ))}
+    </span>
+  );
+}
+
 /** TuneOx extras beyond the DUAL PLAYER. */
+const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+/** REC: records the master; shows how long while it goes. */
+function RecordButton() {
+  const [recording, setRecording] = useState<Recording | null>(null);
+  const [last, setLast] = useState<Recording | null>(null);
+  useEffect(() => {
+    commands.recordStatus().then(setRecording, () => {});
+  }, []);
+  const going = recording !== null;
+  useEffect(() => {
+    if (!going) return;
+    const timer = setInterval(() => commands.recordStatus().then(setRecording, () => {}), 500);
+    return () => clearInterval(timer);
+  }, [going]);
+  const toggle = async () => {
+    try {
+      if (recording) {
+        const done = await commands.recordStop();
+        setRecording(null);
+        setLast(done);
+        if (done.error) toast(`Recording stopped early: ${done.error}`);
+      } else {
+        setRecording(await commands.recordStart());
+      }
+    } catch (e) {
+      toast(e);
+    }
+  };
+  return (
+    <DeckButton
+      className="rec"
+      active={recording !== null}
+      title={
+        recording
+          ? `Recording the master to ${recording.path} · click to stop`
+          : last
+            ? `Record the master (last: ${last.path}, ${clock(last.seconds)})`
+            : "Record the master"
+      }
+      onClick={toggle}
+    >
+      {recording ? `● ${clock(recording.seconds)}` : "REC"}
+    </DeckButton>
+  );
+}
+
 export function MixerExtras() {
   const mixer = useMixer();
+  const levels = useLevels();
+  const limiting = levels.limiter_db < -0.5;
   return (
     <div className="mix-extras">
       <ExtrasChannel deck={1} />
+      <StemButtons deck={1} />
+      <StemButtons deck={2} />
       <div className="master">
         <span className="strip-label">MASTER {Math.round(mixer.master_volume * 100)}%</span>
         <Fader
@@ -144,7 +357,49 @@ export function MixerExtras() {
           title="Master volume"
           onChange={(v) => mixerSet({ master_volume: Math.round(v * 1000) / 1000 })}
         />
+        <div className="master-meters">
+          <Meter level={levels.master[0]} title="Master left" />
+          <Meter level={levels.master[1]} title="Master right" />
+          <span
+            className={`limit${limiting ? " on" : ""}`}
+            title={`Master limiter: keeps the mix under −0.3 dBFS${limiting ? ` (now ${levels.limiter_db.toFixed(1)} dB)` : ""}`}
+          >
+            LIMIT
+          </span>
+          <RecordButton />
+        </div>
+        <div className="phones">
+          <Knob
+            size={22}
+            label="MIX"
+            value={mixer.cue_mix}
+            min={0}
+            max={1}
+            title="Headphones: cue … master"
+            onChange={(v) => mixerSet({ cue_mix: Math.round(v * 100) / 100 })}
+            onReset={() => mixerSet({ cue_mix: 0.5 })}
+          />
+          <Knob
+            size={22}
+            label="PHONES"
+            value={mixer.phones_level}
+            min={0}
+            max={1}
+            title={`Headphone level ${Math.round(mixer.phones_level * 100)} %`}
+            onChange={(v) => mixerSet({ phones_level: Math.round(v * 100) / 100 })}
+          />
+          <Knob
+            size={22}
+            label="BOOTH"
+            value={mixer.booth_level}
+            min={0}
+            max={1}
+            title={`Booth level ${Math.round(mixer.booth_level * 100)} %`}
+            onChange={(v) => mixerSet({ booth_level: Math.round(v * 100) / 100 })}
+          />
+        </div>
       </div>
+      <BeatFxPanel />
       <ExtrasChannel deck={2} />
     </div>
   );

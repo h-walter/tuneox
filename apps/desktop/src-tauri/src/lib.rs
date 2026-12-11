@@ -174,6 +174,12 @@ fn open_contexts() -> Result<Contexts, String> {
         reads: names(|c| c.effect == Effect::Read),
     };
     serve_library(&path, &contexts);
+    // MIDI controllers drive the player like the window does.
+    let midi = contexts.clone();
+    tuneox_commands::midi::install(tuneox_commands::midi::MidiHost::start(
+        move |name, input| midi.run(name, input, Box::new(|_| {})).ok(),
+        Some(tuneox_commands::midi::store_path(&path)),
+    ));
     Ok(contexts)
 }
 
@@ -227,6 +233,7 @@ fn forward_events(app: &AppHandle, engine: &Engine) {
             EngineEvent::Deck(deck) => app.emit("tuneox://deck", deck),
             EngineEvent::Mixer(mixer) => app.emit("tuneox://mixer", mixer),
             EngineEvent::Preview(preview) => app.emit("tuneox://preview", preview),
+            EngineEvent::Levels(levels) => app.emit("tuneox://levels", levels),
         };
     });
 }

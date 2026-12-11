@@ -443,6 +443,8 @@ feature = "Track Suggestion / AI recommendations from audio embeddings (local, n
 rekordbox = "AIRecommend*, embed_model, .3EX embeddings, browse::TrackSuggestionHeader"
 priority = "P2"
 commands = ["suggest_tracks"]
+tests = ["computes_track_embeddings"]
+notes = "suggest_tracks {track_id, limit, bpm_range} ranks the library on sound (embeddings standardised over the library; 60 %), tempo (within bpm_range %, half/double time counting; 25 %) and key (same or a Camelot neighbour; 15 %). Local, no cloud. On a real library copy the top suggestions for techno tracks were same-genre tracks within a few BPM. Not yet: a suggestions pane in the window, rekordbox's suggestion modes."
 
 [[item]]
 id = "B06"
@@ -577,6 +579,7 @@ feature = "Dynamic (variable tempo) grids"
 rekordbox = "Track analysis: dynamic BPM mode"
 priority = "P2"
 tests = ["detects_tempo_changes_into_a_variable_grid"]
+notes = "Analysis re-estimates the tempo in 30 s windows (±8 % of the track's); when a window's own tempo fits the onsets clearly better (×1.25) and differs by over 2 %, in two windows running, the grid follows each window's tempo (per-beat bpm, like rekordbox's dynamic grids); otherwise it stays constant. On 176 real tracks with steady rekordbox grids none turned variable and the on-beat rate was unchanged (75.2 % with or without). Not yet: gradual tempo ramps finer than 15 s steps, a dynamic/constant switch per track."
 
 [[item]]
 id = "A03"
@@ -630,6 +633,7 @@ feature = "Phrase analysis (intro/verse/chorus/…) with mood; editable"
 rekordbox = "analyzer::PhraseInfo, PSSI in .EXT, phrase_data"
 priority = "P2"
 commands = ["get_phrases", "set_phrases"]
+notes = "get_phrases reads rekordbox's phrase analysis; set_phrases {track_id, mood, phrases [{beat, label, fill}], end_beat} saves an edit in TuneOx's library (names checked against the mood's), used instead of rekordbox's, which isn't changed; reset goes back. Checked on a real rekordbox-analysed track: edit, read back, reset to its 17 phrases. Not yet: TuneOx's own phrase detection, a phrase editor in the window, writing edited phrases to exported sticks."
 
 [[item]]
 id = "A09"
@@ -664,6 +668,7 @@ rekordbox = "Embedding analysis; embed_model; .3EX"
 priority = "P2"
 commands = ["analyze_tracks"]
 tests = ["computes_track_embeddings"]
+notes = "Analysis keeps 24 numbers per track (per onset band: level relative to the others, its variation, its share of onsets) in a track_embedding table. analyze_tracks {embeddings: true} also computes them for tracks with rekordbox analysis without touching that analysis (about 2 s a track; 40 real tracks done in a library copy, their grids unchanged). Not yet: a learned embedding model, embeddings in the background on import."
 
 [[item]]
 id = "A13"
@@ -1012,6 +1017,10 @@ feature = "Headphone cue (separate output or split mono), cue/master mix"
 rekordbox = "Headphones cue; channel CUE buttons"
 priority = "P2"
 commands = ["mixer_set_cue"]
+ui = ["Headphone cue for this channel", "Headphones: cue … master"]
+tests = ["a_cued_channel_is_heard_pre_fader_on_the_cue_bus", "routing_sends_master_phones_booth_and_decks_to_their_outputs"]
+notes = "Each channel has a headphone CUE (mixer_set_cue, or mixer_set's cue): cued channels are summed pre-fader (post EQ, colour and beat FX, with auto gain), so a channel with its fader down is still heard. The headphones mix cue and master (cue_mix 0 = cue … 1 = master) at phones_level, on their own output pair, or split (cue mono left, master mono right) on a stereo output. Routing is set with set_output_routing. In the app: a 🎧 button under each channel, and MIX / PHONES knobs by the master; outputs in Audio output. Not checked on a multi-output interface."
+manual = ["With a 4-output interface (or a controller's phones out), set Headphones to outputs 3–4 in Audio output: cueing a channel with its fader down is heard only in the headphones, and MIX blends in the master", "On the laptop's own output, turn on Split cue: the cued deck is in the left ear, the master in the right"]
 
 [[item]]
 id = "X04"
@@ -1020,6 +1029,10 @@ feature = "External mixer mode / multichannel routing; booth output"
 rekordbox = "Mixer mode: Internal / External"
 priority = "P2"
 commands = ["set_output_routing"]
+ui = ["Headphones split: cue in the left ear, master in the right"]
+tests = ["routing_sends_master_phones_booth_and_decks_to_their_outputs", "output_routing_is_saved_with_the_device"]
+notes = "set_output_routing picks the mixer mode and outputs, saved with the audio device (settings.json audioOutput.routing) and applied without reopening the stream. Internal: master on its pair (default 1–2), headphones and booth (master at booth_level) on their own pairs if set. External mixer: deck 1 unmixed (no EQ, faders or FX) on the master pair and deck 2 on the next, for a hardware mixer. A pair past the device's last output isn't played; up to 32 outputs are routed. In the app: Mixer mode, Master, Headphones, Split cue and Booth in Audio output. Not checked on a multi-output interface."
+manual = ["With a 4-output interface, choose External mixer: deck 1 comes out of outputs 1–2 and deck 2 of 3–4, unmixed", "Set Booth to a spare pair: it carries the master at the BOOTH level"]
 
 [[item]]
 id = "X05"
@@ -1028,6 +1041,11 @@ feature = "Level meters and limiter on master"
 rekordbox = "rb::AudioDeviceManager::LevelMeter"
 priority = "P2"
 grep = [{ path = "crates/tuneox-audio/src", pattern = "(?i)limiter|peak_level" }]
+tests = ["the_limiter_keeps_the_master_under_full_scale_and_meters_show_it"]
+bun_tests = ["meters run from −48 dBFS to full scale"]
+ui = ["Master left"]
+notes = "The master's hard clip is now a stereo-linked peak limiter: instant attack to keep the louder side at −0.3 dBFS, 150 ms release, then a safety clamp. Peak meters per channel (after fader and crossfader, before the limiter, so they show overs) and for master left/right (after it), falling back at 20 dB/s, plus the limiter's gain reduction. The engine streams them as tuneox://levels about 20 times a second while there's signal and once at silence. In the app: a meter beside each channel fader and two master meters with a LIMIT light in the mixer extras, −48 to 0 dBFS."
+manual = ["Play two loud tracks with both channel faders up: the LIMIT light comes on and the master meters stop just under the top, with no audible clipping"]
 
 [[item]]
 id = "X06"
@@ -1046,6 +1064,10 @@ feature = "Beat FX (delay, echo, reverb, flanger, phaser, filter, roll, trans, �
 rekordbox = "Beat FX (414 effect classes)"
 priority = "P2"
 commands = ["fx_set", "fx_enable"]
+ui = ["Beat FX on/off"]
+tests = ["beat_fx_off_leaves_the_signal_alone", "every_beat_fx_changes_the_sound_and_stays_bounded", "the_delay_repeats_after_the_set_beats", "roll_loops_what_played_since_it_came_on", "trans_cuts_on_the_beat", "beat_fx_plays_on_the_channel_or_master_it_is_assigned_to"]
+notes = "Eight Beat FX timed in beats (1/16–16) of the assigned deck's tempo, or on master the sync master's (else the first deck with one; 120 BPM if none): DELAY (one repeat), ECHO (fading repeats), REVERB, FLANGER, PHASER and FILTER (one LFO cycle per setting), ROLL (loops what played since it came on) and TRANS (gate). Level/depth 0–1; fades in and out over 256 samples. Assignable to channel 1 or 2 (after its Colour FX, before the fader) or the master (before the master volume and limiter; the preview player isn't affected). fx_set / fx_enable; mixer state reports beat_fx. In the app: a BEAT FX row in the mixer extras. Not yet: LFOs and the gate start when the effect comes on, not on the grid's downbeat; no X-PAD or per-beat release. Not checked by ear."
+manual = ["Play a track with a grid and try each Beat FX at 1 beat on MST, CH 1 and CH 2: delay/echo repeats land on the beat, roll loops a beat cleanly, trans cuts in time"]
 
 [[item]]
 id = "F02"
@@ -1054,6 +1076,10 @@ feature = "Sound Colour FX (filter, space, dub echo, noise, crush) per channel"
 rekordbox = "Colour FX"
 priority = "P2"
 commands = ["fx_set_color"]
+ui = ["Colour FX for this channel"]
+tests = ["centred_knob_leaves_the_signal_alone", "the_filter_cuts_lows_to_the_right_and_highs_to_the_left", "effects_add_to_or_change_the_sound", "the_dub_echo_repeats_three_quarters_of_a_beat_later", "a_channels_colour_fx_plays_between_eq_and_fader"]
+notes = "Five DJM-style Sound Colour FX per channel, between the EQ and the fader, each on one knob (−1…1, 0 = bypassed, faded in and out over 256 samples): FILTER (resonant low-pass left, high-pass right, exponential sweep), SPACE (Schroeder reverb, dark or bright send), DUB ECHO (¾ beat at the deck's tempo, darker or brighter repeats), NOISE (filtered white noise) and CRUSH (bit depth and sample-rate reduction). fx_set_color sets them, and mixer_set takes color_fx/color too. In the app: a COLOR knob and an FX picker under each channel's EQ in the mixer extras. Not checked by ear."
+manual = ["Play a track and sweep each colour FX's knob both ways: FILTER, SPACE, DUB ECHO (in time), NOISE and CRUSH sound right, and centring the knob gives the dry sound back without a click"]
 
 [[item]]
 id = "F03"
@@ -1062,6 +1088,10 @@ feature = "Release FX (vinyl brake, echo out, backspin) and Pad FX"
 rekordbox = "ReleaseFxVinylBrake, ReleaseFxVinylBrakeEchoOut"
 priority = "P2"
 commands = ["fx_release"]
+ui = ["Release FX: vinyl brake, backspin, echo out"]
+tests = ["vinyl_brake_and_backspin_slow_to_a_stop_and_pause", "echo_out_stops_the_deck_and_its_echoes_ring_on_then_fade"]
+notes = "fx_release {deck, fx, beats}: vinyl_brake (speed falls linearly to 0 over `beats`, then the deck pauses), backspin (starts at 3× backwards, slowing quadratically to 0; stops at the track start) and echo_out (a ½-beat echo comes on, the deck stops after `beats`, the echoes ring on for 8 beats and fade). Beats are at the deck's tempo (120 BPM without a grid). In the app: BRK / SPIN / ECHO buttons for each deck in the BEAT FX row. Not yet: Pad FX (rekordbox's Pad FX banks)."
+manual = ["Play a track and press BRK, SPIN and ECHO on it: each sounds natural and leaves the deck paused"]
 
 [[item]]
 id = "F04"
@@ -1077,6 +1107,10 @@ feature = "Sampler: 16+ slots, banks, one-shot/loop, gain, sync, sampler playlis
 rekordbox = "Sampler; djmdSampler; updateSamplerGain"
 priority = "P2"
 commands = ["sampler_load", "sampler_play", "sampler_set"]
+ui = ["Sampler pad mode", "Sync the pad to the master tempo"]
+tests = ["sampler_slots_play_one_shot_loop_gain_and_sync", "sampler_slots_fill_from_playlists_and_come_back_at_launch"]
+notes = "16 slots (two banks of 8 in the app), mixed into the master bus before the master volume (so they're recorded and limited). sampler_load {slot, track_id | playlist_id} loads a track, or fills slots from `slot` on with a playlist's tracks (a sampler playlist); sampler_play {slot, play|stop} starts from the top (retriggers) or stops with a 128-sample fade; sampler_set {slot?, mode one_shot|loop, gain 0–1, sync, volume}; sampler_status. Sync plays at master BPM ÷ the track's BPM (by speed: the pitch follows). Slots and settings are saved in settings.json (`sampler`) and loaded again when the player starts. In the app: a SAMPLER strip under the mixer extras: drop a track on a pad, click to play, mode/gain/sync/✕ for the selected pad. Not yet: per-pad key lock, pads quantized to the beat, rekordbox's own sampler banks import."
+manual = ["Drop a short sample on pad 1 and a loop on pad 2 (set LOOP, SYNC): pad 1 plays once per click, pad 2 loops in time with the playing deck until clicked again"]
 
 [[item]]
 id = "S02"
@@ -1093,7 +1127,10 @@ feature = "Stem separation (vocal/drums/bass/inst) with a cache"
 rekordbox = "audiopart::AudioPartSeparatorManager; libDemucs3/libSpleeter; djmdStemSet/StemSource"
 priority = "P2"
 commands = ["separate_stems", "stems_status"]
-notes = "Use an openly licensed model (e.g. Demucs v4 weights under MIT)."
+ui = ["Separate stems"]
+tests = ["stems_are_separated_cached_and_played_at_their_levels"]
+notes = "separate_stems runs Demucs (htdemucs; MIT code and weights) as an external tool the user installs (`pip install demucs`, or TUNEOX_DEMUCS) on a background thread, one track at a time, and caches its four stems as WAVs in Stems/<track id> next to the library; stems_status reports none/separating/done/failed. TuneOx ships no model and adds no ML runtime. Tested with a stand-in separator; Demucs itself isn't installed on the dev Mac. Not yet: a built-in separator (ONNX runtime + bundled weights), progress within a track, rekordbox's stem files on exported sticks."
+manual = ["pip install demucs; right-click a track, Separate stems: four stems appear in Stems/<id> after about a track's length"]
 
 [[item]]
 id = "S04"
@@ -1102,6 +1139,10 @@ feature = "Per-stem mute/solo/level/FX on decks; stem cues"
 rekordbox = "StemsPadView (mute/solo/FX), StemCue"
 priority = "P2"
 commands = ["deck_stem_set", "set_stem_cue"]
+ui = ["Stems: mute vocals, drums, bass or other"]
+tests = ["stems_play_at_their_own_levels", "stems_are_separated_cached_and_played_at_their_levels"]
+notes = "deck_stem_set {deck, vocals, drums, bass, other} (levels 0–1) attaches the track's cached stems to the deck (decoded in the background like the track) and plays their gain-weighted sum through the deck's usual path (tempo, key lock, loops, scrubbing); with every stem at 1 the deck plays the track itself. Loading a new track drops the stems. In the app: VOC/DRU/BAS/OTH mute buttons per deck by the mixer. Not yet: set_stem_cue (rekordbox's Stem Cue), per-stem FX, solo."
+manual = ["With stems separated, load the track and mute VOC: the vocals drop out cleanly and come back on the beat"]
 
 [[item]]
 id = "S05"
@@ -1119,6 +1160,10 @@ feature = "Automix from a playlist with transition settings"
 rekordbox = "djplay::AutoMixUnit, AutoMixTempoController, AutoMixCrossfader"
 priority = "P2"
 commands = ["automix_start", "automix_stop", "automix_set"]
+ui = ["Automix crossfade length"]
+tests = ["automix_plays_a_queue_through_with_beat_synced_crossfades", "automix_plays_a_playlist_on_the_decks"]
+notes = "automix_start {playlist_id, from?, fade_secs (default 8, 0 cuts), sync (default on)} plays a playlist through on the two decks: the next track waits on the idle deck; when the playing one has fade_secs left (at its playing speed) the next starts, beat-synced to it if both have grids, and the crossfader moves across; the old deck then pauses, the new one becomes sync master, and the old deck takes the track after. A deck already playing plays out first; missing files are skipped; it ends after the last track. It drives the engine's own commands from a 20 ms tick off the audio thread. automix_set changes fade and sync; automix_stop leaves the decks playing. In the app: Automix in a playlist's menu, and an AUTOMIX strip (fade, SYNC, STOP) under the mixer extras. Not yet: rekordbox's transition-at-phrase/cue-out options, skipping silence at track ends, tempo returning to each track's own BPM."
+manual = ["Right-click a playlist, Automix: three or four tracks play through with 8 s beat-matched blends, then it stops"]
 
 [[item]]
 id = "Y02"
@@ -1212,6 +1257,9 @@ feature = "MIDI input/output with mappings; read rekordbox .midi.csv mappings fr
 rekordbox = "Resources/MidiMappings/*.midi.csv (71 devices)"
 priority = "P2"
 commands = ["list_midi_devices", "load_controller_mapping"]
+ui = ["rekordbox MIDI mapping for the controller"]
+tests = ["reads_rekordbox_mappings_one_binding_per_deck", "reads_an_installed_rekordbox_mapping", "controls_run_commands", "midi_controls_drive_the_decks_and_mixer"]
+notes = "A MIDI host (midir/CoreMIDI) in the app listens to every connected input, rescans every 2 s, and turns controls into the same player commands the window runs. rekordbox's .midi.csv mappings are read at runtime from an installed rekordbox (nothing of Pioneer's is shipped) or from any path; a known controller gets its mapping when plugged in, and the choice is kept in midi.json next to the library. Mapped: play/pause, cue, sync, master, loop in/out/reloop-exit/half/double/4-beat, jump to start, headphone cue, Beat FX on/level, Release FX (echo out), pads (hot cue set/delete with SHIFT, beat loop, beat jump, sampler), tempo (14-bit, per the deck's range), channel faders, crossfader, EQ (centre 0, −26 dB / kill, +6 dB), colour FX, headphone mix/level, master level, jog bend and search. LEDs for play, cue, sync, headphone cue and hot cue pads follow the decks. Not yet: scratching on the jog platter, 4-deck mappings, pad modes other than these, controller-side mixer modes, the mappings' option column (priorities, blink)."
 manual = ["DDJ-400 (or FLX4): pads, jogs, mixer and LEDs work for a full mix"]
 
 [[item]]
@@ -1221,6 +1269,10 @@ feature = "MIDI Learn and mapping editor"
 rekordbox = "MIDI Learn (paid)"
 priority = "P2"
 commands = ["midi_learn"]
+ui = ["Learn: move a control on the controller next"]
+tests = ["midi_learn_binds_the_next_control_moved"]
+notes = "midi_learn {function, deck} binds the next control moved on any controller to a rekordbox function name, winning over the mapping's binding; learned bindings are kept in midi.json; clear forgets them. In the app: MIDI Learn in the audio dialog. Not yet: a full mapping editor (list, edit and delete single bindings, 14-bit learn, SHIFT layers)."
+manual = ["Learn PlayPause on a spare button, press it: deck 1 plays; quit and relaunch: it still works"]
 
 [[item]]
 id = "H03"
@@ -1253,6 +1305,10 @@ feature = "Record the master to WAV/AIFF; levels; disk-full handling"
 rekordbox = "rbxfrm::AudioRecorderUnit (notifyOfShortageInStorageCapacity)"
 priority = "P2"
 commands = ["record_start", "record_stop"]
+ui = ["Record the master"]
+tests = ["records_the_master_to_wav_and_aiff_files"]
+notes = "record_start {path?} records the master after the master volume and limiter (what the meters show) to 24-bit stereo WAV, or AIFF for .aif/.aiff, at the device rate; default the next free 'Recording N.wav' in ~/Music/TuneOx/Recordings. The audio thread queues blocks in a 10 s lock-free ring and a writer thread drains it, so a slow disk never stalls the audio; frames lost to a ring overflow are counted. A write error (disk full) stops writing, the file is finished so what's in it plays, and record_stop reports why; a file stops at 4 GB (about 4 h). Quitting while recording finishes the file. record_status gives the length so far. In the app: REC by the master meters, showing the time. Not yet: a free-space warning before the disk fills."
+manual = ["Press REC, play a mix for a minute, press it again: the file in Music/TuneOx/Recordings plays back as heard"]
 
 [[item]]
 id = "Q02"

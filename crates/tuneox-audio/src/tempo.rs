@@ -27,6 +27,9 @@ pub(crate) struct Envelope {
     pub(crate) onsets: Vec<f32>,
     /// Onset strength per hop and band.
     pub(crate) bands: Vec<[f32; 8]>,
+    /// Per band: sum and sum of squares of the log energy over hops.
+    level_sum: [f64; 8],
+    level_squares: [f64; 8],
 }
 
 impl Envelope {
@@ -50,6 +53,8 @@ impl Envelope {
             last: [0.0; 8],
             onsets: Vec::new(),
             bands: Vec::new(),
+            level_sum: [0.0; 8],
+            level_squares: [0.0; 8],
         }
     }
 
@@ -65,6 +70,8 @@ impl Envelope {
             for i in 0..8 {
                 let e = (1.0 + 1e4 * self.energy[i]).ln();
                 rise[i] = (e - self.last[i]).max(0.0) as f32;
+                self.level_sum[i] += e;
+                self.level_squares[i] += e * e;
                 self.last[i] = e;
                 self.energy[i] = 0.0;
             }
@@ -72,6 +79,38 @@ impl Envelope {
             self.bands.push(rise);
         }
     }
+}
+
+/// A track's sound as 24 numbers, for finding similar tracks: per onset
+/// band, its level relative to the others (timbre), how much it varies
+/// (dynamics) and its share of the onsets (rhythm). Compare after
+/// standardising each dimension over the library.
+pub(crate) fn embedding(envelope: &Envelope) -> Option<Vec<f32>> {
+    let hops = envelope.onsets.len();
+    if hops < (ENVELOPE_RATE * 8.0) as usize {
+        return None;
+    }
+    let n = hops as f64;
+    let mean = envelope.level_sum.map(|s| s / n);
+    let overall = mean.iter().sum::<f64>() / 8.0;
+    let spread: Vec<f64> = (0..8)
+        .map(|b| {
+            (envelope.level_squares[b] / n - mean[b] * mean[b])
+                .max(0.0)
+                .sqrt()
+        })
+        .collect();
+    let mut onsets = [0f64; 8];
+    for hop in &envelope.bands {
+        for (o, &v) in onsets.iter_mut().zip(hop) {
+            *o += v as f64;
+        }
+    }
+    let total = onsets.iter().sum::<f64>().max(1e-9);
+    let mut out: Vec<f32> = mean.iter().map(|m| (m - overall) as f32).collect();
+    out.extend(spread.iter().map(|&s| s as f32));
+    out.extend(onsets.iter().map(|&o| (o / total) as f32));
+    Some(out)
 }
 
 /// Detected tempo and grid.
@@ -149,6 +188,9 @@ pub(crate) fn detect(envelope: &Envelope, duration_secs: f64) -> Option<Tempo> {
     if vote > 0.0 {
         phase = off_beat;
     }
+    if let Some(grid) = variable_grid(&env, period, phase, duration_secs) {
+        return Some(Tempo { bpm: fine, grid });
+    }
     let step_us = 60e6 / fine;
     let first_us = phase / ENVELOPE_RATE * 1e6;
     let first_us = first_us - (first_us / step_us).floor() * step_us;
@@ -173,6 +215,70 @@ pub(crate) fn detect(envelope: &Envelope, duration_secs: f64) -> Option<Tempo> {
         bpm: fine,
         grid: BeatGrid { beats },
     })
+}
+
+/// Window for local tempo, in hops (30 s), and its step (15 s).
+const WINDOW: usize = (ENVELOPE_RATE * 30.0) as usize;
+const WINDOW_STEP: usize = WINDOW / 2;
+
+/// A grid that follows the tempo, when it really changes: in 30 s windows
+/// the local tempo (±8 % of `period`'s) must fit the onsets clearly better
+/// (×1.25) than the track's and differ from it by over 2 %, in two windows
+/// running. Beats then step at each window's tempo from `phase`. `None`
+/// for a steady track, which keeps its constant grid.
+fn variable_grid(env: &[f32], period: f64, phase: f64, duration_secs: f64) -> Option<BeatGrid> {
+    let global = ENVELOPE_RATE * 60.0 / period;
+    let lag = |bpm: f64| ENVELOPE_RATE * 60.0 / bpm;
+    // (centre hop, local BPM) per window.
+    let mut local = Vec::new();
+    let mut moved = 0;
+    let mut start = 0;
+    while start + WINDOW <= env.len() {
+        let slice = &env[start..start + WINDOW];
+        let at_global = comb(slice, period).0.max(1e-9);
+        let (mut best, mut best_score) = (global, at_global);
+        let mut bpm = global * 0.92;
+        while bpm <= global * 1.08 {
+            let score = comb(slice, lag(bpm)).0;
+            if score > best_score {
+                (best, best_score) = (bpm, score);
+            }
+            bpm += 0.05;
+        }
+        let off = best_score > 1.25 * at_global && (best / global - 1.0).abs() > 0.02;
+        moved = if off {
+            moved + 1
+        } else {
+            moved.max(1) - 1 + (moved > 1) as usize
+        };
+        if off && moved >= 2 {
+            moved = 99;
+        }
+        local.push(((start + WINDOW / 2) as f64, if off { best } else { global }));
+        start += WINDOW_STEP;
+    }
+    if moved < 99 {
+        return None;
+    }
+    let tempo_at = |hop: f64| {
+        local
+            .iter()
+            .min_by(|a, b| (a.0 - hop).abs().total_cmp(&(b.0 - hop).abs()))
+            .map_or(global, |w| w.1)
+    };
+    let mut t = phase - (phase / period).floor() * period;
+    let mut beats = Vec::new();
+    let end = duration_secs * ENVELOPE_RATE;
+    while t <= end {
+        let bpm = tempo_at(t);
+        beats.push(Beat {
+            time_us: (t / ENVELOPE_RATE * 1e6).round() as i64,
+            bar_position: (beats.len() % 4) as u8 + 1,
+            bpm_centi: (bpm * 100.0).round() as u16,
+        });
+        t += lag(bpm);
+    }
+    Some(BeatGrid { beats })
 }
 
 /// How much each onset band's evidence counts when choosing between a
@@ -288,6 +394,38 @@ mod tests {
         groove_with(bpm, first, secs, 0.2)
     }
 
+    #[test]
+    fn detects_tempo_changes_into_a_variable_grid() {
+        // A minute at 120 BPM, then a minute at 128.
+        let mut audio = groove(120.0, 0.0, 60.0);
+        audio.extend(groove(128.0, 0.0, 60.0));
+        let tempo = analyze(audio.into_iter(), 44_100.0).tempo.unwrap();
+        let beats = &tempo.grid.beats;
+        let near = |at: f64| {
+            beats
+                .iter()
+                .min_by_key(|b| (b.time_us - (at * 1e6) as i64).abs())
+                .unwrap()
+        };
+        assert_eq!(near(20.0).bpm_centi, 12000, "first half");
+        assert_eq!(near(100.0).bpm_centi, 12800, "second half");
+        // The beats sit on the kicks in both halves (within 15 ms).
+        for kick in [
+            10.0,
+            40.0,
+            60.0 + 30.0 * 60.0 / 128.0,
+            60.0 + 100.0 * 60.0 / 128.0,
+        ] {
+            let off = (near(kick).time_us - (kick * 1e6) as i64).abs();
+            assert!(off < 15_000, "beat {off} µs from the kick at {kick} s");
+        }
+        // A steady track keeps a constant grid.
+        let steady = analyze(groove(124.0, 0.3, 120.0).into_iter(), 44_100.0)
+            .tempo
+            .unwrap();
+        assert!(steady.grid.beats.iter().all(|b| b.bpm_centi == 12400));
+    }
+
     /// Bright hats on the off-beats louder than the kick: the beat stays on
     /// the kick. (Real tracks that fooled the old phase choice need the
     /// corpus test, `grid_phase_on_the_corpus`.)
@@ -377,6 +515,14 @@ mod tests {
                                     env.push((l + r) * 0.5);
                                 }
                                 let tempo = super::detect(&env, n as f64 / rate)?;
+                                if tempo
+                                    .grid
+                                    .beats
+                                    .windows(2)
+                                    .any(|w| w[0].bpm_centi != w[1].bpm_centi)
+                                {
+                                    eprintln!("variable grid: {path}");
+                                }
                                 let matched = (tempo.bpm - bpm).abs() < 0.05;
                                 let period = 60e6 / bpm;
                                 let ours = tempo.grid.beats[0].time_us as f64;
