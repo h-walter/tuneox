@@ -58,7 +58,7 @@ pub enum Field {
     Artwork,
 }
 
-const ALL: [Field; 11] = [
+pub(crate) const ALL: [Field; 11] = [
     Field::Title,
     Field::Artist,
     Field::Album,
@@ -223,6 +223,20 @@ pub(crate) fn has_artwork(path: &Path) -> Result<bool> {
         .read()
         .map_err(|e| tag_error(path, e))?;
     Ok(file.tags().iter().any(|t| !t.pictures().is_empty()))
+}
+
+/// Copies every tag TuneOx knows, and the cover, from one file to another
+/// (a converted or rendered copy).
+pub(crate) fn copy_tags(from: &Path, to: &Path) -> Result<()> {
+    let fields: Vec<Field> = ALL.into_iter().chain([Field::Artwork]).collect();
+    let values: Values = read(from, &fields)?
+        .into_iter()
+        .filter(|(_, v)| v.is_some())
+        .collect();
+    if !values.is_empty() {
+        write(to, &values)?;
+    }
+    Ok(())
 }
 
 /// The file's values for `fields`.

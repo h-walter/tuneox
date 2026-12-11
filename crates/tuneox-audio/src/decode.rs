@@ -46,6 +46,106 @@ pub(crate) fn decode(
     pcm: &TrackPcm,
     duration_hint: Option<f64>,
 ) -> Result<(), String> {
+    let mut sink = PcmSink { pcm, writer: None };
+    decode_into(path, duration_hint, &mut sink)?;
+    if pcm.cancelled() {
+        return Ok(());
+    }
+    if pcm.decoded_frames() == 0 {
+        return Err("the file contains no audio".into());
+    }
+    pcm.finish();
+    Ok(())
+}
+
+/// Where [`decode_into`] puts what it decodes.
+pub(crate) trait Sink {
+    /// Called once, before any samples, with room for `capacity` frames and
+    /// the file's length in frames if it says.
+    fn begin(&mut self, sample_rate: u32, capacity: usize, expected: Option<usize>);
+    /// Interleaved frames; false stops decoding (storage full).
+    fn push(&mut self, samples: &[f32], channels: usize) -> bool;
+    fn cancelled(&self) -> bool {
+        false
+    }
+}
+
+struct PcmSink<'a> {
+    pcm: &'a TrackPcm,
+    writer: Option<crate::pcm::PcmWriter<'a>>,
+}
+
+impl Sink for PcmSink<'_> {
+    fn begin(&mut self, sample_rate: u32, capacity: usize, expected: Option<usize>) {
+        self.pcm.begin(sample_rate, capacity, expected);
+        self.writer = Some(self.pcm.writer());
+    }
+
+    fn push(&mut self, samples: &[f32], channels: usize) -> bool {
+        let writer = self.writer.as_mut().expect("begun");
+        let fits = writer.write_interleaved(samples, channels);
+        writer.publish();
+        fits
+    }
+
+    fn cancelled(&self) -> bool {
+        self.pcm.cancelled()
+    }
+}
+
+/// A whole file decoded to 32-bit float stereo, for converting and
+/// rendering files (the decks use 16-bit [`TrackPcm`] instead).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Audio {
+    pub sample_rate: u32,
+    /// Interleaved left, right in −1…1.
+    pub samples: Vec<f32>,
+}
+
+impl Audio {
+    pub fn frames(&self) -> usize {
+        self.samples.len() / 2
+    }
+
+    pub fn duration_secs(&self) -> f64 {
+        self.frames() as f64 / self.sample_rate.max(1) as f64
+    }
+}
+
+impl Sink for Audio {
+    fn begin(&mut self, sample_rate: u32, _capacity: usize, expected: Option<usize>) {
+        self.sample_rate = sample_rate;
+        self.samples.reserve(expected.unwrap_or(0) * 2);
+    }
+
+    fn push(&mut self, samples: &[f32], channels: usize) -> bool {
+        for frame in samples.chunks_exact(channels) {
+            let left = frame[0];
+            self.samples.push(left);
+            self.samples
+                .push(if channels > 1 { frame[1] } else { left });
+        }
+        true
+    }
+}
+
+/// Decodes a whole file on this thread at full precision, timed exactly as
+/// the decks play it (with the MP3 lead-in, so cues line up). Mono becomes
+/// stereo; channels past the second are dropped.
+pub fn decode_file(path: &Path) -> Result<Audio, String> {
+    let mut audio = Audio::default();
+    decode_into(path, None, &mut audio)?;
+    if audio.samples.is_empty() {
+        return Err("the file contains no audio".into());
+    }
+    Ok(audio)
+}
+
+pub(crate) fn decode_into(
+    path: &Path,
+    duration_hint: Option<f64>,
+    sink: &mut impl Sink,
+) -> Result<(), String> {
     let file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let stream = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
@@ -89,9 +189,8 @@ pub(crate) fn decode(
         Some(secs) => secs * 1.1 + EXTRA_SECONDS,
         None => UNKNOWN_LENGTH_SECONDS,
     };
-    pcm.begin(sample_rate, (capacity_secs * rate) as usize, expected);
+    sink.begin(sample_rate, (capacity_secs * rate) as usize, expected);
 
-    let mut writer = pcm.writer();
     let mut samples: Vec<f32> = Vec::new();
 
     // rekordbox plays a LAME-style Xing/Info header frame as a frame of
@@ -101,11 +200,10 @@ pub(crate) fn decode(
     if lead_in > 0 {
         samples.clear();
         samples.resize(lead_in * 2, 0.0);
-        writer.write_interleaved(&samples, 2);
-        writer.publish();
+        sink.push(&samples, 2);
     }
     loop {
-        if pcm.cancelled() {
+        if sink.cancelled() {
             return Ok(());
         }
         let packet = match format.next_packet() {
@@ -131,23 +229,16 @@ pub(crate) fn decode(
                     continue;
                 }
                 buffer.copy_to_vec_interleaved::<f32>(&mut samples);
-                if !writer.write_interleaved(&samples, channels) {
+                if !sink.push(&samples, channels) {
                     // Longer than the storage reserved for it: keep what fits.
-                    writer.publish();
                     break;
                 }
-                writer.publish();
             }
             // A damaged packet: skip it like players do and carry on.
             Err(SymphoniaError::DecodeError(_)) | Err(SymphoniaError::IoError(_)) => continue,
             Err(e) => return Err(format!("couldn't decode the file: {e}")),
         }
     }
-    writer.publish();
-    if pcm.decoded_frames() == 0 {
-        return Err("the file contains no audio".into());
-    }
-    pcm.finish();
     Ok(())
 }
 

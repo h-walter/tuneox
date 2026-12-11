@@ -166,6 +166,12 @@ CREATE TABLE IF NOT EXISTS track_phrase (
     phrases  TEXT NOT NULL
 );
 
+-- EDIT mode: a track rearranged by beats (JSON), rendered on request.
+CREATE TABLE IF NOT EXISTS track_edit (
+    track_id INTEGER PRIMARY KEY REFERENCES track (id) ON DELETE CASCADE,
+    edit     TEXT NOT NULL
+);
+
 -- Play history: sessions players recorded on sticks (history.rs).
 CREATE TABLE history (
     id          INTEGER PRIMARY KEY,

@@ -29,6 +29,7 @@ mod deck;
 mod decode;
 mod engine;
 mod events;
+mod file;
 mod fx;
 mod grid;
 mod key_detect;
@@ -52,12 +53,13 @@ pub use core::BeatFxUpdate;
 pub use deck::{
     MAX_BPM, MAX_LOOP_BEATS, MAX_SAVED_MEMORY_CUES, MIN_BPM, MIN_LOOP_BEATS, PITCH_BEND,
 };
-pub use decode::{embedded_artwork, mp3_lead_in_frames, read_tags};
+pub use decode::{Audio, decode_file, embedded_artwork, mp3_lead_in_frames, read_tags};
 pub use engine::SamplerRequest;
 pub use engine::{
     Engine, LoadRequest, MemoryCueTarget, MixerSettingsUpdate, OFFLINE_SAMPLE_RATE, PreviewRequest,
     QUANTIZE_BEAT_VALUES, ScrubAction, Source, TEMPO_RANGES,
 };
+pub use file::{write_aac, write_mp3, write_pcm};
 pub use fx::{BeatFx, BeatFxSettings, ColorFx, FxChannel, MAX_FX_BEATS, MIN_FX_BEATS, ReleaseFx};
 pub use key_detect::DetectedKey;
 pub use mixer::Levels;
