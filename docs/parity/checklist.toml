@@ -356,7 +356,7 @@ priority = "P3"
 commands = ["list_directory", "preview_file"]
 ui = ["list_directory", "preview_file"]
 tests = ["explorer_lists_folders_and_audio_and_previews_without_adding"]
-notes = "Built 2026-12-11. list_directory lists a folder's sub-folders and playable audio (MP3, M4A/AAC, FLAC, WAV, AIFF) with basic tags and the collection track if it's already in, skipping hidden files; without a path, the places to start: Music, home and mounted volumes (/Volumes; /media/$USER on Linux; drive letters on Windows). preview_file plays a file in the preview player without adding it. Sidebar: Explorer under the playlists; the main pane browses folders and lists files (▶ preview, Add, Add all, Load/double-click). Loading onto a deck adds the file first (add_files), because a deck's waveform, cues and grid come from the library; the list is its own small table rather than the track table (which works on library tracks)."
+notes = "Built 2026-12-11. list_directory lists a folder's sub-folders and playable audio (MP3, M4A/AAC, FLAC, WAV, AIFF) with basic tags and the collection track if it's already in, skipping hidden files; without a path, the places to start: Music, home and mounted volumes (/Volumes; /media/$USER on Linux; drive letters on Windows). preview_file plays a file in the preview player without adding it. Sidebar: Explorer has its own rail icon; the main pane browses folders and lists files (▶ preview, Add, Add all, Load/double-click). Loading onto a deck adds the file first (add_files), because a deck's waveform, cues and grid come from the library; the list is its own small table rather than the track table (which works on library tracks)."
 manual = ["Explorer › Music › a folder: files listed with tags; ▶ previews without adding; Load puts it on a deck (and in the collection); Add all adds the folder"]
 
 # ───────────────────────── Metadata ─────────────────────────
@@ -1694,5 +1694,5 @@ area = "App"
 feature = "Sidebar holds every source: Collection, Playlists, Devices, Histories, iTunes/Apple Music, streaming services, cloud drives"
 rekordbox = "Left icon rail + tree: Collection, Playlists, Devices, Histories, Explorer, iTunes, Beatport, Beatsource, SoundCloud, TIDAL, Spotify, Dropbox, Google Drive"
 priority = "P1"
-manual = ["Design options (at least two layouts) reviewed and one picked", "Chosen layout built with Devices and Collection/Playlists in it"]
-notes = "Design task first; each source is its own item (L03, Q-series streaming)."
+manual = ["Chosen layout built with Devices and Collection/Playlists in it"]
+notes = "Three layouts mocked up 2026-12-13 (grouped tree, icon rail + panel, pinned + sources); the user picked the icon rail. Built: a rail of Collection, Playlists, My Tags, Histories, Explorer and Devices (green dot while a stick is plugged in; LINK EXPORT sits in the Devices panel) beside a panel showing the chosen source, remembered across launches and brought forward when a view in another source opens; Tag List and Trash stay under every panel. Apple Music, streaming and cloud drives get rail icons when they exist as sources (L03, Z06). Each source is its own item."
