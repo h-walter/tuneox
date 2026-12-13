@@ -182,10 +182,69 @@ button {
 
 .sidebar {
   display: flex;
-  flex-direction: column;
-  width: var(--sidebar-w, 240px);
+  width: var(--sidebar-w, 296px);
   flex-shrink: 0;
   background: var(--panel);
+}
+
+/* The panel beside the rail: the chosen source, then Tag List, Trash and the footer. */
+.sidebar-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.sidebar-rail {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  width: 56px;
+  padding-top: 6px;
+  border-right: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.rail-button {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 8px 0;
+  border: none;
+  background: none;
+  color: var(--muted);
+  font-size: 9px;
+  cursor: default;
+}
+
+.rail-button:hover {
+  color: var(--text);
+}
+
+.rail-button.selected {
+  background: var(--panel-raised);
+  box-shadow: inset 2px 0 var(--accent);
+  color: var(--text);
+}
+
+.rail-dot {
+  position: absolute;
+  top: 6px;
+  right: 9px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--hot);
+}
+
+.panel-heading {
+  display: flex;
+  align-items: center;
+  height: 28px;
+  padding: 4px 8px 4px 12px;
+  font-weight: 600;
 }
 
 .sidebar-scroll {

@@ -73,6 +73,35 @@ interface Props {
 
 const DRAG_THRESHOLD_PX = 5;
 
+type Source = "collection" | "playlists" | "my_tags" | "histories" | "devices";
+
+/** The rail down the sidebar's left edge: each icon picks what the panel shows. */
+const SOURCES: { id: Source; label: string; tip: string; icon: React.ReactNode }[] = [
+  { id: "collection", label: "Collection", tip: "Every track on this Mac", icon: <svg width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden><circle cx="8" cy="8" r="6" /><circle cx="8" cy="8" r="1.5" /></svg> },
+  { id: "playlists", label: "Playlists", tip: "Playlists and folders on this Mac", icon: <svg width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden><path d="M3 4h10M3 8h10M3 12h6" /></svg> },
+  { id: "my_tags", label: "My Tags", tip: "Tags for your tracks, in columns", icon: <svg width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden><path d="M2 2h6l6 6-6 6-6-6z" /><circle cx="5.5" cy="5.5" r="1" /></svg> },
+  { id: "histories", label: "Histories", tip: "What was played from your sticks", icon: <svg width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden><circle cx="8" cy="8" r="6" /><path d="M8 4.5V8l2.5 1.5" /></svg> },
+  { id: "devices", label: "Devices", tip: "USB sticks and SD cards", icon: <svg width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden><path d="M5 1h6v6H5zM4 7h8v8H4z" /></svg> },
+];
+
+/** The rail source a view lives in; Tag List and Trash sit under every panel. */
+function sourceOf(view: View): Source | null {
+  switch (view.kind) {
+    case "collection":
+      return "collection";
+    case "playlist":
+      return "playlists";
+    case "my_tag":
+      return "my_tags";
+    case "history":
+      return "histories";
+    case "device":
+      return "devices";
+    default:
+      return null;
+  }
+}
+
 type Ask = { kind: "merge" | "delete"; ids: number[] };
 
 export function Sidebar({
@@ -107,16 +136,17 @@ export function Sidebar({
     () => new Set(JSON.parse(localStorage.getItem("sidebar-closed-folders") ?? "[]") as number[]),
   );
   useEffect(() => localStorage.setItem("sidebar-closed-folders", JSON.stringify([...collapsed])), [collapsed]);
-  const [closedSections, setClosedSections] = useState<Set<string>>(
-    () => new Set(JSON.parse(localStorage.getItem("sidebar-closed") ?? "[]") as string[]),
-  );
-  const toggleSection = (name: string) =>
-    setClosedSections((current) => {
-      const next = new Set(current);
-      if (!next.delete(name)) next.add(name);
-      localStorage.setItem("sidebar-closed", JSON.stringify([...next]));
-      return next;
-    });
+  /** What the panel beside the rail shows; kept across launches. */
+  const [source, setSource] = useState<Source>(() => {
+    const saved = localStorage.getItem("sidebar-source") as Source | null;
+    return SOURCES.some((x) => x.id === saved) ? saved! : "playlists";
+  });
+  useEffect(() => localStorage.setItem("sidebar-source", source), [source]);
+  // Something chosen elsewhere (a link, a shortcut) brings its source forward.
+  useEffect(() => {
+    const s = sourceOf(view);
+    if (s) setSource(s);
+  }, [view]);
   /** The "+ New" menu or a device's right-click menu. */
   const [newMenu, setNewMenu] = useState<{ x: number; y: number; parent: number | null } | null>(null);
   const [deviceMenu, setDeviceMenu] = useState<{
@@ -382,10 +412,27 @@ export function Sidebar({
       onKeyDown={onTreeKey}
       className={`sidebar${dragging !== null ? " tree-dragging" : ""}`}
     >
+      <div className="sidebar-rail" role="tablist" aria-label="Sources" aria-orientation="vertical">
+        {SOURCES.map((x) => (
+          <button
+            key={x.id}
+            role="tab"
+            aria-selected={source === x.id}
+            className={`rail-button${source === x.id ? " selected" : ""}`}
+            title={x.tip}
+            onClick={() => setSource(x.id)}
+          >
+            {x.id === "devices" && devices.length > 0 && <span className="rail-dot" aria-label="A stick is plugged in" />}
+            {x.icon}
+            <span>{x.label}</span>
+          </button>
+        ))}
+      </div>
+      <div className="sidebar-panel" role="tabpanel">
       <div className="sidebar-scroll">
-        <SectionHeading name="On this Mac" closed={closedSections.has("local")} onToggle={() => toggleSection("local")} />
-        {!closedSections.has("local") && (
+        {source === "collection" && (
           <>
+            <div className="panel-heading">Collection</div>
             <button
               className={`tree-item collection${view.kind === "collection" ? " selected" : ""}`}
               onClick={() => onSelect({ kind: "collection" })}
@@ -396,49 +443,52 @@ export function Sidebar({
               <span className="tree-name">All tracks</span>
               <span className="tree-count">{trackCount.toLocaleString()}</span>
             </button>
+          </>
+        )}
+        {source === "playlists" && (
+          <>
             <div
-              className="sidebar-subheading"
+              className="panel-heading"
               data-tree-drop="root"
               onContextMenu={(e) => {
                 e.preventDefault();
                 setMenu({ x: e.clientX, y: e.clientY, playlist: null });
               }}
             >
-              <button
-                className="subheading-toggle"
-                onClick={() => toggleSection("playlists")}
-                aria-expanded={!closedSections.has("playlists")}
-                title={closedSections.has("playlists") ? "Show playlists" : "Hide playlists"}
-              >
-                <span className="tree-icon" aria-hidden>
-                  {closedSections.has("playlists") ? "▸" : "▾"}
-                </span>
-                Playlists
-                {closedSections.has("playlists") && (
-                  <span className="tree-count">{playlists.filter((p) => p.kind !== "folder").length}</span>
-                )}
-              </button>
+              Playlists
               <NewButton
                 tip="Create a playlist or folder on this Mac (⌘N / ⇧⌘N)"
                 onOpen={(x, y) => setNewMenu({ x, y, parent: null })}
               />
             </div>
-            {closedSections.has("playlists") ? null : playlists.length === 0 ? (
+            {playlists.length === 0 ? (
               <p className="sidebar-empty">No playlists yet. Press + New to make one.</p>
             ) : (
               <ul className="tree">{renderLevel(null, 1)}</ul>
             )}
-            {!closedSections.has("playlists") && (
-              <div className="tree-drop-new" data-track-drop="new">
-                Drop tracks here for a new playlist
-              </div>
-            )}
-            <MyTagTree tags={myTags} view={view} onSelect={onSelect} edits={myTagEdits} />
-            {histories.length > 0 && <HistoryTree histories={histories} view={view} onSelect={onSelect} />}
+            <div className="tree-drop-new" data-track-drop="new">
+              Drop tracks here for a new playlist
+            </div>
           </>
         )}
-        <SectionHeading name="Devices" closed={closedSections.has("devices")} onToggle={() => toggleSection("devices")} />
-        {!closedSections.has("devices") &&
+        {source === "my_tags" && (
+          <>
+            <div className="panel-heading">My Tags</div>
+            <MyTagTree tags={myTags} view={view} onSelect={onSelect} edits={myTagEdits} />
+          </>
+        )}
+        {source === "histories" && (
+          <>
+            <div className="panel-heading">Histories</div>
+            {histories.length === 0 ? (
+              <p className="sidebar-empty">What your players record comes home here when you plug the stick in.</p>
+            ) : (
+              <HistoryTree histories={histories} view={view} onSelect={onSelect} />
+            )}
+          </>
+        )}
+        {source === "devices" && <div className="panel-heading">Devices</div>}
+        {source === "devices" &&
           (devices.length === 0 ? (
             <p className="sidebar-empty">Plug in a rekordbox USB stick.</p>
           ) : (
@@ -522,6 +572,7 @@ export function Sidebar({
         </button>
       </div>
       <div className="sidebar-footer">{footer}</div>
+      </div>
       {menu && (
         <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.playlist)} onClose={() => setMenu(null)} />
       )}
@@ -676,7 +727,7 @@ function MyTagTree({
   onSelect: (view: View) => void;
   edits: MyTagEdits;
 }) {
-  const [open, setOpen] = useState<Set<number | "root">>(new Set());
+  const [open, setOpen] = useState<Set<number | "root">>(new Set(["root"]));
   const [menu, setMenu] = useState<{
     x: number;
     y: number;
@@ -863,7 +914,7 @@ function HistoryTree({
   view: View;
   onSelect: (view: View) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(true);
   return (
     <ul className="tree">
       <li>
@@ -1038,17 +1089,6 @@ function UsbTree({
         </ul>
       )}
     </>
-  );
-}
-
-function SectionHeading({ name, closed, onToggle }: { name: string; closed: boolean; onToggle: () => void }) {
-  return (
-    <button className="sidebar-section" onClick={onToggle} aria-expanded={!closed}>
-      <span className="tree-icon" aria-hidden>
-        {closed ? "▸" : "▾"}
-      </span>
-      {name}
-    </button>
   );
 }
 

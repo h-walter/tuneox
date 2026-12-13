@@ -1642,5 +1642,5 @@ area = "App"
 feature = "Sidebar holds every source: Collection, Playlists, Devices, Histories, iTunes/Apple Music, streaming services, cloud drives"
 rekordbox = "Left icon rail + tree: Collection, Playlists, Devices, Histories, Explorer, iTunes, Beatport, Beatsource, SoundCloud, TIDAL, Spotify, Dropbox, Google Drive"
 priority = "P1"
-manual = ["Design options (at least two layouts) reviewed and one picked", "Chosen layout built with Devices and Collection/Playlists in it"]
-notes = "Design task first; each source is its own item (L03, Q-series streaming)."
+manual = ["Chosen layout built with Devices and Collection/Playlists in it"]
+notes = "Three layouts mocked up 2026-12-13 (grouped tree, icon rail + panel, pinned + sources); the user picked the icon rail. Built: a rail of Collection, Playlists, My Tags, Histories and Devices (green dot while a stick is plugged in) beside a panel showing the chosen source, remembered across launches and brought forward when a view in another source opens; Tag List and Trash stay under every panel. Apple Music, Explorer, streaming and cloud drives get rail icons when they exist as sources (L03, L11, Z06). Each source is its own item."
