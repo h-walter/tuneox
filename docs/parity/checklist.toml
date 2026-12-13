@@ -1636,6 +1636,8 @@ feature = "Startup faster than rekordbox"
 rekordbox = "Benchmark target"
 priority = "P1"
 manual = ["Cold start to usable library < rekordbox's on the same Mac (record both)"]
+verified = { "Cold start to usable library < rekordbox's on the same Mac (record both)" = "2026-12-14 Claude: TuneOx median 0.64 s vs rekordbox 10.66 s on the same 2,729-track collection; see notes" }
+notes = "Measured 2026-12-14 on the same Mac (MacBook Pro, Retina), both apps on the same 2,729-track collection (TuneOx on a scratch library imported from rekordbox). Timed with scripts/time_startup.py from `open -a` until the window shows the collection's track rows, by capturing the window every ~150 ms; three launches each, alternating, after the app had been quit. TuneOx: 2.33 s, 0.61 s, 0.64 s (first launch of the day's build slowest). rekordbox 7: 10.66 s, 10.86 s, 10.53 s (its window first appears at ~8.9 s; an earlier run took 11.9 s). Median 0.64 s vs 10.66 s, about 16x faster. Not a cold-cache start in the strict sense: the file cache wasn't purged (needs root) for either app."
 
 [[item]]
 id = "V03"
