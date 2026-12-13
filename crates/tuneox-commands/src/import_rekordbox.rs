@@ -88,6 +88,24 @@ pub struct ImportReport {
     /// Play counts aren't raised: rekordbox's already include them.
     pub history_sessions: u64,
     pub history_plays: u64,
+    /// Active Censor regions (on tracks whose regions weren't made in
+    /// TuneOx over the same range).
+    pub censor_regions: u64,
+    /// Playlist and folder icon colours.
+    pub playlist_colors: u64,
+    /// Hot cue bank lists, and their pads.
+    pub hot_cue_bank_lists: u64,
+    pub hot_cue_bank_pads: u64,
+    /// Sampler folders and lists, imported as playlists in a "Sampler"
+    /// folder (sampler_load takes one).
+    pub sampler_lists: u64,
+    /// Tracks added to the Tag List (ones already on it stay where they are).
+    pub tag_list_tracks: u64,
+    /// Hot cues with stem mutes.
+    pub stem_cues: u64,
+    /// The browser's category and sort menus were saved (settings.json,
+    /// `rekordboxBrowser`).
+    pub browser_menus: bool,
     pub elapsed_ms: u64,
     /// The first few problems worth a human look.
     pub warnings: Vec<String>,
@@ -325,13 +343,43 @@ pub(crate) enum Analysis<'a> {
     Grids(HashMap<String, BeatGrid>),
 }
 
+/// rekordbox's sampler lists join the playlist tree in a "Sampler" folder at
+/// the end, so `sampler_load` can take them.
+const SAMPLER_FOLDER: &str = "sampler";
+
 pub(crate) fn import_library(
     ctx: &mut Context,
-    rb: masterdb::RekordboxLibrary,
+    mut rb: masterdb::RekordboxLibrary,
     mut source: Analysis,
     dry_run: bool,
     started: Instant,
 ) -> Result<ImportReport> {
+    if !rb.sampler.is_empty() {
+        let last = rb
+            .playlists
+            .iter()
+            .filter(|p| p.parent_id.is_none())
+            .map(|p| p.seq)
+            .max();
+        rb.playlists.push(RbPlaylist {
+            id: SAMPLER_FOLDER.into(),
+            parent_id: None,
+            name: "Sampler".into(),
+            kind: PlaylistKind::Folder,
+            attribute: 0,
+            seq: last.unwrap_or(0) + 1,
+            smart_rules: None,
+            track_ids: vec![],
+        });
+        for mut list in std::mem::take(&mut rb.sampler) {
+            list.id = format!("{SAMPLER_FOLDER}:{}", list.id);
+            list.parent_id = Some(match list.parent_id {
+                Some(p) => format!("{SAMPLER_FOLDER}:{p}"),
+                None => SAMPLER_FOLDER.into(),
+            });
+            rb.playlists.push(list);
+        }
+    }
     let mut report = ImportReport {
         dry_run,
         rekordbox_library_id: rb.library_id.clone(),
@@ -478,6 +526,7 @@ pub(crate) fn import_library(
     push_children(&mut stack, None, None);
     let mut top = children.get(&None).map_or(0, |c| c.len()) as u32;
     let mut visited: HashSet<&str> = HashSet::new();
+    let mut playlist_ids: HashMap<&str, i64> = HashMap::new();
     loop {
         let Some((playlist, parent, position)) = stack.pop() else {
             let Some(start) = rb
@@ -546,6 +595,10 @@ pub(crate) fn import_library(
                 continue;
             }
         };
+        playlist_ids.insert(playlist.id.as_str(), id);
+        if playlist.id.starts_with(SAMPLER_FOLDER) && playlist.kind == PlaylistKind::Playlist {
+            report.sampler_lists += 1;
+        }
         match playlist.kind {
             PlaylistKind::Smart => report.smart_playlists += 1,
             PlaylistKind::Folder => {}
@@ -673,6 +726,8 @@ pub(crate) fn import_library(
         })
         .collect();
 
+    let extras = Extras::gather(&rb, &track_ids, &playlist_ids, &mut report);
+
     if dry_run {
         drop(import);
         report.related_rule_sets = rule_sets.len() as u64;
@@ -689,9 +744,149 @@ pub(crate) fn import_library(
                 report.history_plays += new as u64;
             }
         }
+        extras.write(ctx, &mut report)?;
     }
     report.elapsed_ms = started.elapsed().as_millis() as u64;
     Ok(report)
+}
+
+/// rekordbox data with TuneOx IDs, written after the main import commits:
+/// Active Censor regions, playlist colours, hot cue bank lists, the Tag
+/// List, stem cues and the browser's menus.
+/// `(rekordbox ID, start_us, end_us, reverse)`.
+type CensorRow = (String, i64, i64, bool);
+
+struct Extras {
+    censors: Vec<(TrackId, Vec<CensorRow>)>,
+    colors: Vec<(i64, u8)>,
+    banks: Vec<(String, String, Vec<tuneox_library::BankCue>)>,
+    tag_list: Vec<TrackId>,
+    stem_cues: Vec<(TrackId, u8, [f32; 4])>,
+    browser: Option<serde_json::Value>,
+}
+
+impl Extras {
+    fn gather(
+        rb: &masterdb::RekordboxLibrary,
+        tracks: &HashMap<&str, TrackId>,
+        playlists: &HashMap<&str, i64>,
+        report: &mut ImportReport,
+    ) -> Self {
+        let track = |id: &str| tracks.get(id).copied();
+        let mut censors: BTreeMap<TrackId, Vec<_>> = BTreeMap::new();
+        for c in &rb.censors {
+            let Some(t) = track(&c.track_id) else {
+                continue;
+            };
+            if c.end_us <= c.start_us {
+                continue;
+            }
+            // ponytail: rekordbox's Info picks the censor's effect; 0 (its
+            // default) is taken as reverse and anything else as mute until a
+            // library with other effects shows what they are.
+            censors
+                .entry(t)
+                .or_default()
+                .push((c.id.clone(), c.start_us, c.end_us, c.info == 0));
+        }
+        report.censor_regions = censors.values().map(|r| r.len() as u64).sum();
+        let colors: Vec<(i64, u8)> = rb
+            .playlist_colors
+            .iter()
+            .filter_map(|(p, c)| Some((*playlists.get(p.as_str())?, *c)))
+            .collect();
+        report.playlist_colors = colors.len() as u64;
+        let mut banks = Vec::new();
+        let mut ordered: Vec<_> = rb.hot_cue_banks.iter().collect();
+        ordered.sort_by_key(|b| b.seq);
+        for bank in ordered {
+            let pads: Vec<_> = bank
+                .pads
+                .iter()
+                .filter_map(|p| {
+                    Some(tuneox_library::BankCue {
+                        slot: p.slot,
+                        track_id: track(&p.track_id)?,
+                        start_us: p.start_us,
+                        end_us: p.end_us,
+                        color: p.color,
+                        comment: p.comment.clone(),
+                    })
+                })
+                .filter(|p| p.slot < tuneox_library::BANK_PADS)
+                .collect();
+            report.hot_cue_bank_pads += pads.len() as u64;
+            banks.push((bank.id.clone(), bank.name.clone(), pads));
+        }
+        report.hot_cue_bank_lists = banks.len() as u64;
+        let tag_list: Vec<TrackId> = rb.tag_list.iter().filter_map(|t| track(t)).collect();
+        report.tag_list_tracks = tag_list.len() as u64;
+        let stem_cues: Vec<_> = rb
+            .stem_cues
+            .iter()
+            .filter_map(|s| {
+                let level = |muted: bool| if muted { 0.0 } else { 1.0 };
+                Some((track(&s.track_id)?, s.hot_cue, s.muted.map(level)))
+            })
+            .collect();
+        report.stem_cues = stem_cues.len() as u64;
+        let names = |menu: &[(String, bool)]| -> Vec<serde_json::Value> {
+            menu.iter()
+                .map(|(name, shown)| serde_json::json!({ "name": name, "shown": shown }))
+                .collect()
+        };
+        let browser = (!rb.categories.is_empty() || !rb.sorts.is_empty()).then(
+            || serde_json::json!({ "categories": names(&rb.categories), "sort": names(&rb.sorts) }),
+        );
+        report.browser_menus = browser.is_some();
+        Extras {
+            censors: censors.into_iter().collect(),
+            colors,
+            banks,
+            tag_list,
+            stem_cues,
+            browser,
+        }
+    }
+
+    fn write(self, ctx: &mut Context, report: &mut ImportReport) -> Result<()> {
+        let library = &mut ctx.library;
+        report.censor_regions = 0;
+        for (track, regions) in &self.censors {
+            report.censor_regions += library.import_censors(*track, regions)? as u64;
+        }
+        for (playlist, color) in &self.colors {
+            library.set_playlist_color(*playlist, Some(*color))?;
+        }
+        for (source_id, name, pads) in &self.banks {
+            library.import_hot_cue_bank(source_id, name, pads)?;
+        }
+        let mut tag_list = library.tag_list()?;
+        let before = tag_list.len();
+        for t in self.tag_list {
+            if !tag_list.contains(&t) {
+                tag_list.push(t);
+            }
+        }
+        report.tag_list_tracks = (tag_list.len() - before) as u64;
+        if tag_list.len() > before {
+            library.set_tag_list(&tag_list)?;
+        }
+        for (track, hot_cue, levels) in &self.stem_cues {
+            library.set_stem_cue(*track, *hot_cue, Some(*levels))?;
+        }
+        if let Some(browser) = self.browser {
+            // Kept for when TuneOx's browser has these menus; an in-memory
+            // library has no settings file to keep them in.
+            report.browser_menus = ctx.library_path.is_some()
+                && crate::app_settings::write(
+                    ctx,
+                    serde_json::Map::from_iter([("rekordboxBrowser".to_string(), browser)]),
+                )
+                .is_ok();
+        }
+        Ok(())
+    }
 }
 
 fn default_rekordbox_dir() -> Option<PathBuf> {

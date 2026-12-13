@@ -104,7 +104,7 @@ pub(crate) fn start(path: &Path, sample_rate: u32) -> Result<(Tap, Writer)> {
     let file =
         File::create(path).map_err(|e| Error::InvalidInput(format!("{}: {e}", path.display())))?;
     let mut out = BufWriter::new(file);
-    header(&mut out, aiff, sample_rate, 0)
+    header(&mut out, aiff, sample_rate, 24, 0)
         .map_err(|e| Error::InvalidInput(format!("{}: {e}", path.display())))?;
     let (ring, mut rx) = RingBuffer::new(RING_SECONDS * sample_rate as usize * 2);
     let frames = Arc::new(AtomicU64::new(0));
@@ -182,7 +182,7 @@ fn write_loop(
     let finished = out
         .flush()
         .and_then(|_| out.seek(SeekFrom::Start(0)))
-        .and_then(|_| header(&mut out, aiff, sample_rate, written as u32))
+        .and_then(|_| header(&mut out, aiff, sample_rate, 24, written as u32))
         .and_then(|_| out.flush());
     if let Err(e) = finished {
         error.get_or_insert(format!("finishing the file: {e}"));
@@ -190,16 +190,23 @@ fn write_loop(
     error
 }
 
-/// The file header for `data` bytes of 24-bit stereo.
-fn header(out: &mut impl Write, aiff: bool, sample_rate: u32, data: u32) -> std::io::Result<()> {
+/// The file header for `data` bytes of `bits`-bit (16 or 24) stereo.
+pub(crate) fn header(
+    out: &mut impl Write,
+    aiff: bool,
+    sample_rate: u32,
+    bits: u16,
+    data: u32,
+) -> std::io::Result<()> {
+    let frame = 2 * bits as u32 / 8;
     if aiff {
         out.write_all(b"FORM")?;
         out.write_all(&(4 + 26 + 16 + data).to_be_bytes())?;
         out.write_all(b"AIFFCOMM")?;
         out.write_all(&18u32.to_be_bytes())?;
         out.write_all(&2u16.to_be_bytes())?;
-        out.write_all(&(data / 6).to_be_bytes())?;
-        out.write_all(&24u16.to_be_bytes())?;
+        out.write_all(&(data / frame).to_be_bytes())?;
+        out.write_all(&bits.to_be_bytes())?;
         out.write_all(&extended(sample_rate))?;
         out.write_all(b"SSND")?;
         out.write_all(&(8 + data).to_be_bytes())?;
@@ -212,9 +219,9 @@ fn header(out: &mut impl Write, aiff: bool, sample_rate: u32, data: u32) -> std:
         out.write_all(&1u16.to_le_bytes())?;
         out.write_all(&2u16.to_le_bytes())?;
         out.write_all(&sample_rate.to_le_bytes())?;
-        out.write_all(&(sample_rate * 6).to_le_bytes())?;
-        out.write_all(&6u16.to_le_bytes())?;
-        out.write_all(&24u16.to_le_bytes())?;
+        out.write_all(&(sample_rate * frame).to_le_bytes())?;
+        out.write_all(&(frame as u16).to_le_bytes())?;
+        out.write_all(&bits.to_le_bytes())?;
         out.write_all(b"data")?;
         out.write_all(&data.to_le_bytes())
     }

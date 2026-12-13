@@ -115,7 +115,7 @@ function valid(s: Settings): Settings {
     jump: pair(s.jump, (v) => jumpIds.includes(v as JumpSizeId), defaults.jump),
     loopBeats: pair(s.loopBeats, (v) => LOOP_SIZES.includes(v as number), defaults.loopBeats),
     timeMode: pair(s.timeMode, (v) => v === "remaining" || v === "elapsed", defaults.timeMode),
-    cueTab: pair(s.cueTab, (v) => v === "hot" || v === "memory" || v === "bank" || v === "info", defaults.cueTab),
+    cueTab: pair(s.cueTab, (v) => v === "hot" || v === "memory" || v === "bank" || v === "censor" || v === "info", defaults.cueTab),
     mixerOpen: s.mixerOpen === true,
     decksVisible: s.decksVisible !== false,
     quantizeBeats: QUANTIZE_VALUES.includes(s.quantizeBeats) ? s.quantizeBeats : 1,
@@ -210,4 +210,4 @@ class SettingsStore {
 export const settings = new SettingsStore();
 
 /** The deck cue panel's tabs. */
-export type CueTab = "hot" | "memory" | "bank" | "info";
+export type CueTab = "hot" | "memory" | "bank" | "censor" | "info";

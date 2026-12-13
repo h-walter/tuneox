@@ -44,6 +44,65 @@ pub struct RekordboxLibrary {
     pub related_rules: Vec<RbRelatedRules>,
     /// Play history sessions, oldest first.
     pub histories: Vec<RbHistory>,
+    /// Active Censor regions (`djmdActiveCensor`).
+    pub censors: Vec<RbCensor>,
+    /// Playlist ID → icon colour (`djmdPlaylistIconColor.ColorID`, 1–8).
+    pub playlist_colors: Vec<(String, u8)>,
+    /// Hot cue bank lists (`djmdHotCueBanklist`, `djmdSongHotCueBanklist`).
+    pub hot_cue_banks: Vec<RbHotCueBank>,
+    /// The sampler's folders and lists (`djmdSampler`, `djmdSongSampler`),
+    /// as playlists; rekordbox's built-in root, All Samples and Capture
+    /// aren't included.
+    pub sampler: Vec<RbPlaylist>,
+    /// The Tag List's track IDs, in order (`djmdSongTagList`).
+    pub tag_list: Vec<String>,
+    /// Stem cues: which stems a hot cue mutes (`djmdStemCue`).
+    pub stem_cues: Vec<RbStemCue>,
+    /// The browser's category menu and sort menu (`djmdCategory`,
+    /// `djmdSort`, named by `djmdMenuItems`), in order, with whether each
+    /// is shown.
+    pub categories: Vec<(String, bool)>,
+    pub sorts: Vec<(String, bool)>,
+}
+
+/// An Active Censor region.
+#[derive(Debug, Clone)]
+pub struct RbCensor {
+    pub id: String,
+    pub track_id: String,
+    pub start_us: i64,
+    pub end_us: i64,
+    /// The raw `Info`: which effect rekordbox applies (see
+    /// research/rekordbox-masterdb.md).
+    pub info: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct RbHotCueBank {
+    pub id: String,
+    pub name: String,
+    pub seq: i64,
+    pub pads: Vec<RbBankPad>,
+}
+
+#[derive(Debug, Clone)]
+pub struct RbBankPad {
+    /// 0 = A.
+    pub slot: u8,
+    pub track_id: String,
+    pub start_us: i64,
+    pub end_us: Option<i64>,
+    pub color: Option<u8>,
+    pub comment: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct RbStemCue {
+    pub track_id: String,
+    /// The hot cue (0 = A) it belongs to.
+    pub hot_cue: u8,
+    /// Muted: vocals, drums, bass, inst (the rest).
+    pub muted: [bool; 4],
 }
 
 /// A history session (`djmdHistory`, Attribute 0; the year and month
@@ -154,7 +213,256 @@ impl MasterDb {
             my_tags: self.my_tags()?,
             related_rules: self.related_rules()?,
             histories: self.histories()?,
+            censors: self.censors()?,
+            playlist_colors: self.playlist_colors()?,
+            hot_cue_banks: self.hot_cue_banks()?,
+            sampler: self.sampler()?,
+            tag_list: self.tag_list()?,
+            stem_cues: self.stem_cues()?,
+            categories: self.menu("djmdCategory")?,
+            sorts: self.menu("djmdSort")?,
         })
+    }
+
+    fn columns(&self, table: &str) -> Vec<String> {
+        let Ok(mut stmt) = self
+            .conn
+            .prepare(&format!("PRAGMA table_info(\"{table}\")"))
+        else {
+            return vec![];
+        };
+        stmt.query_map([], |r| r.get::<_, String>(1))
+            .map(|rows| rows.filter_map(|r| r.ok()).collect())
+            .unwrap_or_default()
+    }
+
+    fn censors(&self) -> Result<Vec<RbCensor>> {
+        if !self.has_table("djmdActiveCensor") {
+            return Ok(vec![]);
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT ID, ContentID, InMsec, OutMsec, Info FROM djmdActiveCensor
+             WHERE rb_local_deleted = 0 ORDER BY ContentID, InMsec",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(RbCensor {
+                id: text(r, 0).unwrap_or_default(),
+                track_id: text(r, 1).unwrap_or_default(),
+                start_us: int(r, 2).unwrap_or(0) * 1000,
+                end_us: int(r, 3).unwrap_or(0) * 1000,
+                info: int(r, 4).unwrap_or(0),
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// rekordbox 7.3 only. Its columns aren't in any library we've seen: the
+    /// binary names `ColorID`; the playlist is taken from `PlaylistID` if
+    /// there is one, else the row's `ID` (one row per playlist).
+    fn playlist_colors(&self) -> Result<Vec<(String, u8)>> {
+        if !self.has_table("djmdPlaylistIconColor") {
+            return Ok(vec![]);
+        }
+        let columns = self.columns("djmdPlaylistIconColor");
+        if !columns.iter().any(|c| c == "ColorID") {
+            return Ok(vec![]);
+        }
+        let playlist = if columns.iter().any(|c| c == "PlaylistID") {
+            "PlaylistID"
+        } else {
+            "ID"
+        };
+        let deleted = if columns.iter().any(|c| c == "rb_local_deleted") {
+            " WHERE rb_local_deleted = 0"
+        } else {
+            ""
+        };
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {playlist}, ColorID FROM djmdPlaylistIconColor{deleted}"
+        ))?;
+        let rows = stmt.query_map([], |r| Ok((text(r, 0), int(r, 1))))?;
+        let mut out = Vec::new();
+        for row in rows {
+            if let (Some(id), Some(color @ 1..=8)) = row? {
+                out.push((id, color as u8));
+            }
+        }
+        Ok(out)
+    }
+
+    fn hot_cue_banks(&self) -> Result<Vec<RbHotCueBank>> {
+        if !self.has_table("djmdHotCueBanklist") || !self.has_table("djmdSongHotCueBanklist") {
+            return Ok(vec![]);
+        }
+        let mut pads: HashMap<String, Vec<RbBankPad>> = HashMap::new();
+        let mut stmt = self.conn.prepare(
+            "SELECT HotCueBanklistID, ContentID, TrackNo, InMsec, OutMsec, ColorTableIndex, Comment
+             FROM djmdSongHotCueBanklist WHERE rb_local_deleted = 0 ORDER BY HotCueBanklistID, TrackNo",
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            let (Some(bank), Some(track), Some(no)) = (text(r, 0), text(r, 1), int(r, 2)) else {
+                continue;
+            };
+            pads.entry(bank).or_default().push(RbBankPad {
+                slot: (no - 1).clamp(0, 255) as u8,
+                track_id: track,
+                start_us: int(r, 3).unwrap_or(0) * 1000,
+                end_us: int(r, 4).filter(|&ms| ms > 0).map(|ms| ms * 1000),
+                color: int(r, 5).filter(|&c| c > 0).map(|c| c as u8),
+                comment: text(r, 6),
+            });
+        }
+        // Attribute 1 is a folder, as in djmdPlaylist; banks are imported flat.
+        let mut stmt = self.conn.prepare(
+            "SELECT ID, Name, Seq FROM djmdHotCueBanklist
+             WHERE rb_local_deleted = 0 AND coalesce(Attribute, 0) != 1 ORDER BY Seq",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            let id = text(r, 0).unwrap_or_default();
+            Ok(RbHotCueBank {
+                pads: pads.remove(&id).unwrap_or_default(),
+                name: text(r, 1).unwrap_or_default(),
+                seq: int(r, 2).unwrap_or(0),
+                id,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The sampler root (under `root`), All Samples (Attribute 5) and
+    /// Capture (6) are left out; 3 is a folder and 2 a list of samples.
+    fn sampler(&self) -> Result<Vec<RbPlaylist>> {
+        if !self.has_table("djmdSampler") || !self.has_table("djmdSongSampler") {
+            return Ok(vec![]);
+        }
+        let mut members: HashMap<String, Vec<String>> = HashMap::new();
+        let mut stmt = self.conn.prepare(
+            "SELECT SamplerID, ContentID FROM djmdSongSampler
+             WHERE rb_local_deleted = 0 ORDER BY SamplerID, TrackNo",
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            if let (Some(list), Some(track)) = (text(r, 0), text(r, 1)) {
+                members.entry(list).or_default().push(track);
+            }
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT ID, ParentID, Name, Attribute, Seq FROM djmdSampler
+             WHERE rb_local_deleted = 0 AND Attribute IN (2, 3) AND ParentID != 'root'",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            let id = text(r, 0).unwrap_or_default();
+            let attribute = int(r, 3).unwrap_or(0);
+            Ok(RbPlaylist {
+                track_ids: members.remove(&id).unwrap_or_default(),
+                parent_id: text(r, 1),
+                name: text(r, 2).unwrap_or_default(),
+                kind: if attribute == 3 {
+                    PlaylistKind::Folder
+                } else {
+                    PlaylistKind::Playlist
+                },
+                attribute: 0,
+                seq: int(r, 4).unwrap_or(0),
+                smart_rules: None,
+                id,
+            })
+        })?;
+        let mut lists: Vec<RbPlaylist> = rows.collect::<rusqlite::Result<_>>()?;
+        // Under the root (or anything left out): the top of the sampler.
+        let ids: Vec<String> = lists.iter().map(|l| l.id.clone()).collect();
+        for list in &mut lists {
+            if list.parent_id.as_ref().is_some_and(|p| !ids.contains(p)) {
+                list.parent_id = None;
+            }
+        }
+        Ok(lists)
+    }
+
+    fn tag_list(&self) -> Result<Vec<String>> {
+        if !self.has_table("djmdSongTagList") {
+            return Ok(vec![]);
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT ContentID FROM djmdSongTagList WHERE rb_local_deleted = 0 ORDER BY TrackNo",
+        )?;
+        let rows = stmt.query_map([], |r| Ok(text(r, 0)))?;
+        Ok(rows
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .into_iter()
+            .flatten()
+            .collect())
+    }
+
+    /// rekordbox 7.3 only, and not in any library we've seen: the binary
+    /// names the `Mute*Flag` columns. The cue is found through `CueID`
+    /// (a `djmdCue` row) if there is one, else `ContentID` and `Kind`.
+    fn stem_cues(&self) -> Result<Vec<RbStemCue>> {
+        if !self.has_table("djmdStemCue") {
+            return Ok(vec![]);
+        }
+        let columns = self.columns("djmdStemCue");
+        let has = |c: &str| columns.iter().any(|x| x == c);
+        let flags = [
+            "MuteVocalFlag",
+            "MuteDrumsFlag",
+            "MuteBassFlag",
+            "MuteInstFlag",
+        ];
+        if !flags.iter().all(|f| has(f)) {
+            return Ok(vec![]);
+        }
+        let cue = if has("CueID") {
+            "(SELECT ContentID FROM djmdCue WHERE ID = s.CueID), (SELECT Kind FROM djmdCue WHERE ID = s.CueID)"
+        } else if has("ContentID") && has("Kind") {
+            "s.ContentID, s.Kind"
+        } else {
+            return Ok(vec![]);
+        };
+        let deleted = if has("rb_local_deleted") {
+            " WHERE s.rb_local_deleted = 0"
+        } else {
+            ""
+        };
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {cue}, s.MuteVocalFlag, s.MuteDrumsFlag, s.MuteBassFlag, s.MuteInstFlag
+             FROM djmdStemCue s{deleted}"
+        ))?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                text(r, 0),
+                int(r, 1).and_then(hot_cue_slot),
+                [2, 3, 4, 5].map(|i| int(r, i).unwrap_or(0) != 0),
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            if let (Some(track_id), Some(hot_cue), muted) = row? {
+                out.push(RbStemCue {
+                    track_id,
+                    hot_cue,
+                    muted,
+                });
+            }
+        }
+        Ok(out)
+    }
+
+    /// A browser menu table: its items' names in order, and whether each is
+    /// shown (`Disable` 0).
+    fn menu(&self, table: &str) -> Result<Vec<(String, bool)>> {
+        if !self.has_table(table) || !self.has_table("djmdMenuItems") {
+            return Ok(vec![]);
+        }
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT m.Name, t.Disable FROM {table} t JOIN djmdMenuItems m ON m.ID = t.MenuItemID
+             WHERE t.rb_local_deleted = 0 ORDER BY t.Disable != 0, t.Seq, t.ID"
+        ))?;
+        let rows = stmt.query_map([], |r| {
+            Ok((text(r, 0).unwrap_or_default(), int(r, 1).unwrap_or(0) == 0))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     fn histories(&self) -> Result<Vec<RbHistory>> {

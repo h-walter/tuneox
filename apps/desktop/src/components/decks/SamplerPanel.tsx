@@ -1,8 +1,11 @@
 // The sampler: 16 pads in two banks of 8. Drop a track on a pad to load it,
 // click to play (again from the top; a playing loop stops). The row below
-// sets the selected pad's mode, gain and sync, and the sampler volume.
+// sets the selected pad's mode, gain and sync, and the sampler volume; the
+// sequencer row records pad hits into a pattern that loops on the master beat.
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { run } from "../../api";
+import { toast } from "../../decks/toast";
 import { automixStore } from "../../decks/automix";
 import { samplerStore, slotName } from "../../decks/sampler";
 import { DeckButton, Knob } from "./controls";
@@ -114,6 +117,7 @@ export function SamplerPanel() {
           );
         })}
       </div>
+      <SequencerStrip selected={selected} />
       {chosen && (
         <div className="sampler-slot">
           <span className="slot-name">{selected}</span>
@@ -146,6 +150,133 @@ export function SamplerPanel() {
           </DeckButton>
         </div>
       )}
+    </div>
+  );
+}
+
+interface SequencerState {
+  recording: boolean;
+  playing: boolean;
+  bars: number;
+  quantize_beats: number;
+  beat: number;
+  muted: number[];
+  steps: { slot: number; beat: number }[];
+}
+
+interface SavedPattern {
+  id: number;
+  name: string;
+}
+
+const QUANTIZE: [number, string][] = [
+  [0, "OFF"],
+  [0.125, "1/32"],
+  [0.25, "1/16"],
+  [0.5, "1/8"],
+  [1, "1/4"],
+];
+
+/** The sampler sequencer: REC, play, length, quantize, the selected pad's
+ * mute and erase, the pattern's hits, and saved patterns. */
+function SequencerStrip({ selected }: { selected: number }) {
+  const [state, setState] = useState<SequencerState | null>(null);
+  const [saved, setSaved] = useState<SavedPattern[]>([]);
+  const call = useCallback((name: string, input: object = {}) => run<SequencerState>(name, input).then(setState, toast), []);
+  const list = useCallback(() => run<{ patterns: SavedPattern[] }>("sequencer_list").then((l) => setSaved(l.patterns), toast), []);
+  useEffect(() => {
+    call("sequencer_status");
+    list();
+  }, [call, list]);
+  const playing = !!state?.playing;
+  useEffect(() => {
+    // Follow the position (and recorded hits) while it runs.
+    if (!playing) return;
+    const timer = setInterval(() => call("sequencer_status"), 125);
+    return () => clearInterval(timer);
+  }, [playing, call]);
+  if (!state) return null;
+  const set = (input: object) => call("sequencer_set", input);
+  const cells = state.bars * 16;
+  const hit = new Set(state.steps.map((s) => Math.floor(s.beat * 4)));
+  const mine = new Set(state.steps.filter((s) => s.slot === selected).map((s) => Math.floor(s.beat * 4)));
+  const now = Math.floor(state.beat * 4);
+  const muted = state.muted.includes(selected);
+  const save = () => {
+    const name = window.prompt("Save the sequence as", "Pattern");
+    if (name) run("sequencer_save", { name }).then(list, toast);
+  };
+  return (
+    <div className="sequencer">
+      <div className="sampler-slot">
+        <span className={`strip-label${state.playing ? " on" : ""}`}>SEQ</span>
+        <DeckButton active={state.recording} title="Record pad presses into the pattern (on the master deck's beat)" onClick={() => set({ record: !state.recording })}>
+          REC
+        </DeckButton>
+        <DeckButton active={state.playing} title={state.playing ? "Stop the sequence" : "Play the sequence"} onClick={() => set({ play: !state.playing })}>
+          {state.playing ? "■" : "▶"}
+        </DeckButton>
+        <select value={state.bars} title="Pattern length" onChange={(e) => set({ bars: Number(e.target.value) })}>
+          {[1, 2, 4].map((b) => (
+            <option key={b} value={b}>
+              {b} BAR
+            </option>
+          ))}
+        </select>
+        <select value={state.quantize_beats} title="Quantize recorded hits" onChange={(e) => set({ quantize_beats: Number(e.target.value) })}>
+          {QUANTIZE.map(([q, name]) => (
+            <option key={q} value={q}>
+              Q {name}
+            </option>
+          ))}
+        </select>
+        <DeckButton active={muted} title={`Mute pad ${selected}'s hits`} onClick={() => set({ mute: { slot: selected, muted: !muted } })}>
+          MUTE
+        </DeckButton>
+        <DeckButton title={`Erase pad ${selected}'s hits (shift-click: all)`} onClick={(e) => set(e.shiftKey ? { erase_all: true } : { erase: selected })}>
+          ERASE
+        </DeckButton>
+      </div>
+      <div className="sequencer-steps" style={{ gridTemplateColumns: `repeat(${cells}, 1fr)` }} title={`${state.steps.length} hits`}>
+        {Array.from({ length: cells }, (_, i) => (
+          <span key={i} className={`${i % 4 === 0 ? "beat" : ""}${hit.has(i) ? " hit" : ""}${mine.has(i) ? " mine" : ""}${state.playing && i === now ? " now" : ""}`} />
+        ))}
+      </div>
+      <div className="sampler-slot">
+        <select
+          value=""
+          title="Load a saved sequence"
+          onChange={(e) => {
+            if (e.target.value) call("sequencer_load", { id: Number(e.target.value) }).then(() => samplerStore.refresh());
+          }}
+        >
+          <option value="">LOAD…</option>
+          {saved.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+        <DeckButton title="Save the sequence" onClick={save}>
+          SAVE
+        </DeckButton>
+        {saved.length > 0 && (
+          <select
+            value=""
+            title="Delete a saved sequence"
+            onChange={(e) => {
+              if (e.target.value) run<{ patterns: SavedPattern[] }>("sequencer_delete", { id: Number(e.target.value) }).then((l) => setSaved(l.patterns), toast);
+            }}
+          >
+            <option value="">DELETE…</option>
+            {saved.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
     </div>
   );
 }

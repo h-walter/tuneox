@@ -88,6 +88,7 @@ CREATE TABLE playlist (
     position       INTEGER NOT NULL,
     name           TEXT NOT NULL,
     kind           TEXT NOT NULL,   -- 'folder' | 'playlist' | 'smart'
+    color          INTEGER,         -- rekordbox's icon colours: 1 pink … 8 purple
     smart_rules    TEXT,
     source         TEXT,
     source_library TEXT,
@@ -164,6 +165,12 @@ CREATE TABLE IF NOT EXISTS tag_list (
 CREATE TABLE IF NOT EXISTS track_phrase (
     track_id INTEGER PRIMARY KEY REFERENCES track (id) ON DELETE CASCADE,
     phrases  TEXT NOT NULL
+);
+
+-- EDIT mode: a track rearranged by beats (JSON), rendered on request.
+CREATE TABLE IF NOT EXISTS track_edit (
+    track_id INTEGER PRIMARY KEY REFERENCES track (id) ON DELETE CASCADE,
+    edit     TEXT NOT NULL
 );
 
 -- Play history: sessions players recorded on sticks (history.rs).
@@ -290,9 +297,10 @@ CREATE TABLE track_issue_dismissed (
 
 -- Hot cue bank lists: named sets of pads to load onto a deck.
 CREATE TABLE hot_cue_bank (
-    id       INTEGER PRIMARY KEY,
-    name     TEXT NOT NULL,
-    position INTEGER NOT NULL
+    id        INTEGER PRIMARY KEY,
+    name      TEXT NOT NULL,
+    source_id TEXT,  -- rekordbox's djmdHotCueBanklist.ID, if imported
+    position  INTEGER NOT NULL
 );
 -- A bank's pads (0 = A … 15 = P), each a spot in a track.
 CREATE TABLE hot_cue_bank_cue (
@@ -304,4 +312,27 @@ CREATE TABLE hot_cue_bank_cue (
     color    INTEGER,
     comment  TEXT,
     PRIMARY KEY (bank_id, slot)
+);
+
+-- Censor regions (rekordbox's Active Censor): played backwards or muted.
+CREATE TABLE censor (
+    id        INTEGER PRIMARY KEY,
+    track_id  INTEGER NOT NULL REFERENCES track (id) ON DELETE CASCADE,
+    start_us  INTEGER NOT NULL,
+    end_us    INTEGER NOT NULL,
+    reverse   INTEGER NOT NULL,
+    source_id TEXT   -- rekordbox's djmdActiveCensor.ID, if imported
+);
+CREATE INDEX censor_track ON censor (track_id);
+-- Saved sampler sequencer patterns (JSON: bars, hits, the slots' tracks).
+CREATE TABLE sequencer_pattern (
+    id      INTEGER PRIMARY KEY,
+    name    TEXT NOT NULL UNIQUE,
+    pattern TEXT NOT NULL
+);
+
+-- Vocal regions TuneOx detected (JSON), for tracks without rekordbox's.
+CREATE TABLE track_vocal (
+    track_id INTEGER PRIMARY KEY REFERENCES track (id) ON DELETE CASCADE,
+    regions  TEXT NOT NULL
 );

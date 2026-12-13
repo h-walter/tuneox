@@ -829,3 +829,208 @@ fn imports_history_sessions() {
     assert_eq!((again.history_sessions, again.history_plays), (1, 1));
     assert_eq!(ctx.library.histories().unwrap().len(), 2);
 }
+
+/// The fake library plus rekordbox 7's other tables, with rows in each.
+/// Columns of djmdPlaylistIconColor and djmdStemCue aren't in any real
+/// library seen yet (see research/rekordbox-masterdb.md): these are the
+/// names the importer looks for.
+fn rekordbox_dir_with_extras(root: &Path) -> std::path::PathBuf {
+    let path = rekordbox_dir(root);
+    let conn = Connection::open(&path).unwrap();
+    conn.pragma_update(None, "key", KEY).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE djmdActiveCensor (ID VARCHAR, ContentID VARCHAR, InMsec INTEGER,
+             OutMsec INTEGER, Info INTEGER, ParameterList TEXT, rb_local_deleted INTEGER);
+         CREATE TABLE djmdPlaylistIconColor (ID VARCHAR, PlaylistID VARCHAR, ColorID INTEGER,
+             rb_local_deleted INTEGER);
+         CREATE TABLE djmdHotCueBanklist (ID VARCHAR, Seq INTEGER, Name VARCHAR,
+             Attribute INTEGER, ParentID VARCHAR, rb_local_deleted INTEGER);
+         CREATE TABLE djmdSongHotCueBanklist (ID VARCHAR, HotCueBanklistID VARCHAR,
+             ContentID VARCHAR, TrackNo INTEGER, InMsec INTEGER, OutMsec INTEGER,
+             ColorTableIndex INTEGER, Comment VARCHAR, rb_local_deleted INTEGER);
+         CREATE TABLE djmdSampler (ID VARCHAR, Seq INTEGER, Name VARCHAR, Attribute INTEGER,
+             ParentID VARCHAR, rb_local_deleted INTEGER);
+         CREATE TABLE djmdSongSampler (ID VARCHAR, SamplerID VARCHAR, ContentID VARCHAR,
+             TrackNo INTEGER, rb_local_deleted INTEGER);
+         CREATE TABLE djmdSongTagList (ID VARCHAR, ContentID VARCHAR, TrackNo INTEGER,
+             rb_local_deleted INTEGER);
+         CREATE TABLE djmdStemCue (ID VARCHAR, CueID VARCHAR, MuteVocalFlag INTEGER,
+             MuteInstFlag INTEGER, MuteBassFlag INTEGER, MuteDrumsFlag INTEGER,
+             ActiveStemCue INTEGER, rb_local_deleted INTEGER);
+         ALTER TABLE djmdCue ADD COLUMN ID VARCHAR;
+         UPDATE djmdCue SET ID = 'cue-drop' WHERE Kind = 5;
+         CREATE TABLE djmdMenuItems (ID VARCHAR, Class INTEGER, Name VARCHAR);
+         CREATE TABLE djmdCategory (ID VARCHAR, MenuItemID VARCHAR, Seq INTEGER,
+             Disable INTEGER, InfoOrder INTEGER, rb_local_deleted INTEGER);
+         CREATE TABLE djmdSort (ID VARCHAR, MenuItemID VARCHAR, Seq INTEGER, Disable INTEGER,
+             rb_local_deleted INTEGER);
+
+         INSERT INTO djmdActiveCensor VALUES
+           ('c1', '1', 30000, 32000, 0, NULL, 0),
+           ('c2', '1', 40000, 41000, 1, NULL, 0),
+           ('c3', '1', 50000, 51000, 0, NULL, 1),
+           ('c4', '99', 1000, 2000, 0, NULL, 0);
+         INSERT INTO djmdPlaylistIconColor VALUES ('i1', 'p', 7, 0), ('i2', 'f', 1, 0),
+           ('i3', 'nope', 2, 0);
+         INSERT INTO djmdHotCueBanklist VALUES
+           ('b0', 0, 'Bank Root', 1, 'root', 0),
+           ('b1', 1, 'Vocals', 0, 'b0', 0);
+         INSERT INTO djmdSongHotCueBanklist VALUES
+           ('h1', 'b1', '1', 1, 45739, -1, 3, 'Drop', 0),
+           ('h2', 'b1', '1', 3, 280000, 287619, 0, NULL, 0),
+           ('h3', 'b1', '1', 2, 1000, -1, 0, NULL, 1);
+         INSERT INTO djmdSampler VALUES
+           ('1', 1, 'Sampler Root', 3, 'root', 0),
+           ('2', 1, 'All Samples', 5, '1', 0),
+           ('3', 2, 'Capture', 6, '1', 0),
+           ('k', 3, 'My Kits', 3, '1', 0),
+           ('o', 1, 'One Shots', 2, 'k', 0);
+         INSERT INTO djmdSongSampler VALUES ('s1', 'o', '2', 1, 0), ('s2', 'o', '1', 2, 0);
+         INSERT INTO djmdSongTagList VALUES ('g1', '2', 1, 0), ('g2', '1', 2, 0);
+         INSERT INTO djmdStemCue VALUES ('st1', 'cue-drop', 1, 0, 0, 1, 1, 0);
+         INSERT INTO djmdMenuItems VALUES ('1', -128, 'GENRE'), ('2', -127, 'ARTIST'),
+           ('25', -95, 'DEFAULT');
+         INSERT INTO djmdCategory VALUES ('c1', '1', 0, 1, 99, 0), ('c2', '2', 1, 0, 2, 0);
+         INSERT INTO djmdSort VALUES ('s1', '25', 1, 0, 0);",
+    )
+    .unwrap();
+    path
+}
+
+#[test]
+fn imports_censor_regions() {
+    let root = tempfile::tempdir().unwrap();
+    let master = rekordbox_dir_with_extras(root.path());
+    let mut ctx = Context::new(Library::open_in_memory().unwrap(), None);
+    let report = run(&mut ctx, root.path(), &master, true);
+    assert_eq!(report.censor_regions, 2, "dry run counts them");
+    assert!(ctx.library.tracks(0, 10).unwrap().is_empty());
+
+    let report = run(&mut ctx, root.path(), &master, false);
+    assert_eq!(
+        report.censor_regions, 2,
+        "deleted rows and unknown tracks skipped"
+    );
+    let track = ctx.library.tracks(0, 10).unwrap()[0].id;
+    // One made in TuneOx stays through a re-import.
+    ctx.library
+        .add_censor(track, 10_000_000, 11_000_000, false)
+        .unwrap();
+    run(&mut ctx, root.path(), &master, false);
+    let censors: Vec<(i64, i64, bool)> = ctx
+        .library
+        .censors(track)
+        .unwrap()
+        .iter()
+        .map(|c| (c.start_us, c.end_us, c.reverse))
+        .collect();
+    assert_eq!(
+        censors,
+        [
+            (10_000_000, 11_000_000, false),
+            (30_000_000, 32_000_000, true),
+            (40_000_000, 41_000_000, false)
+        ]
+    );
+}
+
+#[test]
+fn imports_hot_cue_bank_lists() {
+    let root = tempfile::tempdir().unwrap();
+    let master = rekordbox_dir_with_extras(root.path());
+    let mut ctx = Context::new(Library::open_in_memory().unwrap(), None);
+    let report = run(&mut ctx, root.path(), &master, false);
+    assert_eq!(
+        (report.hot_cue_bank_lists, report.hot_cue_bank_pads),
+        (1, 2)
+    );
+    run(&mut ctx, root.path(), &master, false);
+    let banks = ctx.library.hot_cue_banks().unwrap();
+    assert_eq!(banks.len(), 1, "a re-import updates the bank it made");
+    assert_eq!(banks[0].name, "Vocals");
+    let pads: Vec<_> = banks[0]
+        .cues
+        .iter()
+        .map(|c| (c.slot, c.start_us, c.end_us, c.color, c.comment.as_deref()))
+        .collect();
+    assert_eq!(
+        pads,
+        [
+            (0, 45_739_000, None, Some(3), Some("Drop")),
+            (2, 280_000_000, Some(287_619_000), None, None)
+        ]
+    );
+}
+
+#[test]
+fn imports_the_other_rekordbox_7_tables() {
+    let root = tempfile::tempdir().unwrap();
+    let master = rekordbox_dir_with_extras(root.path());
+    let library_path = root.path().join("tuneox/library.db");
+    std::fs::create_dir_all(library_path.parent().unwrap()).unwrap();
+    let mut ctx = Context::new(
+        Library::open(&library_path).unwrap(),
+        Some(library_path.clone()),
+    );
+    let report = run(&mut ctx, root.path(), &master, false);
+    assert_eq!(report.playlist_colors, 2);
+    assert_eq!(report.sampler_lists, 1);
+    assert_eq!(report.tag_list_tracks, 2);
+    assert_eq!(report.stem_cues, 1);
+    assert!(report.browser_menus);
+
+    let lib = &ctx.library;
+    let playlists = lib.playlists().unwrap();
+    let find = |name: &str| playlists.iter().find(|p| p.name == name).unwrap();
+    assert_eq!(find("Gigs").color, Some(1));
+    assert_eq!(find("10-9-26").color, Some(7));
+    assert_eq!(find("Recent").color, None);
+    // The sampler's lists, in a Sampler folder at the end.
+    let sampler = find("Sampler");
+    assert_eq!(sampler.kind, PlaylistKind::Folder);
+    assert_eq!(sampler.parent_id, None);
+    assert_eq!(find("My Kits").parent_id, Some(sampler.id));
+    let one_shots = find("One Shots");
+    assert_eq!(one_shots.parent_id, Some(find("My Kits").id));
+    assert_eq!(lib.playlist_tracks(one_shots.id).unwrap().len(), 2);
+    assert!(
+        playlists
+            .iter()
+            .all(|p| p.name != "Capture" && p.name != "All Samples")
+    );
+
+    let titles: Vec<String> = lib
+        .tag_list()
+        .unwrap()
+        .into_iter()
+        .map(|id| lib.track(id).unwrap().unwrap().info.title)
+        .collect();
+    assert_eq!(titles, ["Missing", "Bulletproof"]);
+
+    let bulletproof = lib
+        .tracks(0, 10)
+        .unwrap()
+        .into_iter()
+        .find(|t| t.info.title == "Bulletproof")
+        .unwrap()
+        .id;
+    // Hot cue D (kind 5) mutes vocals and drums: vocals, drums, bass, other.
+    assert_eq!(
+        lib.stem_cue(bulletproof, 3).unwrap(),
+        Some([0.0, 0.0, 1.0, 1.0])
+    );
+
+    let settings = crate::app_settings::read(&ctx).unwrap();
+    assert_eq!(
+        settings["rekordboxBrowser"],
+        serde_json::json!({
+            "categories": [{ "name": "ARTIST", "shown": true }, { "name": "GENRE", "shown": false }],
+            "sort": [{ "name": "DEFAULT", "shown": true }]
+        })
+    );
+
+    // Re-importing doesn't add the Tag List's tracks again.
+    let report = run(&mut ctx, root.path(), &master, false);
+    assert_eq!(report.tag_list_tracks, 0);
+    assert_eq!(ctx.library.tag_list().unwrap().len(), 2);
+}

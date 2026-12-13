@@ -33,10 +33,12 @@ fn analyze_one(library: &Library, id: TrackId, redo_grid: bool) -> bool {
     let keep = track.info.analysis_locked || library.analysis_dir(id).ok().flatten().is_some();
     if keep {
         return match &analysis {
-            Ok(a) => a
-                .embedding
-                .as_ref()
-                .is_some_and(|e| library.save_embedding(id, e).is_ok()),
+            Ok(a) => {
+                let _ = crate::vocals::detect_missing(library, id, &a.vocal);
+                a.embedding
+                    .as_ref()
+                    .is_some_and(|e| library.save_embedding(id, e).is_ok())
+            }
             Err(_) => false,
         };
     }
@@ -67,9 +69,12 @@ fn analyze_one(library: &Library, id: TrackId, redo_grid: bool) -> bool {
         }
         Err(e) => library.save_analysis(id, None, None, &[], None, None, Some(e), false),
     };
-    // Phrases from the new grid and waveform, unless it has some.
-    if result.is_ok() && analysis.is_ok() {
+    // Phrases and vocals from the new grid and waveform, unless it has some.
+    if result.is_ok()
+        && let Ok(a) = &analysis
+    {
         let _ = crate::phrase_detect::detect_missing(library, id);
+        let _ = crate::vocals::detect_missing(library, id, &a.vocal);
     }
     result.is_ok() && analysis.is_ok()
 }
@@ -430,6 +435,84 @@ mod tests {
             0.8 * (-since * 25.0).exp() * (2.0 * std::f64::consts::PI * 55.0 * since).sin()
                 + 0.2 * noise * (-hat * 60.0).exp()
         }
+    }
+
+    #[test]
+    fn finds_vocals_during_analysis_and_prefers_rekordbox_s() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("track.wav");
+        // 120 BPM groove with a sung line (vibrato, swells, glides) at 16–32 s.
+        let beat = groove(120.0);
+        write_signal(&path, 48.0, move |t, i| {
+            let tau = std::f64::consts::TAU;
+            let voice = if (16.0..32.0).contains(&t) {
+                let note = [220.0, 247.0, 262.0, 247.0][(t / 2.0) as usize % 4];
+                // Phase of a tone gliding by vibrato: integrate the frequency.
+                let phase = tau * note * t - note * 0.02 / 5.5 * (tau * 5.5 * t).cos();
+                let swell = 0.6 + 0.4 * (tau * 4.0 * t).sin();
+                0.3 * swell
+                    * (1..=6)
+                        .map(|h| (h as f64 * phase).sin() / h as f64)
+                        .sum::<f64>()
+            } else {
+                0.0
+            };
+            0.6 * beat(t, i) + voice
+        });
+        let db = dir.path().join("library.db");
+        let mut ctx = Context::new(Library::open(&db).unwrap(), Some(db.clone()));
+        ctx.music_folder = Some(dir.path().join("Music"));
+        run(&mut ctx, "add_files", json!({ "paths": [path] }));
+        let none = run(&mut ctx, "get_vocal_regions", json!({ "track_id": 1 }));
+        assert_eq!(none["source"], Value::Null);
+        run(&mut ctx, "analyze_tracks", json!({}));
+        let found = run(&mut ctx, "get_vocal_regions", json!({ "track_id": 1 }));
+        assert_eq!(found["source"], "tuneox");
+        let regions = found["regions"].as_array().unwrap();
+        assert_eq!(regions.len(), 1, "{found}");
+        let (start, end) = (
+            regions[0]["start_us"].as_i64().unwrap(),
+            regions[0]["end_us"].as_i64().unwrap(),
+        );
+        assert!((start - 16_000_000).abs() <= 1_500_000, "{found}");
+        assert!((end - 32_000_000).abs() <= 1_500_000, "{found}");
+        let again = run(&mut ctx, "detect_vocals", json!({ "track_id": 1 }));
+        assert_eq!(again["regions"], found["regions"]);
+
+        // rekordbox's PVDI wins: 1024-sample frames at 22 050 Hz, level 0–4.
+        let anlz = dir.path().join("anlz");
+        std::fs::create_dir(&anlz).unwrap();
+        let mut levels = vec![0u8; 100];
+        levels[10..20].fill(3);
+        let header = [
+            &b"PVDI"[..],
+            &24u32.to_be_bytes(),
+            &(24 + levels.len() as u32).to_be_bytes(),
+            &1024u32.to_be_bytes(),
+            &22050u16.to_be_bytes(),
+            &[0, 1],
+            &(levels.len() as u32).to_be_bytes(),
+        ]
+        .concat();
+        let section = [header, levels].concat();
+        let file = [
+            &b"PMAI"[..],
+            &28u32.to_be_bytes(),
+            &(28 + section.len() as u32).to_be_bytes(),
+            &[0; 16],
+            &section,
+        ]
+        .concat();
+        std::fs::write(anlz.join("ANLZ0000.2EX"), file).unwrap();
+        ctx.library
+            .set_analysis_dir(1, &anlz.display().to_string())
+            .unwrap();
+        let theirs = run(&mut ctx, "get_vocal_regions", json!({ "track_id": 1 }));
+        assert_eq!(theirs["source"], "rekordbox");
+        assert_eq!(
+            theirs["regions"],
+            json!([{ "start_us": 464_399, "end_us": 928_798 }])
+        );
     }
 
     #[test]

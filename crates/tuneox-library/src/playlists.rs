@@ -39,6 +39,25 @@ impl Library {
         Ok(id)
     }
 
+    /// Sets a playlist's or folder's icon colour (1–8, rekordbox's palette;
+    /// `None` for the default). Not an edit that keeps rekordbox's version
+    /// of the playlist out on re-import.
+    pub fn set_playlist_color(&self, id: PlaylistId, color: Option<u8>) -> Result<()> {
+        if color.is_some_and(|c| !(1..=8).contains(&c)) {
+            return Err(Error::InvalidEdit(
+                "playlist colours are 1 (pink) to 8 (purple)".into(),
+            ));
+        }
+        if self.conn.execute(
+            "UPDATE playlist SET color = ?2 WHERE id = ?1",
+            params![id, color],
+        )? == 0
+        {
+            return Err(Error::NoPlaylist(id));
+        }
+        Ok(())
+    }
+
     pub fn rename_playlist(&self, id: PlaylistId, name: &str) -> Result<()> {
         let name = check_name(name)?;
         let tx = self.conn.unchecked_transaction()?;
