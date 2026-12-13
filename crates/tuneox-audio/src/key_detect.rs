@@ -1,5 +1,5 @@
-//! Musical key detection: a chromagram of the whole track matched against
-//! key profiles.
+//! Musical key detection: a chromagram of the whole track scored against
+//! each of the 24 keys.
 //!
 //! The mono mix is low-passed and decimated to ~5.5 kHz. Each 0.75 s frame's
 //! energy is measured (Goertzel, Hann window) at three points per semitone
@@ -7,14 +7,16 @@
 //! three is the note. Per frame, energies are log-compressed, the local
 //! average over an octave is subtracted (drums and noise are broadband,
 //! notes stand out), and the result is folded into 12 pitch classes and
-//! normalised, so breakdowns count as much as drops. The track's sum is
-//! correlated with the 24 rotations of a major and a minor profile.
+//! normalised, so breakdowns count as much as drops. The track's sum,
+//! standardised, is weighed against the 24 rotations of a major and a minor
+//! weight vector, plus a bias for each mode.
 //!
-//! The profiles were learned from the GiantSteps key dataset (604 EDM
-//! excerpts labelled by people). Trained on half and tested on the other
-//! half it gets 56 % exact, 65 % exact or relative and 75 % within a fifth
-//! (MIREX weighted score ≈ 66), on a par with published non-neural
-//! detectors. `detects_key_on_the_corpus` measures any labelled set.
+//! The weights were trained (softmax regression, `learn_weights`) on the
+//! GiantSteps key dataset: 604 EDM excerpts whose keys people corrected,
+//! each also transposed into all 12 keys. Five-fold cross-validated: 64 %
+//! exact, 70 % exact or relative, 79 % within a fifth. On the same excerpts
+//! rekordbox 7 gets 59 %, 64 % and 74 %, and Beatport's own keys 30 %, 39 %
+//! and 57 %. `detects_key_on_the_corpus` measures any labelled set.
 
 use tuneox_core::{Mode, MusicalKey};
 
@@ -70,7 +72,7 @@ impl KeyInput {
     }
 
     pub(crate) fn detect(&self) -> Option<DetectedKey> {
-        estimate(&chroma(&spectra(&self.samples, self.rate))?, &PROFILES)
+        estimate(&chroma(&spectra(&self.samples, self.rate))?)
     }
 }
 
@@ -114,6 +116,11 @@ pub(crate) fn spectra(samples: &[f32], rate: f64) -> Vec<Vec<f64>> {
 
 /// The track's summed pitch-class profile, or `None` for silence.
 pub(crate) fn chroma(spectra: &[Vec<f64>]) -> Option<[f64; 12]> {
+    transposed_chroma(spectra, 0)
+}
+
+/// [`chroma`] with the notes moved `shift` semitones (for training).
+fn transposed_chroma(spectra: &[Vec<f64>], shift: isize) -> Option<[f64; 12]> {
     // Tuning: the measurement point per semitone with the most energy.
     let energy = |o: usize| -> f64 {
         spectra
@@ -127,7 +134,12 @@ pub(crate) fn chroma(spectra: &[Vec<f64>]) -> Option<[f64; 12]> {
     let mut notes = [0.0; NOTES];
     for f in spectra {
         for (n, x) in notes.iter_mut().enumerate() {
-            *x = (1.0 + 1000.0 * f[n * PER_NOTE + offset]).ln();
+            let from = n as isize - shift;
+            *x = if (0..NOTES as isize).contains(&from) {
+                (1.0 + 1000.0 * f[from as usize * PER_NOTE + offset]).ln()
+            } else {
+                0.0
+            };
         }
         let mut pcs = [0.0; 12];
         for n in 0..NOTES {
@@ -146,48 +158,57 @@ pub(crate) fn chroma(spectra: &[Vec<f64>]) -> Option<[f64; 12]> {
     (frames > 0).then_some(total)
 }
 
-/// Key profiles: weight of each scale degree from the tonic, major then minor.
-pub(crate) type Profiles = [[f64; 12]; 2];
+/// Per mode (major, minor), the weight of each scale degree from the tonic.
+type Weights = [[f64; 12]; 2];
 
-/// Learned from GiantSteps (`learn_profiles` prints them again).
-pub(crate) const PROFILES: Profiles = LEARNED;
+/// Trained on GiantSteps (`learn_weights` prints them again).
+#[rustfmt::skip]
+const WEIGHTS: Weights = [
+    [1.3435, -1.0859, 0.2906, -0.572, 0.8497, -0.1709, -0.8074, 1.1776, -0.4303, -0.2306, -0.3187, -0.0457],
+    [1.2426, -0.6014, -0.2314, 0.4877, -0.068, -0.3933, -0.2393, 1.0405, -0.4901, -0.5638, 0.4033, -0.5867],
+];
+/// Per mode: minor is the likelier answer in electronic music.
+const MODE_BIAS: [f64; 2] = [-1.2879, 1.2879];
 
-/// The best-correlated key, with its lead over the runner-up as confidence.
-pub(crate) fn estimate(chroma: &[f64; 12], profiles: &Profiles) -> Option<DetectedKey> {
-    let mut scores: Vec<(f64, MusicalKey)> = Vec::with_capacity(24);
-    for (profile, mode) in profiles.iter().zip([Mode::Major, Mode::Minor]) {
-        for tonic in 0..12 {
-            let rotated: [f64; 12] = std::array::from_fn(|pc| profile[(pc + 12 - tonic) % 12]);
-            scores.push((
-                pearson(chroma, &rotated)?,
-                MusicalKey::new(tonic as u8, mode),
-            ));
-        }
-    }
-    scores.sort_by(|a, b| b.0.total_cmp(&a.0));
-    Some(DetectedKey {
-        key: scores[0].1,
-        confidence: ((scores[0].0 - scores[1].0) * 10.0).clamp(0.0, 1.0),
+/// Each key's score for a chroma: higher is likelier.
+fn scores(chroma: &[f64; 12], weights: &Weights, bias: &[f64; 2]) -> Option<[f64; 24]> {
+    let mean = chroma.iter().sum::<f64>() / 12.0;
+    let sd = (chroma.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / 12.0).sqrt();
+    (sd > 0.0).then(|| {
+        std::array::from_fn(|k| {
+            let (tonic, mode) = (k % 12, k / 12);
+            let dot: f64 = (0..12)
+                .map(|d| weights[mode][d] * (chroma[(d + tonic) % 12] - mean) / sd)
+                .sum();
+            dot + bias[mode]
+        })
     })
 }
 
-fn pearson(a: &[f64; 12], b: &[f64; 12]) -> Option<f64> {
-    let mean = |v: &[f64; 12]| v.iter().sum::<f64>() / 12.0;
-    let (ma, mb) = (mean(a), mean(b));
-    let (mut num, mut da, mut db) = (0.0, 0.0, 0.0);
-    for (x, y) in a.iter().zip(b) {
-        num += (x - ma) * (y - mb);
-        da += (x - ma).powi(2);
-        db += (y - mb).powi(2);
-    }
-    (da > 0.0 && db > 0.0).then(|| num / (da * db).sqrt())
+fn key_of(k: usize) -> MusicalKey {
+    MusicalKey::new(
+        (k % 12) as u8,
+        if k < 12 { Mode::Major } else { Mode::Minor },
+    )
 }
 
-#[rustfmt::skip]
-const LEARNED: Profiles = [
-    [1.0, 0.284, 0.672, 0.344, 0.693, 0.55, 0.319, 0.945, 0.311, 0.557, 0.371, 0.522],
-    [1.0, 0.397, 0.598, 0.659, 0.398, 0.546, 0.323, 0.857, 0.435, 0.367, 0.632, 0.41],
-];
+/// The best-scoring key, with confidence = its probability's lead over the
+/// runner-up's (0 = a tie).
+pub(crate) fn estimate(chroma: &[f64; 12]) -> Option<DetectedKey> {
+    let s = scores(chroma, &WEIGHTS, &MODE_BIAS)?;
+    let max = s.iter().cloned().fold(f64::MIN, f64::max);
+    let mut p: Vec<(f64, usize)> = s
+        .iter()
+        .enumerate()
+        .map(|(k, x)| ((x - max).exp(), k))
+        .collect();
+    let total: f64 = p.iter().map(|x| x.0).sum();
+    p.sort_by(|a, b| b.0.total_cmp(&a.0));
+    Some(DetectedKey {
+        key: key_of(p[0].1),
+        confidence: (p[0].0 - p[1].0) / total,
+    })
+}
 
 #[cfg(test)]
 mod tests {
@@ -309,7 +330,7 @@ mod tests {
         let (mut exact, mut relative, mut fifth, mut mirex) = (0, 0, 0, 0.0);
         // Tracks without a tonal centre (no chroma) count as misses.
         for (expected, spectra) in &tracks {
-            let Some(found) = chroma(spectra).and_then(|c| estimate(&c, &PROFILES)) else {
+            let Some(found) = chroma(spectra).and_then(|c| estimate(&c)) else {
                 continue;
             };
             let found = found.key;
@@ -348,28 +369,55 @@ mod tests {
         );
     }
 
-    /// Prints profiles learned from a labelled corpus, for `LEARNED`.
+    /// Trains `WEIGHTS` and `MODE_BIAS` on a labelled corpus (softmax
+    /// regression; every track also transposed into all 12 keys) and prints them.
     #[test]
     #[ignore = "needs TUNEOX_KEY_CORPUS"]
-    fn learn_profiles() {
+    fn learn_weights() {
         let Some(tracks) = corpus() else {
             return;
         };
-        let mut learned = [[0.0; 12]; 2];
+        // Every (transposed) track's chroma with its key's index (tonic + 12 × minor).
+        let mut rows: Vec<([f64; 12], usize)> = Vec::new();
         for (key, spectra) in &tracks {
-            let c = chroma(spectra).unwrap();
-            let sum: f64 = c.iter().sum();
-            let m = (key.mode == Mode::Minor) as usize;
-            for (d, w) in learned[m].iter_mut().enumerate() {
-                *w += c[(d + key.tonic as usize) % 12] / sum;
+            for shift in -5..=6 {
+                let Some(c) = transposed_chroma(spectra, shift) else {
+                    continue;
+                };
+                let tonic = (key.tonic as isize + shift).rem_euclid(12) as usize;
+                rows.push((c, tonic + 12 * (key.mode == Mode::Minor) as usize));
             }
         }
-        for profile in &mut learned {
-            let max = profile.iter().cloned().fold(0.0, f64::max);
-            profile
-                .iter_mut()
-                .for_each(|w| *w = (*w / max * 1000.0).round() / 1000.0);
+        let (mut w, mut b) = ([[0.0; 12]; 2], [0.0; 2]);
+        let (rate, decay) = (0.5, 1e-3);
+        for _ in 0..400 {
+            let (mut gw, mut gb) = ([[0.0; 12]; 2], [0.0; 2]);
+            for (c, label) in &rows {
+                let Some(s) = scores(c, &w, &b) else { continue };
+                let max = s.iter().cloned().fold(f64::MIN, f64::max);
+                let e: Vec<f64> = s.iter().map(|x| (x - max).exp()).collect();
+                let total: f64 = e.iter().sum();
+                let mean = c.iter().sum::<f64>() / 12.0;
+                let sd = (c.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / 12.0).sqrt();
+                for (k, ek) in e.iter().enumerate() {
+                    let g = ek / total - f64::from(u8::from(k == *label));
+                    let (tonic, mode) = (k % 12, k / 12);
+                    for d in 0..12 {
+                        gw[mode][d] += g * (c[(d + tonic) % 12] - mean) / sd;
+                    }
+                    gb[mode] += g;
+                }
+            }
+            let n = rows.len() as f64;
+            for m in 0..2 {
+                for d in 0..12 {
+                    w[m][d] -= rate * (gw[m][d] / n + decay * w[m][d]);
+                }
+                b[m] -= rate * gb[m] / n;
+            }
         }
-        eprintln!("LEARNED {learned:?}");
+        let round = |x: f64| (x * 1e4).round() / 1e4;
+        eprintln!("WEIGHTS {:?}", w.map(|r| r.map(round)));
+        eprintln!("MODE_BIAS {:?}", b.map(round));
     }
 }
