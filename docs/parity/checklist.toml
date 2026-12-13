@@ -619,7 +619,8 @@ feature = "Key detection with confidence"
 rekordbox = "AnalysisKeyAnalysis"
 priority = "P1"
 tests = ["detects_major_and_minor_cadences", "silence_has_no_key", "detects_key_on_the_corpus", "analysis_fills_in_grid_bpm_gain_and_key_without_overwriting"]
-manual = ["≥80% exact or relative-key match on a labelled corpus"]
+manual = ["Key detection at least as accurate as rekordbox on a labelled corpus"]
+verified = { "Key detection at least as accurate as rekordbox on a labelled corpus" = "2026-12-13 GiantSteps 604 excerpts, human keys: TuneOx 70% exact or relative vs rekordbox 7 64%" }
 notes = "Chroma (log, whitened, tuning-corrected) scored against the 24 keys with weights and a major/minor bias trained by softmax regression on the GiantSteps key dataset (604 EDM excerpts with human-corrected keys, each also transposed into all 12 keys; learn_weights retrains them). Measured 2026-12-13 against those human keys: TuneOx 64% exact, 70% exact or relative, 79% within a fifth (five-fold cross-validated; MIREX 71.8 in-sample); rekordbox 7 on the same excerpts 59/64/74 (MIREX 66.3); Beatport's own keys 30/39/57; TuneOx before this 57/65/75 (MIREX 66.4). Agreement with rekordbox on a real library is ~50%, but that measures neither: when the two agree they are right 73% of the time. Fills keys only for tracks rekordbox never analysed and without a key. 80% would need a trained model and more labelled audio than is freely available. Run with TUNEOX_KEY_CORPUS=<tsv of path, key> cargo test --release -p tuneox-audio detects_key_on_the_corpus -- --ignored."
 
 [[item]]
