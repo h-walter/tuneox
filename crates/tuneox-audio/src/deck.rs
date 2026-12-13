@@ -37,6 +37,22 @@ pub const MAX_LOOP_BEATS: f64 = 512.0;
 /// Effective tempo limits.
 pub const MIN_BPM: f64 = 40.0;
 pub const MAX_BPM: f64 = 499.0;
+/// Censor regions a deck holds.
+pub const CENSORS: usize = 32;
+/// Censor edges crossfade over this long so they don't click.
+const CENSOR_FADE_SECONDS: f64 = 0.005;
+
+/// A censored stretch of a track (rekordbox's Active Censor): played
+/// backwards or muted while the track runs on underneath, so playback comes
+/// out of it where it would have been.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Censor {
+    pub start: f64,
+    pub end: f64,
+    /// Backwards; otherwise silent.
+    pub reverse: bool,
+}
+
 /// A backspin's starting speed, backwards.
 const BACKSPIN_SPEED: f64 = 3.0;
 
@@ -309,6 +325,10 @@ pub(crate) struct Deck {
     pub rolling: bool,
     brake: Option<Brake>,
     stretcher: Box<KeyLock>,
+    /// The track's censor regions, packed at the front.
+    pub censors: [Option<Censor>; CENSORS],
+    /// Censoring on (the default) or off for this deck.
+    pub censor_on: bool,
 
     /// Counts position discontinuities (jumps, loop wraps, loads).
     pub jumps: u32,
@@ -360,6 +380,8 @@ impl Default for Deck {
             rolling: false,
             brake: None,
             stretcher: Box::new(KeyLock::new(48_000)),
+            censors: [None; CENSORS],
+            censor_on: true,
             jumps: 0,
             stalled: false,
             audible: false,
@@ -425,6 +447,7 @@ impl Deck {
         self.hot_cues = track.hot_cues;
         self.stashed = [None; HOT_CUES];
         self.memory_cues = track.memory_cues;
+        self.censors = [None; CENSORS];
         self.cue = None;
         self.cue_hot_cue = None;
         self.pos = 0.0;
@@ -1356,6 +1379,7 @@ impl Deck {
                     } else {
                         read(pcm, sample_rate, readable, self.pos)
                     };
+                    let (ml, mr) = self.censor(pcm, sample_rate, readable, step, (ml, mr));
                     // Fades in from silence: 0 on the first sample, 1 after FADE.
                     let gain = 1.0 - self.fade_in as f32 / FADE as f32;
                     self.fade_in = self.fade_in.saturating_sub(1);
@@ -1411,6 +1435,46 @@ impl Deck {
             self.audible = false;
         }
         ended
+    }
+
+    /// What plays at the read head with censoring: the track backwards
+    /// (mirrored inside the region) or silence, crossfaded at the edges.
+    /// Only forward playback is censored; scrubbing and REV play as is.
+    /// ponytail: a key-locked deck's censored stretch is read at the deck's
+    /// rate without the stretcher, so its pitch follows the tempo.
+    #[inline]
+    fn censor(
+        &self,
+        pcm: &impl Frames,
+        sample_rate: f64,
+        readable: usize,
+        step: f64,
+        plain: (f32, f32),
+    ) -> (f32, f32) {
+        if !self.censor_on || step <= 0.0 {
+            return plain;
+        }
+        let pos = self.pos;
+        let Some(c) = self
+            .censors
+            .iter()
+            .map_while(|c| *c)
+            .find(|c| c.start <= pos && pos < c.end)
+        else {
+            return plain;
+        };
+        let g = ((pos - c.start).min(c.end - pos) / CENSOR_FADE_SECONDS).min(1.0) as f32;
+        let (wl, wr) = if c.reverse {
+            let mirror = c.start + c.end - pos;
+            if (mirror * sample_rate) as usize + 3 > readable {
+                (0.0, 0.0)
+            } else {
+                read(pcm, sample_rate, readable, mirror)
+            }
+        } else {
+            (0.0, 0.0)
+        };
+        (plain.0 * (1.0 - g) + wl * g, plain.1 * (1.0 - g) + wr * g)
     }
 
     /// One output sample of a scrubbed deck: the read head's speed chases

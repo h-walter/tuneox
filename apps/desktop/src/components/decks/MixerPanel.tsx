@@ -6,8 +6,9 @@
 import { useEffect, useState } from "react";
 import { applyEngineMixer, mixerSet } from "../../decks/actions";
 import { meterFill } from "../../decks/meter";
-import { commands, type BeatFxInput, type Recording } from "../../decks/commands";
-import { run } from "../../api";
+import { commands, type BeatFxInput, type LinkStatus, type Recording } from "../../decks/commands";
+import { api, run } from "../../api";
+import { ContextMenu } from "./Overlays";
 import { toast } from "../../decks/toast";
 import { useLevels, useMixer, useTrackData, useDeck } from "../../decks/hooks";
 import type { BeatFx, ColorFx, DeckId, FxChannel } from "../../decks/types";
@@ -308,9 +309,18 @@ function StemButtons({ deck }: { deck: DeckId }) {
 /** TuneOx extras beyond the DUAL PLAYER. */
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
-/** REC: records the master; shows how long while it goes. */
+/** What happens to a finished recording (settings.json keys, `process_recording`). */
+const RECORDING_OPTIONS: [string, string][] = [
+  ["recordingAutoSplit", "Auto split on silence (2 s below −50 dB)"],
+  ["recordingAutoNormalize", "Auto normalize (peak −0.3 dB)"],
+  ["recordingAutoImport", "Auto import into the collection"],
+];
+
+/** REC: records the master; shows how long while it goes. Right-click sets
+ * what happens to the file afterwards. */
 function RecordButton() {
   const [recording, setRecording] = useState<Recording | null>(null);
+  const [options, setOptions] = useState<{ x: number; y: number; settings: Record<string, unknown> } | null>(null);
   const [last, setLast] = useState<Recording | null>(null);
   useEffect(() => {
     commands.recordStatus().then(setRecording, () => {});
@@ -328,6 +338,11 @@ function RecordButton() {
         setRecording(null);
         setLast(done);
         if (done.error) toast(`Recording stopped early: ${done.error}`);
+        // Auto split / normalize / import, as the recording options say.
+        api.processRecording(done.path).then((r) => {
+          if (r.files.length) toast(`Recording: wrote ${r.files.length} file${r.files.length > 1 ? "s" : ""} beside it`);
+          if (r.track_ids.length) toast(`Recording: added ${r.track_ids.length} to the collection`);
+        }, toast);
       } else {
         setRecording(await commands.recordStart());
       }
@@ -336,6 +351,26 @@ function RecordButton() {
     }
   };
   return (
+    <span
+      onContextMenu={(e) => {
+        e.preventDefault();
+        run<{ settings: Record<string, unknown> }>("get_settings").then(
+          (r) => setOptions({ x: e.clientX, y: e.clientY, settings: r.settings }),
+          toast,
+        );
+      }}
+    >
+    {options && (
+      <ContextMenu
+        x={options.x}
+        y={options.y}
+        onClose={() => setOptions(null)}
+        items={RECORDING_OPTIONS.map(([key, label]) => ({
+          label: `${options.settings[key] === true ? "✓ " : "   "}${label}`,
+          onSelect: () => run("set_settings", { settings: { [key]: options.settings[key] !== true } }).catch(toast),
+        }))}
+      />
+    )}
     <DeckButton
       className="rec"
       active={recording !== null}
@@ -344,11 +379,41 @@ function RecordButton() {
           ? `Recording the master to ${recording.path} · click to stop`
           : last
             ? `Record the master (last: ${last.path}, ${clock(last.seconds)})`
-            : "Record the master"
+            : "Record the master · right-click for auto split, normalize and import"
       }
       onClick={toggle}
     >
       {recording ? `● ${clock(recording.seconds)}` : "REC"}
+    </DeckButton>
+    </span>
+  );
+}
+
+/** LINK: Ableton Link tempo sync for the master deck; shows the peers. */
+function LinkButton() {
+  const [link, setLink] = useState<LinkStatus | null>(null);
+  useEffect(() => {
+    commands.linkStatus().then(setLink, () => {});
+  }, []);
+  const on = link?.enabled ?? false;
+  useEffect(() => {
+    if (!on) return;
+    const timer = setInterval(() => commands.linkStatus().then(setLink, () => {}), 1000);
+    return () => clearInterval(timer);
+  }, [on]);
+  const toggle = () => commands.linkEnable(!on).then(setLink, toast);
+  return (
+    <DeckButton
+      className="link-btn"
+      active={on}
+      title={
+        on
+          ? `Ableton Link: ${link?.peers ?? 0} peer${link?.peers === 1 ? "" : "s"}, ${link?.tempo_bpm?.toFixed(2) ?? "–"} BPM. The master deck's tempo and bars follow the session · click to leave`
+          : "Ableton Link: share the master tempo and bars with apps on this network"
+      }
+      onClick={toggle}
+    >
+      {on ? `LINK ${link?.peers ?? 0}` : "LINK"}
     </DeckButton>
   );
 }
@@ -383,6 +448,7 @@ export function MixerExtras() {
             LIMIT
           </span>
           <RecordButton />
+          <LinkButton />
         </div>
         <div className="phones">
           <Knob

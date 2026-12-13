@@ -285,6 +285,8 @@ fn migrates_a_version_1_library() {
                     && !l.contains("_edited")
                     && !l.contains("active_loop")
                     && !l.contains("analysis_locked")
+                    && !l.contains("rekordbox's icon colours")
+                    && !l.contains("djmdHotCueBanklist.ID")
                     && !l.trim_start().starts_with("edited ")
             })
             .collect::<Vec<_>>()
@@ -1091,6 +1093,9 @@ fn migration_turns_imported_kinds_10_to_17_into_hot_cues_i_to_p() {
              DROP TABLE track_phrase;
              DROP TABLE stem_cue;
              DROP TABLE tag_list;
+             ALTER TABLE playlist DROP COLUMN color;
+             ALTER TABLE hot_cue_bank DROP COLUMN source_id;
+             DROP TABLE censor;
              PRAGMA user_version = 14;"
         ))
         .unwrap();

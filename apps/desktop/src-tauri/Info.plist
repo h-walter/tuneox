@@ -7,5 +7,9 @@
 	     syncs by a minute or more. -->
 	<key>NSAppSleepDisabled</key>
 	<true/>
+	<!-- DVS reads timecode vinyl/CDs from an audio input; macOS asks for
+	     microphone access the first time a deck goes into DVS mode. -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>TuneOx reads timecode vinyl and CDs from your audio interface's inputs to control decks in DVS mode.</string>
 </dict>
 </plist>

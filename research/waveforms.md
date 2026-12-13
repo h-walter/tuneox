@@ -18,7 +18,7 @@ Two findings correct Deep Symmetry's notes: the 3-band entries are **low, mid, h
 | rgb | `PWV4` in `.EXT`, 1200 columns | `PWV5` in `.EXT`, 150/s | |
 | 3-band | `PWV6` in `.2EX`, 1200 columns | `PWV7` in `.2EX`, 150/s | `PWVC` in `.2EX`: band gains (decoded, see below) |
 
-rekordbox's names for them (from `analyzer::CMusicAnalyzeFile::read_pmai_*`): `PWAV` = "wave400pt", `PWV2` = "wave100pt", `PWV3` = "ext zoom wave", `PWV4` = "new whole wave", `PWV5` = "new zoom wave", `PWV6`/`PWV7` = "3bands whole/zoom wave", `PWVC` = "wave normalize coef". `PVDI` (also in `.2EX`) is "vocal detect" data (`get_pmai_ex2_vocal_detect_point_num`); not decoded yet.
+rekordbox's names for them (from `analyzer::CMusicAnalyzeFile::read_pmai_*`): `PWAV` = "wave400pt", `PWV2` = "wave100pt", `PWV3` = "ext zoom wave", `PWV4` = "new whole wave", `PWV5` = "new zoom wave", `PWV6`/`PWV7` = "3bands whole/zoom wave", `PWVC` = "wave normalize coef". `PVDI` (also in `.2EX`) is "vocal detect" data (`get_pmai_ex2_vocal_detect_point_num`): a 0–4 level per 1024 samples at 22 050 Hz, see `vocal-detection.md`.
 
 A detail waveform has one column per half CDJ frame, 150 per second. The column count is the track length × 150, rounded up: Bulletproof is 306.058 s and has 45,909 columns (45,908.7). Checked on all four fixture tracks (table at the end).
 
@@ -183,4 +183,4 @@ Other checks:
 - How rekordbox draws the RGB preview: which of the six `PWV4` values give the height(s) and color, and what bytes 0–2 measure.
 - How rekordbox widens 3-bit colors for display, and the exact 3-band overlap colors and blending.
 - Whether the CDJ-style 3-band view applies the `PWVC` gains on top of the stored levels.
-- `PVDI` (vocal detection) layout; the low half (`0x0305`) of `PWV5`'s rate word.
+- The low half (`0x0305`) of `PWV5`'s rate word.

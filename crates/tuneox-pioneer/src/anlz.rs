@@ -247,6 +247,29 @@ impl AnlzFile {
         }))
     }
 
+    /// rekordbox's vocal detection from the `PVDI` section (`.2EX`), if
+    /// the track has one. Layout: research/vocal-detection.md.
+    pub fn vocal_detect(&self) -> Result<Option<VocalDetect>> {
+        let Some(section) = self.section(b"PVDI") else {
+            return Ok(None);
+        };
+        let corrupt = Error::Corrupt(section.offset);
+        let h = section.header;
+        let (Some(hop), Some(rate), Some(count)) = (be_u32(h, 12), be_u16(h, 16), be_u32(h, 20))
+        else {
+            return Err(corrupt);
+        };
+        let levels = section.body.get(..count as usize).ok_or(corrupt)?;
+        if hop == 0 || rate == 0 {
+            return Err(Error::Corrupt(section.offset));
+        }
+        Ok(Some(VocalDetect {
+            hop,
+            sample_rate: rate as u32,
+            levels: levels.to_vec(),
+        }))
+    }
+
     /// Cues from the extended `PCO2` sections (`.EXT`), falling back to the
     /// legacy `PCOB` sections when there are none.
     pub fn cues(&self) -> Result<Vec<AnlzCue>> {
@@ -279,6 +302,22 @@ impl AnlzFile {
             }
         }
         Ok(cues)
+    }
+}
+
+/// rekordbox's vocal detection: a level per frame of `hop` samples at
+/// `sample_rate` (1024 at 22 050 Hz, ~46 ms), 0 (no vocal) to 4.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VocalDetect {
+    pub hop: u32,
+    pub sample_rate: u32,
+    pub levels: Vec<u8>,
+}
+
+impl VocalDetect {
+    /// Seconds per level.
+    pub fn frame_secs(&self) -> f64 {
+        self.hop as f64 / self.sample_rate as f64
     }
 }
 
@@ -779,10 +818,29 @@ mod tests {
     }
 
     #[test]
+    fn reads_vocal_detection() {
+        // Header fields after the lengths: hop, sample rate, 1, level count.
+        let fields = [
+            &1024u32.to_be_bytes()[..],
+            &22050u16.to_be_bytes(),
+            &[0, 1],
+            &3u32.to_be_bytes(),
+        ]
+        .concat();
+        let anlz = AnlzFile::parse(file(&[section(b"PVDI", &fields, &[0, 4, 2])])).unwrap();
+        let vocal = anlz.vocal_detect().unwrap().unwrap();
+        assert_eq!((vocal.hop, vocal.sample_rate), (1024, 22050));
+        assert_eq!(vocal.levels, [0, 4, 2]);
+        assert!((vocal.frame_secs() - 0.04644).abs() < 1e-4);
+        let short = AnlzFile::parse(file(&[section(b"PVDI", &fields, &[0])])).unwrap();
+        assert!(short.vocal_detect().is_err());
+    }
+
+    #[test]
     fn keeps_unknown_sections_and_rejects_garbage() {
-        let anlz = AnlzFile::parse(file(&[section(b"PVDI", &[1, 2], &[3, 4, 5])])).unwrap();
-        let pvdi = anlz.section(b"PVDI").unwrap();
-        assert_eq!(pvdi.body, &[3, 4, 5]);
+        let anlz = AnlzFile::parse(file(&[section(b"PXYZ", &[1, 2], &[3, 4, 5])])).unwrap();
+        let unknown = anlz.section(b"PXYZ").unwrap();
+        assert_eq!(unknown.body, &[3, 4, 5]);
         assert!(anlz.beat_grid().unwrap().is_none());
         assert!(matches!(
             AnlzFile::parse(b"nope".to_vec()),

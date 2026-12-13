@@ -94,6 +94,17 @@ export interface DeckState {
   scrubbing: boolean;
   hot_cues: HotCueState[];
   memory_cues: MemoryCueState[];
+  /** The track's censor regions (rekordbox's Active Censor), in order. */
+  censors?: CensorState[];
+  /** Censoring switched off on this deck (`deck_censor`). */
+  censor_off?: boolean;
+}
+
+/** A censored stretch, played backwards (`reverse`) or muted. */
+export interface CensorState {
+  start_us: number;
+  end_us: number;
+  reverse: boolean;
 }
 
 /** The browser's preview player (`preview_play`): a clock like a deck's. */

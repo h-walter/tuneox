@@ -53,6 +53,8 @@ pub(crate) struct Slot {
     pos: f64,
     /// 0…1, ramping over FADE samples so starts and stops don't click.
     level: f32,
+    /// Frames to wait before a sequenced start.
+    delay: u32,
 }
 
 pub(crate) struct Sampler {
@@ -73,13 +75,21 @@ impl Default for Sampler {
 impl Sampler {
     /// Starts a slot from the top (again, if it's playing), or stops it.
     pub(crate) fn play(&mut self, slot: usize, play: bool) {
+        if play {
+            self.trigger(slot, 0);
+        } else {
+            self.slots[slot].playing = false;
+        }
+    }
+
+    /// Starts a slot from the top after `delay` frames of the next render.
+    pub(crate) fn trigger(&mut self, slot: usize, delay: u32) {
         let s = &mut self.slots[slot];
-        if play && s.pcm.is_some() {
+        if s.pcm.is_some() {
             s.pos = 0.0;
             s.level = 0.0;
+            s.delay = delay;
             s.playing = true;
-        } else {
-            s.playing = false;
         }
     }
 
@@ -111,6 +121,10 @@ impl Sampler {
             let step = rate / device_rate;
             let gain = slot.settings.gain.clamp(0.0, 1.0) * self.volume.clamp(0.0, 1.0);
             for i in 0..left.len() {
+                if slot.delay > 0 {
+                    slot.delay -= 1;
+                    continue;
+                }
                 if slot.pos * sample_rate + 3.0 > readable as f64 {
                     if !done {
                         break; // The decoder hasn't got here yet.

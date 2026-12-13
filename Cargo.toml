@@ -23,6 +23,8 @@ clap = { version = "4", features = ["derive"] }
 cpal = "0.18"
 dirs = "6"
 rtrb = "0.4"
+# Ableton Link (GPL-2.0-or-later); builds the Link C++ SDK, so it needs cmake.
+rusty_link = "0.4.9"
 rusqlite = { version = "0.37", features = ["bundled-sqlcipher-vendored-openssl", "session", "backup"] }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }

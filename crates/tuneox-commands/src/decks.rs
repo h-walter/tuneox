@@ -17,9 +17,9 @@ use std::path::PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tuneox_audio::{
-    BendDirection, DeckState, Engine, LoadRequest, MemoryCueTarget, MixerSettingsUpdate,
-    MixerState, PlayerStatus, PreviewRequest, PreviewState, ScrubAction, Source, SyncMode,
-    SyncPhase,
+    BendDirection, CensorState, DeckState, Engine, LoadRequest, MemoryCueTarget,
+    MixerSettingsUpdate, MixerState, PlayerStatus, PreviewRequest, PreviewState, ScrubAction,
+    Source, SyncMode, SyncPhase,
 };
 use tuneox_core::{Cue, TrackId, TrackInfo};
 use tuneox_library::Library;
@@ -128,7 +128,12 @@ pub(crate) fn track_gain_db(
 
 /// What a deck holding a track takes from the library: its cues, beat grid
 /// and auto gain.
-pub(crate) type DeckView = (Vec<Cue>, Option<tuneox_core::BeatGrid>, Option<f32>);
+pub(crate) type DeckView = (
+    Vec<Cue>,
+    Option<tuneox_core::BeatGrid>,
+    Option<f32>,
+    Vec<CensorState>,
+);
 
 /// The tracks on the decks, with what each takes from the library.
 pub(crate) fn deck_views(engine: &Engine, library: &Library) -> Vec<(TrackId, DeckView)> {
@@ -151,7 +156,12 @@ pub(crate) fn deck_view(library: &Library, track: TrackId) -> Result<DeckView> {
         Some(t) => track_gain_db(library, track, &t.info)?,
         None => None,
     };
-    Ok((library.cues(track)?, library.beat_grid(track)?, gain))
+    Ok((
+        library.cues(track)?,
+        library.beat_grid(track)?,
+        gain,
+        crate::censors::deck_censors(library, track)?,
+    ))
 }
 
 /// Shows on the decks whatever the library changed since `before`, so an
@@ -159,10 +169,13 @@ pub(crate) fn deck_view(library: &Library, track: TrackId) -> Result<DeckView> {
 /// decks at once. Only what changed is pushed: a deck edit still on its way
 /// to the library isn't overwritten by an unrelated edit.
 pub(crate) fn push_deck_views(engine: &Engine, library: &Library, before: &[(TrackId, DeckView)]) {
-    for (track, (cues, grid, gain)) in before {
-        let Ok((now_cues, now_grid, now_gain)) = deck_view(library, *track) else {
+    for (track, (cues, grid, gain, censors)) in before {
+        let Ok((now_cues, now_grid, now_gain, now_censors)) = deck_view(library, *track) else {
             continue;
         };
+        if now_censors != *censors {
+            let _ = engine.set_censors(*track, &now_censors);
+        }
         if now_cues != *cues {
             let _ = engine.reset_cues(*track, &now_cues);
         }
@@ -216,7 +229,11 @@ impl Command for DeckLoad {
         if input.auto_gain_db.is_some() {
             request.auto_gain_db = input.auto_gain_db;
         }
-        Ok(ctx.engine()?.load(deck, request)?)
+        let censors = crate::censors::deck_censors(&ctx.library, id)?;
+        let engine = ctx.engine()?;
+        engine.load(deck, request)?;
+        engine.set_censors(id, &censors)?;
+        Ok(engine.deck(deck)?)
     }
 }
 
@@ -2727,6 +2744,62 @@ mod tests {
     }
 
     #[test]
+    fn sequencer_patterns_are_recorded_saved_and_loaded_again() {
+        let mut f = fixture();
+        let track = f.track;
+        let ctx = &mut f.ctx;
+        run(ctx, "sampler_load", json!({ "slot": 2, "track_id": track }));
+        let state = run(
+            ctx,
+            "sequencer_set",
+            json!({ "record": true, "bars": 2, "quantize_beats": 1 }),
+        );
+        assert_eq!(
+            (state["recording"].clone(), state["bars"].clone()),
+            (json!(true), json!(2))
+        );
+        render(&f.engine, 0.1);
+        let ctx = &mut f.ctx;
+        run(ctx, "sampler_play", json!({ "slot": 2, "action": "play" }));
+        let state = run(ctx, "sequencer_set", json!({ "record": false }));
+        assert_eq!(state["steps"], json!([{ "slot": 2, "beat": 0.0 }]));
+        assert!(
+            run_json(
+                ctx,
+                "sequencer_set",
+                json!({ "erase": 2, "erase_all": true })
+            )
+            .is_err()
+        );
+
+        let saved = run(ctx, "sequencer_save", json!({ "name": "Kick roll" }));
+        assert_eq!(saved["slots"], json!([{ "slot": 2, "track_id": track }]));
+        let id = saved["id"].as_i64().unwrap();
+        run(
+            ctx,
+            "sequencer_set",
+            json!({ "erase_all": true, "bars": 1 }),
+        );
+        run(ctx, "sampler_load", json!({ "slot": 2 }));
+
+        let list = run(ctx, "sequencer_list", json!({}));
+        assert_eq!(list["patterns"][0]["name"], "Kick roll");
+        let state = run(ctx, "sequencer_load", json!({ "id": id }));
+        assert_eq!(state["bars"], 2);
+        assert_eq!(state["steps"], json!([{ "slot": 2, "beat": 0.0 }]));
+        let sampler = run(ctx, "sampler_status", json!({}));
+        assert_eq!(
+            sampler["slots"][0]["track_id"],
+            json!(track),
+            "its sample is back"
+        );
+
+        let list = run(ctx, "sequencer_delete", json!({ "id": id }));
+        assert_eq!(list["patterns"], json!([]));
+        assert!(run_json(ctx, "sequencer_load", json!({ "id": id })).is_err());
+    }
+
+    #[test]
     fn automix_plays_a_playlist_on_the_decks() {
         let mut f = fixture();
         let (track, no_grid) = (f.track, f.no_grid);
@@ -2937,9 +3010,12 @@ mod tests {
         for info in &catalog {
             let player = [
                 "deck_", "mixer_", "player_", "preview_", "fx_", "record_", "sampler_", "automix_",
+                "link_", "dvs_", "sequencer_",
             ]
             .iter()
-            .any(|prefix| info.name.starts_with(prefix));
+            .any(|prefix| info.name.starts_with(prefix))
+                // LINK EXPORT serves players over the network; it isn't Ableton Link.
+                && !info.name.starts_with("link_export_");
             assert_eq!(info.player, player, "{}", info.name);
         }
         for name in [

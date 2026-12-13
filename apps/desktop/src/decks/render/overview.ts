@@ -8,7 +8,7 @@ import { cuePointColor, type ShownCue } from "../cues";
 import type { DeckState, WaveformStyle } from "../types";
 import { paintOverview, type Waveform } from "../waveform";
 import { triangle } from "./detail";
-import type { PhraseSpan } from "../phrases";
+import type { PhraseSpan, VocalRegion } from "../phrases";
 
 export interface OverviewInput {
   state: DeckState;
@@ -19,6 +19,8 @@ export interface OverviewInput {
   memoryCues: ShownCue[];
   /** rekordbox's phrases, as bars along the bottom of the waveform. */
   phrases: PhraseSpan[];
+  /** Vocal regions, as cyan marks along the top of the waveform (rekordbox's vocal marks). */
+  vocals: VocalRegion[];
 }
 
 /** How bright the played part is drawn. */
@@ -59,7 +61,7 @@ export class OverviewView {
     const { state } = input;
     const duration = state.duration_us;
     const playheadX = duration > 0 ? Math.round((input.position / duration) * this.width) : 0;
-    const stamp = [state, playheadX, input.wf, input.style, input.hotCues, input.memoryCues, input.phrases, this.width, this.height];
+    const stamp = [state, playheadX, input.wf, input.style, input.hotCues, input.memoryCues, input.phrases, input.vocals, this.width, this.height];
     if (stamp.length === this.drawn.length && stamp.every((v, i) => v === this.drawn[i])) return false;
     this.drawn = stamp;
 
@@ -87,6 +89,10 @@ export class OverviewView {
     const xAt = (us: number) => Math.round((us / duration) * w);
     const lw = Math.max(1, Math.round(u));
 
+    for (const c of state.censors ?? []) {
+      ctx.fillStyle = c.reverse ? UI.censorReverse : UI.censorMute;
+      ctx.fillRect(xAt(c.start_us), waveTop, Math.max(lw, xAt(c.end_us) - xAt(c.start_us)), waveHeight);
+    }
     if (state.loop) {
       ctx.fillStyle = UI.loop;
       ctx.fillRect(xAt(state.loop.start_us), waveTop, Math.max(lw, xAt(state.loop.end_us) - xAt(state.loop.start_us)), waveHeight);
@@ -98,6 +104,13 @@ export class OverviewView {
       ctx.fillStyle = p.color;
       const x0 = xAt(p.start_us);
       ctx.fillRect(x0, waveTop + waveHeight - bar, Math.max(lw, xAt(p.end_us) - x0 - lw), bar);
+    }
+
+    // Vocal marks along the top of the waveform.
+    ctx.fillStyle = UI.vocal;
+    for (const v of input.vocals) {
+      const x0 = xAt(v.start_us);
+      ctx.fillRect(x0, waveTop, Math.max(lw, xAt(v.end_us) - x0), Math.round(2 * u));
     }
 
     // Minute ticks along the bottom.
