@@ -1882,7 +1882,11 @@ fn events_on_change_and_while_playing() {
     let events = engine.poll_events();
     let ev = deck_events(&events, 1);
     assert_eq!(ev.len(), 1, "a paused seek is reported");
-    assert!((ev[0].state.position_us - 3_000_000).abs() < 1_000, "{}", ev[0].state.position_us);
+    assert!(
+        (ev[0].state.position_us - 3_000_000).abs() < 1_000,
+        "{}",
+        ev[0].state.position_us
+    );
 
     engine
         .set_mixer(MixerSettingsUpdate {

@@ -75,7 +75,7 @@ fn detect(
     if beats.is_empty() {
         return Ok(None);
     }
-    let end_us = (frames.scores.len() as f64 * frames.frame_secs * 1e6) as i64;
+    let end_us = (frames.features.len() as f64 * frames.frame_secs * 1e6) as i64;
     let vocal = tuneox_audio::detect_vocal_beats(frames, &beats);
     Ok(Some(
         tuneox_audio::vocal_runs(&vocal)

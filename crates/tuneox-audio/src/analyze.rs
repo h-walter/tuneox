@@ -48,12 +48,17 @@ pub fn vocal_frames(path: &Path) -> Result<crate::VocalFrames, String> {
     let n = pcm.decoded_frames();
     let rate = pcm.sample_rate() as f64;
     let mut key = KeyInput::new(rate);
+    let mut vocal = crate::vocal::VocalInput::new(rate);
     for i in 0..n as i64 {
         let (l, r) = pcm.frame(i, n);
         key.push((l + r) * 0.5);
+        vocal.push((l + r) * 0.5);
     }
     let (signal, rate) = key.signal();
-    Ok(crate::vocal::score(signal, rate))
+    Ok(crate::VocalFrames::new(
+        vocal.frames(),
+        crate::vocal::pitch(signal, rate),
+    ))
 }
 
 /// Decodes `path` and gives the bass level (RMS below 150 Hz, dB) of each
@@ -96,6 +101,7 @@ pub fn analyze(frames: impl Iterator<Item = (f32, f32)>, rate: f64) -> Analysis 
     let per_column = rate / COLUMNS_PER_SECOND;
     let mut envelope = Envelope::new(rate);
     let mut key = KeyInput::new(rate);
+    let mut vocal = crate::vocal::VocalInput::new(rate);
     let mut frames_seen = 0usize;
     // Per detail column: peak of full band, low, mid, high (0…1).
     let mut columns: Vec<[f32; 4]> = Vec::new();
@@ -108,6 +114,7 @@ pub fn analyze(frames: impl Iterator<Item = (f32, f32)>, rate: f64) -> Analysis 
         let bands = [x, run(&mut low, x), run(&mut mid, x), run(&mut high, x)];
         envelope.push(x);
         key.push(x);
+        vocal.push(x);
         frames_seen += 1;
         for (p, v) in peak.iter_mut().zip(bands) {
             *p = p.max(v.abs());
@@ -131,7 +138,7 @@ pub fn analyze(frames: impl Iterator<Item = (f32, f32)>, rate: f64) -> Analysis 
         embedding: tempo::embedding(&envelope),
         vocal: {
             let (signal, rate) = key.signal();
-            crate::vocal::score(signal, rate)
+            crate::VocalFrames::new(vocal.frames(), crate::vocal::pitch(signal, rate))
         },
     }
 }
