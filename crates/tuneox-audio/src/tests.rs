@@ -1877,6 +1877,12 @@ fn events_on_change_and_while_playing() {
     assert_eq!(deck_events(&engine.poll_events(), 1).len(), 1);
     render(&engine, 0.5);
     assert!(engine.poll_events().is_empty(), "paused decks are quiet");
+    // A paused deck that's moved says so at once.
+    engine.seek(1, 3_000_000).unwrap();
+    let events = engine.poll_events();
+    let ev = deck_events(&events, 1);
+    assert_eq!(ev.len(), 1, "a paused seek is reported");
+    assert!((ev[0].state.position_us - 3_000_000).abs() < 1_000, "{}", ev[0].state.position_us);
 
     engine
         .set_mixer(MixerSettingsUpdate {
