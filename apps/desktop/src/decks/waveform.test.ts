@@ -139,54 +139,58 @@ describe("painters", () => {
   const BLACK = pack(0, 0, 0);
   const at = (out: Uint32Array, width: number, x: number, y: number) => out[y * width + x];
 
-  test("detail tile: half form, up from the bottom or down from the top", () => {
-    // One loud bass column, then silence.
+  test("detail tile: mirrored around the centre, reaching 80 % of the half height", () => {
+    // One loud bass column, then silence. 20 rows: centre rows 9 and 10.
     const wf = waveform("three_band", [[255, 0, 0], [0, 0, 0]]);
     const width = 2;
-    const height = 10;
-    const up = new Uint32Array(width * height);
-    paintDetailTile(wf, { x0: 0, width, height, columnsPerPixel: 1, baselineAtBottom: true }, up);
+    const height = 20;
+    const out = new Uint32Array(width * height);
+    paintDetailTile(wf, { x0: 0, width, height, columnsPerPixel: 1 }, out);
     const blue = pack(...THREE_BAND.low);
-    expect(at(up, width, 0, 9)).toBe(blue); // baseline
-    expect(at(up, width, 0, 0)).toBe(blue); // 127/128 of 10 rounds to 10
-    expect(at(up, width, 1, 9)).toBe(BLACK);
-    const down = new Uint32Array(width * height);
-    paintDetailTile(wf, { x0: 0, width, height, columnsPerPixel: 1, baselineAtBottom: false }, down);
-    expect(at(down, width, 0, 0)).toBe(blue);
+    expect(at(out, width, 0, 9)).toBe(blue);
+    expect(at(out, width, 0, 10)).toBe(blue);
+    // 127/128 of 0.8 × 10 rows = 8 rows each way: rows 2–17.
+    expect(at(out, width, 0, 2)).toBe(blue);
+    expect(at(out, width, 0, 17)).toBe(blue);
+    expect(at(out, width, 0, 1)).toBe(BLACK);
+    expect(at(out, width, 0, 18)).toBe(BLACK);
+    expect(at(out, width, 1, 9)).toBe(BLACK);
   });
 
   test("detail tile takes each band's maximum over the columns a pixel covers", () => {
     const wf = waveform("three_band", [[widen(64, 127), 0, 0], [0, widen(64, 127), 0]]);
-    const out = new Uint32Array(1 * 4);
-    paintDetailTile(wf, { x0: 0, width: 1, height: 4, columnsPerPixel: 2, baselineAtBottom: true }, out);
-    // low = mid = 0.5 → 2 px of the low∩mid overlap colour.
-    expect(at(out, 1, 0, 3)).toBe(pack(...THREE_BAND.lowMid));
-    expect(at(out, 1, 0, 2)).toBe(pack(...THREE_BAND.lowMid));
-    expect(at(out, 1, 0, 1)).toBe(BLACK);
+    const out = new Uint32Array(1 * 10);
+    paintDetailTile(wf, { x0: 0, width: 1, height: 10, columnsPerPixel: 2 }, out);
+    // low = mid = 0.5 of 0.8 × 5 rows → 2 rows each side of the centre, in the low∩mid colour.
+    const lowMid = pack(...THREE_BAND.lowMid);
+    expect([3, 4, 5, 6].map((y) => at(out, 1, 0, y))).toEqual([lowMid, lowMid, lowMid, lowMid]);
+    expect(at(out, 1, 0, 2)).toBe(BLACK);
+    expect(at(out, 1, 0, 7)).toBe(BLACK);
   });
 
-  test("RGB detail: colours blend between neighbours and darken toward the top", () => {
+  test("RGB detail: colours blend between neighbours and darken away from the centre", () => {
     // A red column next to a blue one, both full height, then silence.
     const full = widen(31, 31);
     const wf = waveform("rgb", [[255, 0, 0, full], [0, 0, 255, full], [0, 0, 0, 0]]);
     const width = 3;
-    const height = 10;
+    const height = 20;
     const out = new Uint32Array(width * height);
-    paintDetailTile(wf, { x0: 0, width, height, columnsPerPixel: 1, baselineAtBottom: true }, out);
+    paintDetailTile(wf, { x0: 0, width, height, columnsPerPixel: 1 }, out);
     const rgbOf = (v: number) => [v & 255, (v >> 8) & 255, (v >> 16) & 255];
-    const [r0, , b0] = rgbOf(at(out, width, 0, 9));
-    const [r1, , b1] = rgbOf(at(out, width, 1, 9));
+    const [r0, , b0] = rgbOf(at(out, width, 0, 10));
+    const [r1, , b1] = rgbOf(at(out, width, 1, 10));
     expect(r0).toBeGreaterThan(b0); // still mostly red…
     expect(b0).toBeGreaterThan(0); // …tinted by its blue neighbour
     expect(b1).toBeGreaterThan(r1);
-    expect(rgbOf(at(out, width, 0, 0))[0]).toBeLessThan(r0); // darker at the top
-    expect(at(out, width, 2, 9)).toBe(BLACK); // silence draws nothing
+    expect(rgbOf(at(out, width, 0, 3))[0]).toBeLessThan(r0); // darker toward the edge
+    expect(at(out, width, 0, 9)).toBe(at(out, width, 0, 10)); // mirrored
+    expect(at(out, width, 2, 10)).toBe(BLACK); // silence draws nothing
   });
 
   test("detail tile past the end of the track stays black", () => {
     const wf = waveform("blue", [[255, 255]]);
     const out = new Uint32Array(4 * 2);
-    paintDetailTile(wf, { x0: 10, width: 4, height: 2, columnsPerPixel: 1, baselineAtBottom: true }, out);
+    paintDetailTile(wf, { x0: 10, width: 4, height: 2, columnsPerPixel: 1 }, out);
     expect([...out].every((v) => v === BLACK)).toBe(true);
   });
 

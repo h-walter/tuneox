@@ -185,10 +185,12 @@ function px(fraction: number, height: number): number {
   return Math.min(height, Math.round(fraction * height));
 }
 
-/** Which pixel row (0 = baseline) is buffer row `y` of a lane `height` tall. */
-function rowIndex(baselineAtBottom: boolean, height: number, r: number): number {
-  return baselineAtBottom ? height - 1 - r : r;
-}
+/**
+ * rekordbox's deck view mirrors each waveform around the lane's centre line
+ * and leaves a margin: a full-scale bar reaches 80 % of the way to the edge
+ * (measured on its RGB and 3Band views of the same track).
+ */
+export const DETAIL_FILL = 0.8;
 
 export interface DetailTile {
   /** Track pixel of the tile's first column. */
@@ -197,21 +199,29 @@ export interface DetailTile {
   height: number;
   /** Waveform columns per pixel. */
   columnsPerPixel: number;
-  /** Bars grow up from the bottom (deck A) or down from the top (deck B). */
-  baselineAtBottom: boolean;
 }
 
 /**
- * Paints a detail waveform tile, black background, half form. Each pixel
+ * Paints a detail waveform tile, black background, mirrored around the centre line. Each pixel
  * column takes the maximum over the waveform columns it covers (the loudest
  * record for BLUE/RGB, each band's maximum for 3Band).
  */
 export function paintDetailTile(wf: Waveform, tile: DetailTile, out: Uint32Array): void {
-  const { width, height, columnsPerPixel: cpp, baselineAtBottom } = tile;
+  const { width, height, columnsPerPixel: cpp } = tile;
   out.fill(BLACK, 0, width * height);
+  // Row r out from the centre line, above and below it (the same row when
+  // the height is odd); bars reach at most DETAIL_FILL of the half height.
+  const above = Math.ceil(height / 2) - 1;
+  const below = Math.floor(height / 2);
+  const reach = DETAIL_FILL * (above + 1);
+  let x = 0;
+  const put = (r: number, color: number) => {
+    out[(above - r) * width + x] = color;
+    out[(below + r) * width + x] = color;
+  };
   const d = wf.data;
   const n = wf.bytesPerColumn;
-  for (let x = 0; x < width; x++) {
+  for (x = 0; x < width; x++) {
     const start = (tile.x0 + x) * cpp;
     let c0 = Math.floor(start);
     let c1 = Math.floor(start + cpp);
@@ -232,28 +242,26 @@ export function paintDetailTile(wf: Waveform, tile: DetailTile, out: Uint32Array
       }
       const [hl, hm, hh] = threeBandDetailHeights(l, m, h, wf.bandGains);
       const [h1, k1, h2, k2, h3] = threeBandLayers(hl, hm, hh);
-      const p1 = px(h1, height);
-      const p2 = px(h2, height);
-      const p3 = px(h3, height);
+      const p1 = px(h1, reach);
+      const p2 = px(h2, reach);
+      const p3 = px(h3, reach);
       const c1c = pack(k1[0], k1[1], k1[2]);
       const c2c = pack(k2[0], k2[1], k2[2]);
       const c3c = pack(THREE_BAND.all[0], THREE_BAND.all[1], THREE_BAND.all[2]);
       for (let r = 0; r < p1; r++) {
-        out[rowIndex(baselineAtBottom, height, r) * width + x] = r < p3 ? c3c : r < p2 ? c2c : c1c;
+        put(r, r < p3 ? c3c : r < p2 ? c2c : c1c);
       }
     } else if (wf.style === "rgb") {
-      paintRgbColumn(wf, start + cpp / 2, cpp, c0, c1, height, (r, color) => {
-        out[rowIndex(baselineAtBottom, height, r) * width + x] = color;
-      });
+      paintRgbColumn(wf, start + cpp / 2, cpp, c0, c1, reach, put);
     } else {
       // BLUE: the loudest record in the range decides colour and height.
       let best = c0;
       for (let c = c0 + 1; c < c1; c++) if (d[c * n] > d[best * n]) best = c;
       const o = best * n;
       const [rgb, fraction] = blueDetailColumn(d[o], d[o + 1]);
-      const p = px(fraction, height);
+      const p = px(fraction, reach);
       const color = pack(rgb[0], rgb[1], rgb[2]);
-      for (let r = 0; r < p; r++) out[rowIndex(baselineAtBottom, height, r) * width + x] = color;
+      for (let r = 0; r < p; r++) put(r, color);
     }
   }
 }
