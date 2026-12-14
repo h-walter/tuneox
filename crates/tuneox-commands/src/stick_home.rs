@@ -1,10 +1,10 @@
 //! Bringing a stick's changes home before TuneOx writes to it: play history,
 //! songs and playlists put on it from elsewhere (rekordbox, another
 //! computer), tag changes made in rekordbox (when a track changed both on
-//! the stick and in TuneOx, the newer change wins) and cue changes made on
-//! players (`stick_cues`).
+//! the stick and in TuneOx, the newer change wins), tags and artwork the
+//! collection's copy lacks, and cue changes made on players (`stick_cues`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
@@ -16,7 +16,7 @@ use tuneox_pioneer::pdb::{DeviceLibrary, PdbTrack};
 
 use crate::devices::{
     CopyUsbTracks, CopyUsbTracksInput, DeviceInput, ImportUsbTracks, ImportUsbTracksInput,
-    read_stick,
+    on_stick, read_stick,
 };
 use crate::export_usb::pdb_track;
 use crate::{Command, Context, Effect, Result, stick_manifest};
@@ -28,8 +28,11 @@ pub struct Home {
     pub history_plays: u32,
     /// Songs that weren't in the collection, now copied to this Mac.
     pub tracks_added: usize,
-    /// Tracks whose tags changed on the stick, more recently than here.
+    /// Tracks whose tags came from the stick: changed there more recently
+    /// than here, or filling fields empty here.
     pub tags_updated: usize,
+    /// Tracks whose audio file had no artwork and now has the stick's.
+    pub artwork_added: usize,
     /// Cue changes made on players: tracks whose cues the player's
     /// replaced, plus player cues added as memory cues (`import_usb_cues`).
     pub cues_updated: usize,
@@ -114,6 +117,8 @@ fn bring_home_mapped(
             .and_then(|w| w.from.as_ref())
     };
     let mut library_of: HashMap<u32, TrackId> = HashMap::new();
+    // Stick tracks matched to the very file TuneOx copied them from.
+    let mut copied = HashSet::new();
     let mut new = Vec::new();
     for t in &lib.tracks {
         let same_song = |ctx: &Context| {
@@ -123,10 +128,15 @@ fn bring_home_mapped(
                 (t.duration_secs > 0).then_some(t.duration_secs as f64),
             )
         };
+        // A source that moved, or is in another library (a stick another
+        // Mac exported), is found as the same song.
         let id = match from(t) {
             Some(source) => match ctx.library.track_by_path(&source.path)? {
-                None if everything => same_song(ctx)?,
-                id => id,
+                Some(id) => {
+                    copied.insert(t.id);
+                    Some(id)
+                }
+                None => same_song(ctx)?,
             },
             None => same_song(ctx)?,
         };
@@ -161,58 +171,52 @@ fn bring_home_mapped(
         home.tracks_added = new.len();
     }
 
-    // Tag changes, only on tracks TuneOx wrote: it knows what it wrote, so
-    // it can tell which side changed.
-    let Some(manifest) = &manifest else {
-        return Ok((home, library_of));
-    };
-    let exported = manifest.exported_at.parse::<i64>().unwrap_or(i64::MAX / 2) * 1000;
+    // Tags and artwork. On a track TuneOx copied here, the tag hash it
+    // recorded tells which side changed; anywhere else (a stick rekordbox
+    // wrote, another library's export) only fields empty here are filled:
+    // export.pdb has no per-track edit time, so a conflict keeps the
+    // collection's value.
+    let exported = manifest
+        .as_ref()
+        .map(|m| m.exported_at.parse::<i64>().unwrap_or(i64::MAX / 2) * 1000);
     let pdb_modified = modified(&root.join("PIONEER/rekordbox/export.pdb"));
     for t in &lib.tracks {
         let Some(&id) = library_of.get(&t.id) else {
             continue;
         };
-        if from(t).is_none() {
+        let Some(track) = ctx.library.track(id)? else {
             continue;
+        };
+        let stick = stick_manifest::tag_hash(t);
+        let was = manifest
+            .as_ref()
+            .filter(|_| copied.contains(&t.id))
+            .and_then(|m| m.tags.get(&t.path).copied());
+        if let Some(was) = was {
+            // Unchanged on the stick since TuneOx wrote it: whatever is
+            // empty here was emptied here.
+            if stick == was {
+                continue;
+            }
+            let mac = stick_manifest::tag_hash(&pdb_track(0, &track, String::new(), None));
+            let mac_time = ctx.library.updated_at(id)?.unwrap_or(0);
+            if let (Some(exported), Some(pdb_time)) = (exported, pdb_modified)
+                && pdb_time > exported + SLACK_MS
+                && mac != stick
+                && (mac == was || pdb_time > mac_time)
+            {
+                ctx.library.update_tracks(&[id], &stick_tags(t))?;
+                home.tags_updated += 1;
+                home.artwork_added += bring_artwork(ctx, root, t, id, &track.info.path) as usize;
+                continue;
+            }
         }
-        let mac_time = ctx.library.updated_at(id)?.unwrap_or(0);
-
-        // Tags: the stick's library was rewritten after the export, and this
-        // track's tags differ from what was written.
-        if let (Some(&was), Some(pdb_time)) = (manifest.tags.get(&t.path), pdb_modified)
-            && pdb_time > exported + SLACK_MS
-            && let stick = stick_manifest::tag_hash(t)
-            && stick != was
-            && let Some(track) = ctx.library.track(id)?
-            && let mac = stick_manifest::tag_hash(&pdb_track(0, &track, String::new(), None))
-            && mac != stick
-            && (mac == was || pdb_time > mac_time)
-        {
-            let text = |s: &Option<String>| Some(s.clone().filter(|s| !s.trim().is_empty()));
-            ctx.library.update_tracks(
-                &[id],
-                &TrackEdit {
-                    title: Some(t.title.clone()).filter(|s| !s.trim().is_empty()),
-                    artist: text(&t.artist),
-                    album: text(&t.album),
-                    genre: text(&t.genre),
-                    label: text(&t.label),
-                    remixer: text(&t.remixer),
-                    comment: text(&t.comment),
-                    year: Some((t.year > 0).then_some(t.year)),
-                    track_number: Some((t.track_number > 0).then_some(t.track_number)),
-                    rating: Some(t.rating.min(5)),
-                    color: Some(
-                        (1..=8)
-                            .contains(&t.color)
-                            .then(|| TrackColor::ALL[t.color as usize - 1]),
-                    ),
-                    key: Some(t.key.as_deref().and_then(MusicalKey::parse)),
-                    bpm: None,
-                },
-            )?;
+        let edit = empty_here(&track.info, t);
+        if edit != TrackEdit::default() {
+            ctx.library.update_tracks(&[id], &edit)?;
             home.tags_updated += 1;
         }
+        home.artwork_added += bring_artwork(ctx, root, t, id, &track.info.path) as usize;
     }
 
     // Cues set on a player: what export recorded in cues.json tells which
@@ -220,6 +224,101 @@ fn bring_home_mapped(
     let cues = crate::stick_cues::import(ctx, root)?;
     home.cues_updated = (cues.replaced + cues.added) as usize;
     Ok((home, library_of))
+}
+
+/// All of the stick's tags, as an edit.
+fn stick_tags(t: &PdbTrack) -> TrackEdit {
+    let text = |s: &Option<String>| Some(s.clone().filter(|s| !s.trim().is_empty()));
+    TrackEdit {
+        title: Some(t.title.clone()).filter(|s| !s.trim().is_empty()),
+        artist: text(&t.artist),
+        album: text(&t.album),
+        genre: text(&t.genre),
+        label: text(&t.label),
+        remixer: text(&t.remixer),
+        comment: text(&t.comment),
+        year: Some((t.year > 0).then_some(t.year)),
+        track_number: Some((t.track_number > 0).then_some(t.track_number)),
+        rating: Some(t.rating.min(5)),
+        color: Some(
+            (1..=8)
+                .contains(&t.color)
+                .then(|| TrackColor::ALL[t.color as usize - 1]),
+        ),
+        key: Some(t.key.as_deref().and_then(MusicalKey::parse)),
+        bpm: None,
+    }
+}
+
+/// The stick's tags for the fields that are empty here and set there.
+fn empty_here(here: &tuneox_core::TrackInfo, t: &PdbTrack) -> TrackEdit {
+    let all = stick_tags(t);
+    let text = |here: &Option<String>, there: Option<Option<String>>| {
+        there.filter(|v| v.is_some() && here.as_deref().is_none_or(|s| s.trim().is_empty()))
+    };
+    fn fill<T>(empty: bool, there: Option<Option<T>>) -> Option<Option<T>> {
+        there.filter(|v| empty && v.is_some())
+    }
+    TrackEdit {
+        artist: text(&here.artist, all.artist),
+        album: text(&here.album, all.album),
+        genre: text(&here.genre, all.genre),
+        label: text(&here.label, all.label),
+        remixer: text(&here.remixer, all.remixer),
+        comment: text(&here.comment, all.comment),
+        year: fill(here.year.is_none(), all.year),
+        track_number: fill(here.track_number.is_none(), all.track_number),
+        rating: all.rating.filter(|&r| here.rating == 0 && r > 0),
+        color: fill(here.color.is_none(), all.color),
+        key: fill(here.key.is_none(), all.key),
+        ..TrackEdit::default()
+    }
+}
+
+/// Embeds the stick's artwork in the collection's audio file when that has
+/// none: the cover in the stick's copy of the audio, else rekordbox's
+/// 240 px one. Undo takes it out again. False when nothing was added;
+/// a file that can't be tagged is reported and skipped.
+fn bring_artwork(ctx: &Context, root: &Path, t: &PdbTrack, id: TrackId, path: &str) -> bool {
+    use crate::file_tags::{Field, read, write};
+    let Some(art) = &t.artwork_path else {
+        return false;
+    };
+    let here = Path::new(path);
+    if !matches!(read(here, &[Field::Artwork]), Ok(v) if v[&Field::Artwork].is_none()) {
+        return false;
+    }
+    let small = on_stick(root, art);
+    let large = small.with_file_name(format!(
+        "{}_m.{}",
+        small.file_stem().unwrap_or_default().to_string_lossy(),
+        small.extension().unwrap_or_default().to_string_lossy()
+    ));
+    let Some(data) = tuneox_audio::embedded_artwork(&on_stick(root, &t.path))
+        .map(|(_, d)| d)
+        .or_else(|| std::fs::read(&large).ok())
+        .or_else(|| std::fs::read(&small).ok())
+    else {
+        return false;
+    };
+    let result = (|| -> Result<()> {
+        let kind = crate::file_tags::image_kind(&data)?;
+        let kept = crate::artwork::keep_image(ctx, &data, &kind)?;
+        let after: crate::file_tags::Values =
+            [(Field::Artwork, Some(format!("file:{kept}")))].into();
+        let before = write(here, &after)?;
+        ctx.library.note_file_write(
+            id,
+            path,
+            &serde_json::to_string(&before).expect("values serialize"),
+            &serde_json::to_string(&after).expect("values serialize"),
+        )?;
+        Ok(())
+    })();
+    if let Err(e) = &result {
+        eprintln!("couldn't add the stick's artwork to {path}: {e}");
+    }
+    result.is_ok()
 }
 
 fn modified(path: &Path) -> Option<i64> {
@@ -231,7 +330,7 @@ pub struct ImportUsbChanges;
 
 impl Command for ImportUsbChanges {
     const NAME: &'static str = "import_usb_changes";
-    const DESCRIPTION: &'static str = "Brings a USB stick's changes into the library: play history; songs that aren't in the collection (copied to this Mac; the stick's playlists aren't copied); tag changes made in rekordbox, where the newer of the stick's and the library's change wins; and cue changes made on players, as import_usb_cues does. The stick isn't changed. The app runs this when a stick is plugged in, and every export runs it first.";
+    const DESCRIPTION: &'static str = "Brings a USB stick's changes into the library: play history; songs that aren't in the collection (copied to this Mac; the stick's playlists aren't copied); tag changes made in rekordbox, where the newer of the stick's and the library's change wins; tags and artwork (embedded in the audio file) the collection's copy lacks; and cue changes made on players, as import_usb_cues does. The stick isn't changed. The app runs this when a stick is plugged in, and every export runs it first.";
     const EFFECT: Effect = Effect::Edit;
     type Input = DeviceInput;
     type Output = Home;
@@ -733,5 +832,114 @@ mod import_library_tests {
             (again.playlists, again.folders),
             (out.playlists, out.folders)
         );
+    }
+}
+
+#[cfg(test)]
+mod fill_tests {
+    use super::*;
+    use crate::add_files::tests::write_tagged_mp3;
+    use crate::file_tags::{Field, read};
+    use crate::run_json;
+    use serde_json::{Value, json};
+    use tuneox_pioneer::pdb_write;
+
+    fn run(ctx: &mut Context, name: &str, input: Value) -> Value {
+        run_json(ctx, name, input).unwrap_or_else(|e| panic!("{name}: {e}"))
+    }
+
+    /// PNG header bytes for a `w`×`h` image: enough to embed it.
+    fn png(w: u32, h: u32) -> Vec<u8> {
+        let mut data = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+        data.extend(w.to_be_bytes());
+        data.extend(h.to_be_bytes());
+        data.extend([8, 2, 0, 0, 0, 0, 0, 0, 0]);
+        data.extend(b"\0\0\0\0IEND\xaeB`\x82");
+        data
+    }
+
+    #[test]
+    fn a_rekordbox_stick_fills_in_what_the_collection_lacks_and_undo_takes_it_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let song = tmp.path().join("one.mp3");
+        write_tagged_mp3(&song, "First", "Someone");
+        let library = tmp.path().join("lib/library.db");
+        std::fs::create_dir_all(library.parent().unwrap()).unwrap();
+        let mut ctx = Context::new(
+            tuneox_library::Library::open(&library).unwrap(),
+            Some(library),
+        );
+        ctx.music_folder = None;
+        let id: TrackId = serde_json::from_value(
+            run(&mut ctx, "add_files", json!({ "paths": [song] }))["added"][0].clone(),
+        )
+        .unwrap();
+        let genre = TrackEdit {
+            genre: Some(Some("House".into())),
+            ..Default::default()
+        };
+        ctx.library.update_tracks(&[id], &genre).unwrap();
+
+        // A stick rekordbox wrote (no stick.json): the same song with an
+        // album, a year, another genre and a cover.
+        let stick = tmp.path().join("STICK");
+        std::fs::create_dir_all(stick.join("PIONEER/rekordbox")).unwrap();
+        std::fs::create_dir_all(stick.join("PIONEER/Artwork/00001")).unwrap();
+        std::fs::write(stick.join("PIONEER/Artwork/00001/a1_m.jpg"), png(240, 240)).unwrap();
+        let lib = DeviceLibrary {
+            tracks: vec![PdbTrack {
+                id: 1,
+                title: "FIRST".into(),
+                artist: Some("Someone".into()),
+                album: Some("The LP".into()),
+                genre: Some("Techno".into()),
+                year: 2024,
+                path: "/Contents/Someone/one.mp3".into(),
+                artwork_path: Some("/PIONEER/Artwork/00001/a1.jpg".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        std::fs::write(
+            stick.join("PIONEER/rekordbox/export.pdb"),
+            pdb_write::write_export(&lib),
+        )
+        .unwrap();
+
+        let input = json!({ "path": stick });
+        let home = run(&mut ctx, "import_usb_changes", input.clone());
+        assert_eq!(
+            (
+                &home["tracks_added"],
+                &home["tags_updated"],
+                &home["artwork_added"]
+            ),
+            (&json!(0), &json!(1), &json!(1))
+        );
+        let info = ctx.library.track(id).unwrap().unwrap().info;
+        assert_eq!(
+            (info.title.as_str(), info.album.as_deref(), info.year),
+            ("First", Some("The LP"), Some(2024)),
+            "empty fields filled"
+        );
+        assert_eq!(
+            info.genre.as_deref(),
+            Some("House"),
+            "a conflict keeps ours"
+        );
+        let cover = || read(&song, &[Field::Artwork]).unwrap()[&Field::Artwork].clone();
+        assert!(cover().unwrap().starts_with("data:image/png"));
+
+        let again = run(&mut ctx, "import_usb_changes", input);
+        assert_eq!(
+            (&again["tags_updated"], &again["artwork_added"]),
+            (&json!(0), &json!(0))
+        );
+
+        // The second import changed nothing; undo takes back the first:
+        // the album and the cover go again.
+        run(&mut ctx, "undo", json!({}));
+        assert_eq!(ctx.library.track(id).unwrap().unwrap().info.album, None);
+        assert_eq!(cover(), None);
     }
 }

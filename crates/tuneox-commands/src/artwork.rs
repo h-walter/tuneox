@@ -391,7 +391,11 @@ pub(crate) fn square_jpeg(image: &image::DynamicImage, px: u32) -> Option<Vec<u8
 
 /// Copies artwork into TuneOx's `artwork` folder beside the library, named
 /// by its content so an album's tracks share one copy. Returns its path.
-fn keep_image(ctx: &Context, data: &[u8], kind: &lofty::picture::MimeType) -> Result<String> {
+pub(crate) fn keep_image(
+    ctx: &Context,
+    data: &[u8],
+    kind: &lofty::picture::MimeType,
+) -> Result<String> {
     use std::hash::{Hash, Hasher};
     let Some(dir) = ctx.library_path.as_ref().and_then(|p| p.parent()) else {
         // A library in memory (tests): keep nothing, use a temporary copy.
