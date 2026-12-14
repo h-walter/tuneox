@@ -27,24 +27,36 @@ pub struct Bandwidth {
     pub sample_rate: u32,
 }
 
-/// Decodes `path` and measures where its sound stops.
+/// Decodes the middle of `path` and measures where its sound stops.
 pub fn bandwidth(path: &Path) -> Result<Bandwidth, String> {
+    let (rate, mono) = match crate::decode::decode_middle(path, SECONDS)? {
+        Some(middle) => middle,
+        // The file doesn't say how long it is: decode it all to find out.
+        None => whole_middle(path)?,
+    };
+    if mono.is_empty() {
+        return Err("the file contains no audio".into());
+    }
+    Ok(Bandwidth {
+        cutoff_hz: cutoff(&mono, rate as f64),
+        sample_rate: rate,
+    })
+}
+
+fn whole_middle(path: &Path) -> Result<(u32, Vec<f32>), String> {
     let pcm = TrackPcm::default();
     crate::decode::decode(path, &pcm, None)?;
     let rate = pcm.sample_rate();
     let n = pcm.decoded_frames();
     let len = ((SECONDS * rate as f64) as usize).min(n);
     let start = (n - len) / 2;
-    let mono: Vec<f32> = (start..start + len)
+    let mono = (start..start + len)
         .map(|i| {
             let (l, r) = pcm.frame(i as i64, n);
             (l + r) * 0.5
         })
         .collect();
-    Ok(Bandwidth {
-        cutoff_hz: cutoff(&mono, rate as f64),
-        sample_rate: rate,
-    })
+    Ok((rate, mono))
 }
 
 /// The highest 1 kHz band with sound in it, walking up from 11 kHz until a

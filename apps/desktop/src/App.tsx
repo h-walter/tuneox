@@ -56,6 +56,7 @@ import { AnalysisSettingsDialog } from "./components/AnalysisSettingsDialog";
 import { SmartPlaylistDialog } from "./components/SmartPlaylistDialog";
 import { Splitter } from "./components/Splitter";
 import { ContextMenu, Dialog, Toasts, type MenuItem } from "./components/decks/Overlays";
+import { store } from "./decks/store";
 import { toast } from "./decks/toast";
 import { onUndone, pushUndo, undoLast } from "./undo";
 import { forgetThumbnail, refreshThumbnailMarks } from "./decks/thumbnails";
@@ -73,7 +74,7 @@ import {
   setSmartCue,
   setSyncPhase,
 } from "./decks/actions";
-import type { AutoCue } from "./decks/types";
+import { DECKS, type AutoCue } from "./decks/types";
 
 const AUTO_CUE_NEXT: Record<AutoCue, AutoCue> = { off: "first_beat", first_beat: "memory_cue", memory_cue: "off" };
 const AUTO_CUE_LABEL: Record<AutoCue, string> = {
@@ -859,6 +860,8 @@ export default function App() {
     checking.current = true;
     (async () => {
       for (let i = 0; i < todo.length; i += 4) {
+        // A loading deck reads its file meanwhile, often from the same stick.
+        while (DECKS.some((d) => store.deck(d).loading)) await new Promise((r) => setTimeout(r, 250));
         const batch = todo.slice(i, i + 4);
         batch.forEach((id) => tried.current.add(id));
         await api.checkAudioQuality(batch).catch((e) => console.warn("quality check:", e));
