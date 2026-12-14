@@ -28,8 +28,9 @@ pub(crate) struct Contexts {
     /// Deck and mixer commands, on their own library connection and sharing
     /// the audio engine, so a long import never holds up a deck.
     player: Shared,
-    /// Long jobs that write to USB sticks, on a third library connection,
-    /// so an export doesn't hold up browsing, waveforms or loading decks.
+    /// Long jobs that write to USB sticks or read many audio files, on a
+    /// third library connection, so they don't hold up browsing, waveforms
+    /// or loading decks.
     background: Shared,
     /// Names of the commands that go to `player`: every deck, mixer and
     /// preview command, including the ones that also save to the library.
@@ -48,6 +49,11 @@ const BACKGROUND: [&str; 5] = [
     "consolidate_tracks",
 ];
 
+/// Commands that read audio files for a while, run on
+/// [`Contexts::background`] (without the busy notice) so the decks' track
+/// data, waveforms and cues never wait behind them on the library lock.
+const OFF_LIBRARY: [&str; 1] = ["check_audio_quality"];
+
 impl Contexts {
     /// Runs a command on the context it belongs to, blocking until done.
     fn run(&self, name: &str, input: Value, mut progress: ProgressFn) -> Result<Value, String> {
@@ -56,7 +62,7 @@ impl Contexts {
             return tuneox_commands::events::run_json(input);
         }
         let background = BACKGROUND.contains(&name);
-        let ctx = if background {
+        let ctx = if background || OFF_LIBRARY.contains(&name) {
             &self.background
         } else if self.player_commands.contains(name) {
             &self.player

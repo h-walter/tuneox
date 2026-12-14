@@ -4,12 +4,13 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use symphonia::core::codecs::audio::AudioDecoderOptions;
+use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::probe::Hint;
-use symphonia::core::formats::{FormatOptions, TrackType};
-use symphonia::core::io::MediaSourceStream;
+use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType};
+use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
+use symphonia::core::units::Time;
 
 use crate::pcm::TrackPcm;
 
@@ -141,18 +142,28 @@ pub fn decode_file(path: &Path) -> Result<Audio, String> {
     Ok(audio)
 }
 
-pub(crate) fn decode_into(
-    path: &Path,
-    duration_hint: Option<f64>,
-    sink: &mut impl Sink,
-) -> Result<(), String> {
+/// An audio file opened for decoding.
+struct Opened {
+    format: Box<dyn FormatReader>,
+    decoder: Box<dyn AudioDecoder>,
+    track_id: u32,
+    sample_rate: u32,
+    /// The file's length in frames, if it says.
+    frames: Option<usize>,
+}
+
+fn open(path: &Path) -> Result<Opened, String> {
     let file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let stream = MediaSourceStream::new(Box::new(file), Default::default());
+    open_source(Box::new(file), path.extension().and_then(|e| e.to_str()))
+}
+
+fn open_source(source: Box<dyn MediaSource>, extension: Option<&str>) -> Result<Opened, String> {
+    let stream = MediaSourceStream::new(source, Default::default());
     let mut hint = Hint::new();
-    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+    if let Some(ext) = extension {
         hint.with_extension(ext);
     }
-    let mut format = symphonia::default::get_probe()
+    let format = symphonia::default::get_probe()
         .probe(
             &hint,
             stream,
@@ -174,12 +185,98 @@ pub(crate) fn decode_into(
     if sample_rate == 0 {
         return Err("the file has no sample rate".into());
     }
-    let expected = track.num_frames.map(|n| n as usize);
+    let frames = track.num_frames.map(|n| n as usize);
     let options = AudioDecoderOptions::default().gapless(TRIM_ENCODER_DELAY);
-    let mut decoder = symphonia::default::get_codecs()
+    let decoder = symphonia::default::get_codecs()
         .make_audio_decoder(&params, &options)
         .map_err(|e| format!("unsupported audio codec: {e}"))?;
+    Ok(Opened {
+        format,
+        decoder,
+        track_id,
+        sample_rate,
+        frames,
+    })
+}
 
+/// Decodes `seconds` from the middle of `path`, mixed to mono, seeking past
+/// the rest: a check that only needs that much reads a tenth of a file
+/// instead of all of it, which matters on a USB stick a deck is loading
+/// from. `None` when the file doesn't say how long it is.
+pub(crate) fn decode_middle(path: &Path, seconds: f64) -> Result<Option<(u32, Vec<f32>)>, String> {
+    middle_of(open(path)?, seconds)
+}
+
+fn middle_of(mut opened: Opened, seconds: f64) -> Result<Option<(u32, Vec<f32>)>, String> {
+    let Some(frames) = opened.frames else {
+        return Ok(None);
+    };
+    let rate = opened.sample_rate as f64;
+    let start = (frames as f64 / rate - seconds).max(0.0) / 2.0;
+    if start > 0.0 {
+        let time = Time::try_from_secs_f64(start).ok_or("the file's length is out of range")?;
+        let to = SeekTo::Time {
+            time,
+            track_id: Some(opened.track_id),
+        };
+        opened
+            .format
+            .seek(SeekMode::Coarse, to)
+            .map_err(|e| format!("couldn't seek in the file: {e}"))?;
+        opened.decoder.reset();
+    }
+    let want = (seconds * rate) as usize;
+    let mut mono = Vec::with_capacity(want);
+    let mut samples: Vec<f32> = Vec::new();
+    while mono.len() < want {
+        let packet = match opened.format.next_packet() {
+            Ok(Some(packet)) => packet,
+            Ok(None) => break,
+            Err(SymphoniaError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+                break;
+            }
+            Err(SymphoniaError::ResetRequired) => {
+                opened.decoder.reset();
+                continue;
+            }
+            Err(e) => return Err(format!("couldn't read the file: {e}")),
+        };
+        if packet.track_id != opened.track_id {
+            continue;
+        }
+        match opened.decoder.decode(&packet) {
+            Ok(buffer) => {
+                let channels = buffer.spec().channels().count();
+                if channels == 0 {
+                    continue;
+                }
+                buffer.copy_to_vec_interleaved::<f32>(&mut samples);
+                mono.extend(samples.chunks_exact(channels).map(|frame| match frame {
+                    [left, right, ..] => (left + right) * 0.5,
+                    [only] => *only,
+                    [] => 0.0,
+                }));
+            }
+            Err(SymphoniaError::DecodeError(_)) | Err(SymphoniaError::IoError(_)) => continue,
+            Err(e) => return Err(format!("couldn't decode the file: {e}")),
+        }
+    }
+    mono.truncate(want);
+    Ok(Some((opened.sample_rate, mono)))
+}
+
+pub(crate) fn decode_into(
+    path: &Path,
+    duration_hint: Option<f64>,
+    sink: &mut impl Sink,
+) -> Result<(), String> {
+    let Opened {
+        mut format,
+        mut decoder,
+        track_id,
+        sample_rate,
+        frames: expected,
+    } = open(path)?;
     let rate = sample_rate as f64;
     let expected_secs = expected
         .map(|n| n as f64 / rate)
@@ -538,5 +635,88 @@ mod lead_in_tests {
         data.extend([0, 0]);
         data.extend(frame(MPEG1_STEREO, 32, b"Info", b"LAME3.100")[4..].iter());
         assert_eq!(info_frame_lead_in(&data), Some(1152));
+    }
+}
+
+#[cfg(test)]
+mod middle_tests {
+    use std::io::{Cursor, Read, Seek, SeekFrom};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use symphonia::core::io::MediaSource;
+
+    /// A file in memory that counts the bytes read from it.
+    struct Counted(Cursor<Vec<u8>>, Arc<AtomicU64>);
+
+    impl Read for Counted {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.0.read(buf)?;
+            self.1.fetch_add(n as u64, Ordering::Relaxed);
+            Ok(n)
+        }
+    }
+
+    impl Seek for Counted {
+        fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+            self.0.seek(pos)
+        }
+    }
+
+    impl MediaSource for Counted {
+        fn is_seekable(&self) -> bool {
+            true
+        }
+        fn byte_len(&self) -> Option<u64> {
+            Some(self.0.get_ref().len() as u64)
+        }
+    }
+
+    /// A 10-minute mono WAV whose level rises steadily with time.
+    fn ramp_wav(rate: u32, seconds: u32) -> Vec<u8> {
+        let frames = rate * seconds;
+        let data: Vec<u8> = (0..frames)
+            .flat_map(|i| ((i as f32 / frames as f32 * 0.9 * 32768.0) as i16).to_le_bytes())
+            .collect();
+        let mut wav = b"RIFF".to_vec();
+        wav.extend((36 + data.len() as u32).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16u32.to_le_bytes());
+        wav.extend(1u16.to_le_bytes()); // PCM
+        wav.extend(1u16.to_le_bytes()); // mono
+        wav.extend(rate.to_le_bytes());
+        wav.extend((rate * 2).to_le_bytes());
+        wav.extend(2u16.to_le_bytes());
+        wav.extend(16u16.to_le_bytes());
+        wav.extend(b"data");
+        wav.extend((data.len() as u32).to_le_bytes());
+        wav.extend(data);
+        wav
+    }
+
+    /// The audio quality check runs on every track in view, often from a USB
+    /// stick a deck is loading from: reading whole files to measure a minute
+    /// of each made deck loads wait seconds behind it.
+    #[test]
+    fn the_middle_minute_reads_about_a_tenth_of_a_ten_minute_file() {
+        let wav = ramp_wav(8_000, 600);
+        let size = wav.len() as u64;
+        let read = Arc::new(AtomicU64::new(0));
+        let opened = super::open_source(
+            Box::new(Counted(Cursor::new(wav), read.clone())),
+            Some("wav"),
+        )
+        .unwrap();
+        let (rate, mono) = super::middle_of(opened, 60.0).unwrap().unwrap();
+        assert_eq!(rate, 8_000);
+        assert_eq!(mono.len(), 60 * 8_000);
+        // It starts 4:30 in, where the ramp is at 0.9 × 270 / 600.
+        assert!(
+            (mono[0] - 0.405).abs() < 0.01,
+            "starts at level {}",
+            mono[0]
+        );
+        let read = read.load(Ordering::Relaxed);
+        assert!(read < size / 4, "read {read} of {size} bytes");
     }
 }
