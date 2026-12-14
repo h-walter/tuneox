@@ -148,59 +148,7 @@ impl Command for GetPhrases {
     type Output = GetPhrasesOutput;
 
     fn run(ctx: &mut Context, input: GetPhrasesInput) -> Result<GetPhrasesOutput> {
-        let track_id = input.track_id;
-        if ctx.library.track(track_id)?.is_none() {
-            return Err(Error::NotFound(format!("track {track_id}")));
-        }
-        let mut out = GetPhrasesOutput {
-            track_id,
-            mood: None,
-            end_beat: None,
-            phrases: Vec::new(),
-        };
-        // Phrases edited in TuneOx win over rekordbox's.
-        if let Some(json) = ctx.library.phrases(track_id)? {
-            return serde_json::from_str(&json).map_err(|e| Error::InvalidInput(e.to_string()));
-        }
-        let Some(dir) = ctx.library.analysis_dir(track_id)? else {
-            return Ok(out);
-        };
-        let path = Path::new(&dir).join("ANLZ0000.EXT");
-        let bytes = match std::fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
-            Err(e) => return Err(e.into()),
-        };
-        let phrases = AnlzFile::parse(bytes)
-            .and_then(|anlz| anlz.phrases())
-            .map_err(|e| {
-                Error::Io(std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    format!("{}: {e}", path.display()),
-                ))
-            })?;
-        if let Some(p) = phrases {
-            out.mood = Some(
-                match p.mood {
-                    anlz::PhraseMood::High => "high",
-                    anlz::PhraseMood::Mid => "mid",
-                    anlz::PhraseMood::Low => "low",
-                }
-                .into(),
-            );
-            out.end_beat = Some(p.end_beat);
-            out.phrases = p
-                .phrases
-                .into_iter()
-                .map(|p| PhraseOut {
-                    beat: p.beat,
-                    kind: p.kind,
-                    label: p.label.into(),
-                    fill: p.fill,
-                })
-                .collect();
-        }
-        Ok(out)
+        phrases_of(&ctx.library, input)
     }
 }
 
@@ -316,6 +264,66 @@ impl Command for SetPhrases {
             .set_phrases(track_id, Some(&serde_json::to_string(&out).expect("JSON")))?;
         Ok(out)
     }
+}
+
+/// A track's phrases: TuneOx's (edited or detected) or else rekordbox's.
+pub(crate) fn phrases_of(
+    library: &tuneox_library::Library,
+    input: GetPhrasesInput,
+) -> Result<GetPhrasesOutput> {
+    let track_id = input.track_id;
+    if library.track(track_id)?.is_none() {
+        return Err(Error::NotFound(format!("track {track_id}")));
+    }
+    let mut out = GetPhrasesOutput {
+        track_id,
+        mood: None,
+        end_beat: None,
+        phrases: Vec::new(),
+    };
+    // Phrases edited in TuneOx win over rekordbox's.
+    if let Some(json) = library.phrases(track_id)? {
+        return serde_json::from_str(&json).map_err(|e| Error::InvalidInput(e.to_string()));
+    }
+    let Some(dir) = library.analysis_dir(track_id)? else {
+        return Ok(out);
+    };
+    let path = Path::new(&dir).join("ANLZ0000.EXT");
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
+        Err(e) => return Err(e.into()),
+    };
+    let phrases = AnlzFile::parse(bytes)
+        .and_then(|anlz| anlz.phrases())
+        .map_err(|e| {
+            Error::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("{}: {e}", path.display()),
+            ))
+        })?;
+    if let Some(p) = phrases {
+        out.mood = Some(
+            match p.mood {
+                anlz::PhraseMood::High => "high",
+                anlz::PhraseMood::Mid => "mid",
+                anlz::PhraseMood::Low => "low",
+            }
+            .into(),
+        );
+        out.end_beat = Some(p.end_beat);
+        out.phrases = p
+            .phrases
+            .into_iter()
+            .map(|p| PhraseOut {
+                beat: p.beat,
+                kind: p.kind,
+                label: p.label.into(),
+                fill: p.fill,
+            })
+            .collect();
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

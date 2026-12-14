@@ -1274,6 +1274,13 @@ body.dragging-track .tree-drop-new.drop-hover {
 
 .dialog-check {
   display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 0;
+}
+
+.dialog-check {
+  display: flex;
   align-items: flex-start;
   gap: 8px;
   padding: 4px 0;

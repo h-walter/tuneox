@@ -145,8 +145,11 @@ pub(crate) fn detect(library: &Library, track_id: TrackId) -> Result<Option<GetP
 
 /// Detects and saves phrases for a track TuneOx analysed itself, unless it
 /// has some (rekordbox's, or saved in TuneOx). Used by the analysis.
-pub(crate) fn detect_missing(library: &Library, track_id: TrackId) -> Result<()> {
-    if library.phrases(track_id)?.is_some() || library.analysis_dir(track_id)?.is_some() {
+/// TuneOx's phrases for a track without any; `redo` replaces TuneOx's own.
+/// Tracks rekordbox analysed keep its phrases.
+pub(crate) fn detect_missing(library: &Library, track_id: TrackId, redo: bool) -> Result<()> {
+    if (!redo && library.phrases(track_id)?.is_some()) || library.analysis_dir(track_id)?.is_some()
+    {
         return Ok(());
     }
     if let Some(found) = detect(library, track_id)? {
