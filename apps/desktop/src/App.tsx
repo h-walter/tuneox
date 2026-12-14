@@ -475,6 +475,22 @@ export default function App() {
       if (merged) pushUndo(`Merged into "${name}"`, () => api.deletePlaylist(merged.playlist.id));
       return merged?.playlist.id ?? null;
     },
+    group: async (field) => {
+      const r = await attempt(api.groupIntoPlaylists(field));
+      if (!r) return;
+      // Regrouping replaces the folder, so the open playlist may be gone.
+      const all = await api.playlists();
+      setPlaylists(all);
+      if (openPlaylist !== null && !all.some((p) => p.id === openPlaylist)) setView({ kind: "collection" });
+      const [edit] = await api.listEdits(1).catch(() => []);
+      const label = `Grouped by ${field === "bpm" ? "BPM" : field}`;
+      toast(`${label}: ${r.playlists} playlists`);
+      if (edit && !edit.undone)
+        pushUndo(label, async () => {
+          await api.undoEdit(edit.id);
+          await load();
+        });
+    },
   };
 
   // Tracks that are only on a stick are copied to this Mac (into the
@@ -545,6 +561,11 @@ export default function App() {
     create: (path, parent, folder, name) =>
       stickStep(path, `Created "${name}" on the stick`, api.createDevicePlaylist(path, name, parent, folder)),
     rename: (path, id, name) => stickStep(path, `Renamed to "${name}"`, api.renameDevicePlaylist(path, id, name)),
+    group: (path, field) => {
+      const label = `Grouped by ${field === "bpm" ? "BPM" : field} on the stick`;
+      stickStep(path, label, api.groupIntoPlaylists(field, path)).then((r) => r && toast(`${label}: ${r.playlists} playlists`));
+      setView((v) => (v.kind === "device" && v.path === path && !v.history ? { ...v, playlist: null } : v));
+    },
     move: (path, id, parent, position) =>
       stickStep(path, "Moved playlist on the stick", api.moveDevicePlaylist(path, id, parent, position)),
     remove: (path, id, withTracks) => {

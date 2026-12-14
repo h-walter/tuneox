@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { automixStore } from "../decks/automix";
 import { samplerStore } from "../decks/sampler";
-import type { Device, HistorySession, MyTag, Playlist, UsbBackup, UsbLibrary, UsbPlaylist } from "../api";
+import type { Device, GroupField, HistorySession, MyTag, Playlist, UsbBackup, UsbLibrary, UsbPlaylist } from "../api";
 import { clickSelection, PLAYLIST_COLORS } from "../model";
 import { LinkExport } from "./LinkExport";
 import { ContextMenu, Dialog, type MenuItem } from "./decks/Overlays";
@@ -48,6 +48,8 @@ export interface PlaylistEdits {
   remove: (ids: number[]) => void;
   /** A new playlist with the tracks of `ids` in order, just after the first; returns its ID. */
   merge: (ids: number[], name: string) => Promise<number | null>;
+  /** Every track into a "By …" folder of playlists, one per value of `field`. */
+  group: (field: GroupField) => void;
 }
 
 /** Playlist edits on a stick; each re-reads the stick when done. */
@@ -68,7 +70,22 @@ export interface DeviceEdits {
   backups: () => Promise<UsbBackup[]>;
   /** Put a backup back on the stick, replacing its library. */
   restore: (path: string, backup: UsbBackup, force: boolean) => void;
+  /** Every track on the stick into a "By …" folder of playlists on the stick. */
+  group: (path: string, field: GroupField) => void;
 }
+
+const GROUP_FIELDS: [GroupField, string][] = [
+  ["genre", "Genre"],
+  ["artist", "Artist"],
+  ["label", "Label"],
+  ["key", "Key"],
+  ["bpm", "BPM"],
+];
+const groupMenu = (onGroup: (field: GroupField) => void): MenuItem => ({
+  label: "Group into playlists by",
+  onSelect: () => {},
+  submenu: GROUP_FIELDS.map(([field, label]) => ({ label, onSelect: () => onGroup(field) })),
+});
 
 type DeviceAsk =
   | { kind: "create"; path: string; parent: number | null; folder: boolean }
@@ -656,6 +673,7 @@ export function Sidebar({
           y={collectionMenu.y}
           onClose={() => setCollectionMenu(null)}
           items={[
+            groupMenu(edits.group),
             devices.length
               ? { label: "Export to USB…", onSelect: onExportAllTracks }
               : { label: "Export to USB: plug in a stick first", disabled: true, onSelect: () => {} },
@@ -824,6 +842,7 @@ function deviceMenuItems(d: Device, p: UsbPlaylist | null, ask: (a: DeviceAsk) =
     ...importAll,
     { label: "New playlist…", onSelect: () => ask({ kind: "create", path: d.path, parent, folder: false }) },
     { label: "New folder…", onSelect: () => ask({ kind: "create", path: d.path, parent, folder: true }) },
+    ...(p ? [] : [groupMenu((field) => edits.group(d.path, field))]),
   ];
   if (p) {
     items.push(

@@ -22,6 +22,7 @@ pub const NOT_STAGEABLE: &[&str] = &[
     "delete_device_playlist",
     "add_to_device_playlist",
     "remove_from_device_playlist",
+    "group_into_playlists",
     "undo_device_edit",
     "copy_usb_tracks",
     "analyze_tracks",

@@ -158,6 +158,8 @@ export interface ExportReport {
 }
 
 /** A My Tag column (parent_id null) or a tag in one, from rekordbox. */
+export type GroupField = "genre" | "artist" | "label" | "key" | "bpm";
+
 export type SmartField =
   | "title"
   | "artist"
@@ -406,6 +408,9 @@ export const api = {
     run<PlaylistTracks>("set_playlist_tracks", { id, track_ids: trackIds }),
   removeFromPlaylist: (id: number, positions: number[]) =>
     run<PlaylistTracks>("remove_from_playlist", { id, positions }),
+  /** One playlist per value of `field`, in a top-level "By …" folder (replaced if there); on a stick with `path`. */
+  groupIntoPlaylists: (field: GroupField, path?: string) =>
+    run<{ folder_id: number; playlists: number }>("group_into_playlists", { field, path }),
   mergePlaylists: (ids: number[], name: string) => run<PlaylistTracks>("merge_playlists", { ids, name }),
   reorderPlaylist: (id: number, positions: number[], to: number) =>
     run<PlaylistTracks>("reorder_playlist", { id, positions, to }),
