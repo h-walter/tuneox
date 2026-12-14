@@ -43,7 +43,7 @@ pub struct GetWaveformOutput {
 impl Command for GetWaveform {
     const NAME: &'static str = "get_waveform";
     const DESCRIPTION: &'static str = "Waveform data for drawing a track, from its rekordbox analysis or else TuneOx's own (analyze_tracks). \
-        A preview spans the whole track (400 columns for blue, 1200 for rgb and three_band); \
+        A detail waveform is TuneOx's own when it has one (rekordbox's deck also draws it from the audio), else rekordbox's. A preview spans the whole track (400 columns for blue, 1200 for rgb and three_band); \
         a detail waveform has 150 columns per second. data_base64 holds one fixed-size record \
         per column, each value 0-255 where 255 is full scale: blue = height, whiteness; \
         rgb detail = red, green, blue, height; rgb preview = rekordbox's six overview values; \
@@ -59,6 +59,10 @@ impl Command for GetWaveform {
 }
 
 /// A track's waveform: from its rekordbox analysis files, or TuneOx's own.
+/// A detail waveform is TuneOx's own when it made one, as rekordbox's deck
+/// builds its scrolling waveform from the audio: the ANLZ detail is what
+/// CDJs show, and some tracks' ANLZ detail all but drops quiet parts (an
+/// intro at -24 dB drawn at 0–8 of 255).
 pub(crate) fn load_waveform(
     library: &tuneox_library::Library,
     track_id: TrackId,
@@ -66,10 +70,13 @@ pub(crate) fn load_waveform(
     resolution: WaveformResolution,
 ) -> Result<Waveform> {
     let what = format!("{} {} waveform", style.as_str(), resolution.as_str());
-    let Some(dir) = library.analysis_dir(track_id)? else {
-        if let Some(waveform) = library.generated_waveform(track_id, style, resolution)? {
-            return Ok(waveform);
-        }
+    let dir = library.analysis_dir(track_id)?;
+    if (dir.is_none() || resolution == WaveformResolution::Detail)
+        && let Some(waveform) = library.generated_waveform(track_id, style, resolution)?
+    {
+        return Ok(waveform);
+    }
+    let Some(dir) = dir else {
         return Err(match library.track(track_id)? {
             None => Error::NotFound(format!("track {track_id}")),
             Some(_) => Error::NotFound(format!(
@@ -445,6 +452,27 @@ mod tests {
             "get_waveform",
             json!({ "track_id": track, "style": style, "resolution": resolution }),
         )
+    }
+
+    #[test]
+    fn detail_is_tuneox_s_own_when_it_made_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ctx = context(dir.path());
+        let own = tuneox_core::Waveform::new(
+            tuneox_core::WaveformStyle::Rgb,
+            Some(150.0),
+            [1, 2, 3, 49].repeat(3),
+        )
+        .unwrap();
+        ctx.library
+            .save_analysis(1, None, None, &[own], None, None, None, false)
+            .unwrap();
+        // The deck's detail is TuneOx's own (rekordbox draws its own from
+        // the audio too); the preview stays rekordbox's.
+        let out = get(&mut ctx, 1, "rgb", "detail").unwrap();
+        assert_eq!(out["columns"], 3);
+        let out = get(&mut ctx, 1, "three_band", "preview").unwrap();
+        assert!(out["band_gains"]["low"].is_number(), "{out}");
     }
 
     #[test]
