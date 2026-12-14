@@ -61,9 +61,19 @@ pub fn vocal_frames(path: &Path) -> Result<crate::VocalFrames, String> {
     ))
 }
 
+/// Bass levels of a track's spans, and where its sound starts and ends.
+pub struct BassLevels {
+    /// RMS below 150 Hz, dB, of each span.
+    pub levels: Vec<f32>,
+    /// The first moment the mix is above −40 dBFS.
+    pub first_sound_us: Option<i64>,
+    /// The end of the decoded audio.
+    pub end_us: i64,
+}
+
 /// Decodes `path` and gives the bass level (RMS below 150 Hz, dB) of each
 /// span between consecutive `bounds_us`: where the kick and bass come and go.
-pub fn bass_levels(path: &Path, bounds_us: &[i64]) -> Result<Vec<f32>, String> {
+pub fn bass_levels(path: &Path, bounds_us: &[i64]) -> Result<BassLevels, String> {
     let pcm = TrackPcm::default();
     crate::decode::decode(path, &pcm, None)?;
     let n = pcm.decoded_frames();
@@ -71,10 +81,14 @@ pub fn bass_levels(path: &Path, bounds_us: &[i64]) -> Result<Vec<f32>, String> {
     let mut low = [Biquad::lowpass(rate, 150.0), Biquad::lowpass(rate, 150.0)];
     let mut sums = vec![(0f64, 0u64); bounds_us.len().saturating_sub(1)];
     let mut span = 0;
+    let mut first_sound_us = None;
     for i in 0..n as i64 {
         let (l, r) = pcm.frame(i, n);
-        let y = run(&mut low, (l + r) * 0.5) as f64;
         let t = i as f64 * 1e6 / rate;
+        if first_sound_us.is_none() && ((l + r) * 0.5).abs() > 0.01 {
+            first_sound_us = Some(t as i64);
+        }
+        let y = run(&mut low, (l + r) * 0.5) as f64;
         while span < sums.len() && t >= bounds_us[span + 1] as f64 {
             span += 1;
         }
@@ -86,10 +100,14 @@ pub fn bass_levels(path: &Path, bounds_us: &[i64]) -> Result<Vec<f32>, String> {
             sums[span].1 += 1;
         }
     }
-    Ok(sums
-        .iter()
-        .map(|&(sum, count)| (10.0 * (sum / count.max(1) as f64 + 1e-10).log10()) as f32)
-        .collect())
+    Ok(BassLevels {
+        levels: sums
+            .iter()
+            .map(|&(sum, count)| (10.0 * (sum / count.max(1) as f64 + 1e-10).log10()) as f32)
+            .collect(),
+        first_sound_us,
+        end_us: (n as f64 * 1e6 / rate) as i64,
+    })
 }
 
 /// Analyses stereo frames in −1…1 at `rate` Hz.

@@ -51,7 +51,9 @@ mod vocal;
 #[cfg(test)]
 mod tests;
 
-pub use analyze::{Analysis, COLUMNS_PER_SECOND, analyze_file, bass_levels, vocal_frames};
+pub use analyze::{
+    Analysis, BassLevels, COLUMNS_PER_SECOND, analyze_file, bass_levels, vocal_frames,
+};
 pub use automix::{AutomixSettings, AutomixState, MixLink};
 pub use core::BeatFxUpdate;
 pub use deck::{

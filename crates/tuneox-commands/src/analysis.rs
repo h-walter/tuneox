@@ -789,6 +789,56 @@ mod tests {
     }
 
     #[test]
+    fn a_stop_before_a_drop_and_the_ending_get_no_cue() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("track.wav");
+        // 120 BPM, 32 bars: the kick in bars 5–12, a 2-bar stop, back in
+        // bars 15–28, gone for the last 4.
+        write_signal(&path, 64.0, |t, i| {
+            let since = t % 0.5;
+            let noise = ((i.wrapping_mul(1_103_515_245).wrapping_add(12_345) >> 16) as f64
+                / 32_768.0)
+                - 1.0;
+            let bar = (t / 2.0) as u32 + 1;
+            let kick = ((5..=12).contains(&bar) || (15..=28).contains(&bar)) as u8 as f64;
+            0.3 * noise * (-since * 60.0).exp()
+                + kick
+                    * 0.8
+                    * (-since * 25.0).exp()
+                    * (2.0 * std::f64::consts::PI * 55.0 * since).sin()
+        });
+        let db = dir.path().join("library.db");
+        let mut ctx = Context::new(Library::open(&db).unwrap(), Some(db.clone()));
+        ctx.music_folder = Some(dir.path().join("Music"));
+        run(&mut ctx, "add_files", json!({ "paths": [path] }));
+        run(&mut ctx, "analyze_tracks", json!({}));
+        run(
+            &mut ctx,
+            "set_phrases",
+            json!({ "track_id": 1, "reset": true }),
+        );
+        ctx.library.set_vocals(1, Some("[]")).unwrap();
+        let out = run(&mut ctx, "generate_cues", json!({ "track_id": 1 }));
+        let got: Vec<(String, f64)> = out["suggestions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| {
+                (
+                    s["label"].as_str().unwrap().to_string(),
+                    (s["start_us"].as_f64().unwrap() / 1e6).round(),
+                )
+            })
+            .collect();
+        // No Break at the stop (bar 13) or the ending (bar 29).
+        assert_eq!(
+            got,
+            [("Intro".to_string(), 0.0), ("Drop".to_string(), 8.0)],
+            "{out}"
+        );
+    }
+
+    #[test]
     fn computes_track_embeddings() {
         let dir = tempfile::tempdir().unwrap();
         let paths = ["a.wav", "b.wav", "pad.wav"].map(|n| dir.path().join(n));
