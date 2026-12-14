@@ -544,6 +544,8 @@ pub(crate) fn import_library(
     push_children(&mut stack, None, None);
     let mut top = children.get(&None).map_or(0, |c| c.len()) as u32;
     let mut visited: HashSet<&str> = HashSet::new();
+    // Deleted in TuneOx, with everything inside: walked but not imported.
+    let mut deleted: HashSet<&str> = HashSet::new();
     let mut playlist_ids: HashMap<&str, i64> = HashMap::new();
     loop {
         let Some((playlist, parent, position)) = stack.pop() else {
@@ -587,6 +589,15 @@ pub(crate) fn import_library(
         if !visited.insert(playlist.id.as_str()) {
             continue;
         }
+        if playlist
+            .parent_id
+            .as_deref()
+            .is_some_and(|p| deleted.contains(p))
+        {
+            deleted.insert(playlist.id.as_str());
+            push_children(&mut stack, Some(playlist.id.as_str()), None);
+            continue;
+        }
         let upserted = import.upsert_playlist(
             &playlist.id,
             parent,
@@ -610,6 +621,10 @@ pub(crate) fn import_library(
             }
             PlaylistUpsert::Deleted => {
                 report.kept_tuneox_playlists += 1;
+                // Its children must still be walked (as deleted), or they'd
+                // look like a folder loop below.
+                deleted.insert(playlist.id.as_str());
+                push_children(&mut stack, Some(playlist.id.as_str()), None);
                 continue;
             }
         };
