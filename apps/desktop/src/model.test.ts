@@ -62,6 +62,7 @@ test("track warnings name what's wrong", () => {
   expect(ids(track("Acid Blood", "999999999， FLKN"))).toEqual(["odd_characters"]);
   expect(ids(track("PREMIERE: Maara - Climate Of Clop", "Bolting Bits", null))).toEqual(["title_junk", "no_genre"]);
   expect(trackIssues(track("Silva Bumpa - On 2nite", null), undefined)[0].text).toBe("No artist (it's in the title)");
+  expect(ids(track("Chapa", null))).toEqual([]);
 });
 
 test("column layouts keep the user's order, hidden columns and widths", () => {

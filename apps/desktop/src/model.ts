@@ -489,13 +489,11 @@ export function trackIssues(
       text: `Low quality: the sound stops at ${cutoffHz / 1000} kHz, worse than a 128 kbps stream. Find a better copy.`,
     });
   const artist = track.artist?.trim() ?? "";
+  // No artist alone isn't worth a warning (edits, bootlegs, white labels);
+  // one sitting in the title is, as it can be moved.
   if (!artist) {
-    issues.push({
-      id: "no_artist",
-      text: / [-–] /.test(title)
-        ? "No artist (it's in the title)"
-        : "No artist",
-    });
+    if (/ [-–] /.test(title))
+      issues.push({ id: "no_artist", text: "No artist (it's in the title)" });
   } else {
     const first = artist
       .split(/\s*(?:,|，|&| x | feat\.? | ft\.? )\s*/i)[0]
