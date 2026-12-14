@@ -51,11 +51,15 @@ export const DualPlayer = memo(function DualPlayer() {
         {pair(bottom, ChannelStrip)}
       </div>
       {settings.mixerOpen && (
-        <div className="col extras-col">
-          <MixerExtras />
-          <AutomixStrip />
-          <SamplerPanel />
-        </div>
+        <>
+          <div className="col extras-col">
+            <MixerExtras />
+          </div>
+          <div className="col sampler-col">
+            <AutomixStrip />
+            <SamplerPanel />
+          </div>
+        </>
       )}
       <div className="col deck-col">
         {top.map((d) => (
