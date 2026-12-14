@@ -468,7 +468,7 @@ pub(crate) mod tests {
     }
 
     /// An ID3v2.3 title and artist, then a few silent MPEG-1 Layer III frames.
-    fn write_tagged_mp3(path: &Path, title: &str, artist: &str) {
+    pub(crate) fn write_tagged_mp3(path: &Path, title: &str, artist: &str) {
         let mut frames = Vec::new();
         for (id, text) in [(b"TIT2", title), (b"TPE1", artist)] {
             frames.extend_from_slice(id);

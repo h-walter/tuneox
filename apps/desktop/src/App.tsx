@@ -757,6 +757,7 @@ export default function App() {
                 const parts = [
                   [home.tracks_added, "new song", "new songs"],
                   [home.tags_updated, "tag edit", "tag edits"],
+                  [home.artwork_added, "cover", "covers"],
                   [home.cues_updated, "cue edit", "cue edits"],
                   [home.history_plays, "play", "plays"],
                   [home.analysis_kept, "track's analysis kept on this Mac", "tracks' analysis kept on this Mac"],

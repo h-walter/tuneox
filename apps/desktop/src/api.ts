@@ -615,6 +615,8 @@ export interface UsbChanges {
   history_plays: number;
   tracks_added: number;
   tags_updated: number;
+  /** Tracks whose audio file had no artwork and now has the stick's. */
+  artwork_added: number;
   cues_updated: number;
   /** Collection tracks whose analysis was only on this stick, now copied to this Mac. */
   analysis_kept: number;
