@@ -482,7 +482,8 @@ priority = "P2"
 commands = ["get_tag_list", "set_tag_list"]
 ui = ["Tag List: tracks put aside for the set. Drop tracks here, or right-click › Add to Tag List."]
 tests = ["the_tag_list_is_edited_and_undone"]
-notes = "The Tag List (schema 26): tracks put aside while preparing a set, in order, each once. set_tag_list {track_ids | add | remove}; undoable. In the app: a Tag List entry pinned above the Trash (drop tracks on it), Add to / Remove from Tag List on the track menu. Not yet: rekordbox's split browser and Playlist Palette layouts, importing rekordbox's djmdSongTagList (M10)."
+verified = { "Drop three tracks on Tag List, open it, remove one from the track menu, then ⌘Z: it comes back" = "2026-12-15 user, on a scratch library copy (reported by the user; the edit log showed no Tag List edits from that run)" }
+notes = "Track menu: Add to › Tag List, and Remove from Tag List while it's open (since 2026-12-15 the track menu keeps one entry per job: Load to deck, Add to, Cues and File are submenus, and Analyze… asks what to analyse). The Tag List (schema 26): tracks put aside while preparing a set, in order, each once. set_tag_list {track_ids | add | remove}; undoable. In the app: a Tag List entry pinned above the Trash (drop tracks on it), Add to / Remove from Tag List on the track menu. Not yet: rekordbox's split browser and Playlist Palette layouts, importing rekordbox's djmdSongTagList (M10)."
 manual = ["Drop three tracks on Tag List, open it, remove one from the track menu, then ⌘Z: it comes back"]
 
 [[item]]
@@ -572,8 +573,9 @@ rekordbox = "browse::BrowseMyTagView, moveMyTag, modifyMyTagName"
 priority = "P1"
 commands = ["create_my_tag", "rename_my_tag", "move_my_tag", "delete_my_tag"]
 tests = ["my_tags_are_made_edited_and_put_on_tracks", "reimport_keeps_my_tags_edited_or_deleted_in_tuneox"]
-manual = ["Right-click My Tags in the sidebar: make a column and a tag, rename it, move it up and down, delete it; ⌘Z undoes each"]
-notes = "Added 2026-12-10. Columns and tags are edited from the sidebar's right-click menu (Move up / Move down, not drag). An imported column or tag edited here is kept as TuneOx has it by re-imports, and one deleted here stays deleted (my_tag_tombstone). Every edit is in the library-wide undo."
+manual = ["Right-click anywhere in My Tags: make a column and a tag, rename it, drag it up, down and into another column, delete it; ⌘Z undoes each; a second tag of the same name in a column is refused"]
+verified = { "Right-click anywhere in My Tags: make a column and a tag, rename it, drag it up, down and into another column, delete it; ⌘Z undoes each; a second tag of the same name in a column is refused" = "2026-12-15 user, on a scratch library copy (drag marks a line or highlight where it lands)" }
+notes = "Added 2026-12-10. Columns sit straight under the My Tags heading; right-click anywhere there to add one, right-click a column or tag to edit it, and drag to reorder or to move a tag to another column. Two tags in a column (or two columns) can't share a name, ignoring case. An imported column or tag edited here is kept as TuneOx has it by re-imports, and one deleted here stays deleted (my_tag_tombstone). Every edit is in the library-wide undo."
 
 [[item]]
 id = "G02"
@@ -584,7 +586,8 @@ priority = "P1"
 commands = ["tag_tracks", "untag_tracks", "get_tracks_my_tags"]
 tests = ["my_tags_are_made_edited_and_put_on_tracks"]
 manual = ["Select tracks, right-click › My Tags: a tag the tracks all have shows ✓ and clicking it takes it off; others put it on. The tag's sidebar count and track list follow"]
-notes = "Added 2026-12-10. Tagging works on the whole selection from the track menu; a tag in the sidebar lists its tracks, which is the filter for one tag. Not yet: rekordbox's My Tag filter combining several tags (AND/OR), and writing tags into the comment field."
+verified = { "Select tracks, right-click › My Tags: a tag the tracks all have shows ✓ and clicking it takes it off; others put it on. The tag's sidebar count and track list follow" = "2026-12-15 user, on a scratch library copy; edit log shows tag_tracks then untag_tracks on the same 3 tracks" }
+notes = "Added 2026-12-10. Tagging works on the whole selection from the track menu; a tag in the sidebar lists its tracks, which is the filter for one tag. Tracks dragged onto a tag in the sidebar get it; while dragging, hovering a sidebar tab or a closed column or folder opens it after 0.8 s (spring-loading), so any tag or playlist can be reached in one drag. Not yet: rekordbox's My Tag filter combining several tags (AND/OR), and writing tags into the comment field."
 
 # ───────────────────────── Analysis ─────────────────────────
 
@@ -1304,7 +1307,7 @@ tests = ["finds_where_the_sound_stops", "checks_folders_and_reports_unreadable_f
 bun_tests = ["track warnings name what's wrong"]
 manual = ["`tuneox run check_audio_quality '{\"paths\":[\"/Volumes/<stick>/Contents\"]}'` on a stick of SoundCloud downloads flags the rips as low"]
 verified = { "`tuneox run check_audio_quality '{\"paths\":[\"/Volumes/<stick>/Contents\"]}'` on a stick of SoundCloud downloads flags the rips as low" = "done 2026-12-11 on the library's 303 checked tracks (WALTER wasn't mounted): 5 flagged low, all WAVs labelled 1411-1536 kbps that stop at 15 kHz. ffmpeg, independently, through four 18 kHz high-passes: Acid Blood -68.8 dB and Poison -87.3 dB mean above 18 kHz, against -46.1 dB for a WAV TuneOx rates full (21 kHz)" }
-notes = "Added 2026-12-09 for the WALTER clean-up. Measures 1 kHz bands from 11 kHz up over 60 s from the middle of the track; the cut-off is the last band before one 30 dB under the 11 kHz band or 12 dB under the one before. low <= 15 kHz, medium 16-19 kHz (16 kHz is SoundCloud's 128 kbps, the norm, so it isn't warned about), full >= 20 kHz. On WALTER (148 files) it agreed with an ffmpeg band check on 147, and was right on the other. Takes about 3.5 minutes on a stick: it decodes whole files; seeking to the middle would make it faster. Track list warnings: an amber ⚠ next to tracks with problems (low quality, no artist when the artist is in the title (no artist alone isn't a warning since 2026-12-14), artist repeated in the title, Premiere / Free DL text in the title, no genre, characters players may not show); hover for the list, click to dismiss, which keeps a faint ⚠ whose tooltip lists what was dismissed (click again to bring it back; undoable). The app checks the quality of tracks in view in the background, 4 at a time, once per file (results kept in track_check, keyed by file size)."
+notes = "Added 2026-12-09 for the WALTER clean-up. Measures 1 kHz bands from 11 kHz up over 60 s from the middle of the track; the cut-off is the last band before one 30 dB under the 11 kHz band or 12 dB under the one before. low <= 15 kHz, medium 16-19 kHz (16 kHz is SoundCloud's 128 kbps, the norm, so it isn't warned about), full >= 20 kHz. On WALTER (148 files) it agreed with an ffmpeg band check on 147, and was right on the other. Takes about 3.5 minutes on a stick: it decodes whole files; seeking to the middle would make it faster. Track list warnings: an amber ⚠ next to tracks with problems (low quality, no artist when the artist is in the title (no artist alone isn't a warning since 2026-12-14), artist repeated in the title, Premiere / Free DL text in the title, characters players may not show; no genre isn't a warning since 2026-12-15); hover for the list, click to dismiss, which keeps a faint ⚠ whose tooltip lists what was dismissed (click again to bring it back; undoable). The app checks the quality of tracks in view in the background, 4 at a time, once per file (results kept in track_check, keyed by file size)."
 
 [[item]]
 id = "AI04"

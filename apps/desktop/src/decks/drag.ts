@@ -5,6 +5,7 @@
 // Elements with `data-track-drop` (a playlist in the sidebar, a row of the
 // open playlist) go to the handler set with `setTrackDropHandler`.
 
+import { springHover } from "../components/treeDrag";
 import { loadTrack } from "./actions";
 import { settings } from "./settings";
 import { DECKS, shownDecks, type DeckId } from "./types";
@@ -93,7 +94,9 @@ export function beginTrackDrag(trackIds: number[], label: string, event: MouseEv
     }
     ghost.style.transform = `translate(${e.clientX + 12}px, ${e.clientY + 10}px)`;
     set(true, deckAt(e.clientX, e.clientY));
-    hover(document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>("[data-track-drop]") ?? null);
+    const under = document.elementFromPoint(e.clientX, e.clientY);
+    hover(under?.closest<HTMLElement>("[data-track-drop]") ?? null);
+    springHover(under);
   };
   const up = (e: MouseEvent) => {
     window.removeEventListener("mousemove", move);
@@ -103,6 +106,7 @@ export function beginTrackDrag(trackIds: number[], label: string, event: MouseEv
     ghost.remove();
     document.body.classList.remove("dragging-track");
     hover(null);
+    springHover(null);
     const deck = deckAt(e.clientX, e.clientY);
     set(false, null);
     if (deck) {
@@ -120,6 +124,7 @@ export function beginTrackDrag(trackIds: number[], label: string, event: MouseEv
     ghost?.remove();
     document.body.classList.remove("dragging-track");
     hover(null);
+    springHover(null);
     set(false, null);
   };
   window.addEventListener("mousemove", move);

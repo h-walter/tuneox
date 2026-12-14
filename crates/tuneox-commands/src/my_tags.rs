@@ -334,6 +334,41 @@ mod tests {
             "tags don't nest"
         );
         assert!(run_json(&mut ctx, "create_my_tag", json!({ "name": "  " })).is_err());
+        assert!(
+            run_json(
+                &mut ctx,
+                "create_my_tag",
+                json!({ "name": "dark", "column_id": mood })
+            )
+            .is_err(),
+            "two tags in a column can't share a name"
+        );
+        assert!(run_json(&mut ctx, "create_my_tag", json!({ "name": "MOOD" })).is_err());
+        assert!(
+            run_json(
+                &mut ctx,
+                "rename_my_tag",
+                json!({ "id": warm, "name": "Dark" })
+            )
+            .is_err()
+        );
+        let other = run(&mut ctx, "create_my_tag", json!({ "name": "Other" }))["id"].clone();
+        let dark2 = run(
+            &mut ctx,
+            "create_my_tag",
+            json!({ "name": "Dark", "column_id": other }),
+        )["id"]
+            .clone();
+        assert!(
+            run_json(
+                &mut ctx,
+                "move_my_tag",
+                json!({ "id": dark2, "column_id": mood, "position": 0 })
+            )
+            .is_err(),
+            "nor by moving one in"
+        );
+        run(&mut ctx, "delete_my_tag", json!({ "id": other }));
 
         let tagged = run(
             &mut ctx,

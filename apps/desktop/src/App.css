@@ -270,6 +270,16 @@ button {
   padding: 8px 0;
 }
 
+/* My Tags fills the panel, so right-clicking anywhere in it works. */
+.sidebar-scroll:has(> .my-tags) {
+  display: flex;
+  flex-direction: column;
+}
+
+.my-tags {
+  flex: 1;
+}
+
 .sidebar-empty {
   margin: 4px 16px;
   color: var(--muted);
@@ -971,8 +981,8 @@ button {
   opacity: 0.5;
 }
 
-.sidebar.tree-dragging,
-.sidebar.tree-dragging * {
+body.dragging-tree,
+body.dragging-tree * {
   cursor: grabbing !important;
 }
 
@@ -980,9 +990,37 @@ button {
 body.dragging-track [data-track-drop="playlist"].drop-hover,
 body.dragging-track [data-track-drop="device-playlist"].drop-hover,
 body.dragging-track [data-track-drop="trash"].drop-hover,
-.sidebar.tree-dragging [data-tree-drop]:hover {
+body.dragging-track [data-track-drop="my_tag"].drop-hover,
+.drop-into {
   background: var(--accent-soft);
   box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+/* Where dragged rows of a tree will go: a line above or below a row */
+.drop-before,
+.drop-after {
+  position: relative;
+}
+
+.drop-before::before,
+.drop-after::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.drop-before::before {
+  top: -1px;
+}
+
+.drop-after::after {
+  bottom: -1px;
 }
 
 body.dragging-track [data-track-drop="row"].drop-hover {

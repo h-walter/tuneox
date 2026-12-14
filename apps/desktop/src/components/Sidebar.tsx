@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { automixStore } from "../decks/automix";
 import { samplerStore } from "../decks/sampler";
+import { beginTreeDrag, rowZone, type TreeDrop } from "./treeDrag";
 import type { Device, GroupField, HistorySession, MyTag, Playlist, UsbBackup, UsbLibrary, UsbPlaylist } from "../api";
 import { clickSelection, PLAYLIST_COLORS } from "../model";
 import { LinkExport } from "./LinkExport";
@@ -33,8 +34,8 @@ export type View =
   /** A USB stick: all its tracks (playlist null), one of its playlists, or a play history. */
   | { kind: "device"; path: string; playlist: number | null; history?: boolean };
 
-/** Where dragged playlists go: into a folder (at its end), before a playlist, or to the top. */
-export type MoveTarget = { into: number } | { before: number } | "top";
+/** Where dragged playlists go: into a folder (at its end), before or after a playlist, or to the top. */
+export type MoveTarget = { into: number } | { before: number } | { after: number } | "top";
 
 /** Playlist tree edits; each refreshes the tree when done. */
 export interface PlaylistEdits {
@@ -117,7 +118,6 @@ interface Props {
   onExportAllTracks: () => void;
 }
 
-const DRAG_THRESHOLD_PX = 5;
 
 type Source = "collection" | "playlists" | "my_tags" | "histories" | "explorer" | "devices";
 
@@ -329,37 +329,34 @@ export function Sidebar({
     else onSelect({ kind: "playlist", id: p.id });
   };
 
-  // Dragging playlists or folders: onto a folder moves them inside, onto a
-  // playlist puts them just before it, onto the heading moves them to the top.
+  // Dragging playlists or folders: above or below a row, into a folder (its
+  // middle, or the bottom of an open one), or onto the heading for the top.
   const beginDrag = (selection: Set<string>, event: React.MouseEvent) => {
-    const startX = event.clientX;
-    const startY = event.clientY;
     const ids = visible.filter((id) => selection.has(String(id)));
-    let started = false;
-    const move = (e: MouseEvent) => {
-      if (!started && Math.hypot(e.clientX - startX, e.clientY - startY) < DRAG_THRESHOLD_PX) return;
-      started = true;
-      setDragging(new Set(ids));
-    };
-    const up = (e: MouseEvent) => {
-      window.removeEventListener("mousemove", move);
-      window.removeEventListener("mouseup", up);
-      if (!started) return;
-      setDragging(null);
-      justDragged.current = true;
-      setTimeout(() => (justDragged.current = false));
-      const target = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>("[data-tree-drop]");
-      if (!target) return;
-      if (target.dataset.treeDrop === "root") {
-        edits.move(outermost(ids), "top");
-        return;
-      }
-      const onto = byId.get(Number(target.dataset.treeDrop));
-      if (!onto || ids.includes(onto.id)) return;
-      edits.move(outermost(ids), onto.kind === "folder" ? { into: onto.id } : { before: onto.id });
-    };
-    window.addEventListener("mousemove", move);
-    window.addEventListener("mouseup", up);
+    beginTreeDrag(event, {
+      target: (under, y): TreeDrop | null => {
+        const el = under?.closest<HTMLElement>("[data-tree-drop]");
+        if (!el) return null;
+        if (el.dataset.treeDrop === "root") {
+          const first = navRef.current?.querySelector<HTMLElement>(".tree > li");
+          return first ? { el: first, mark: "before", drop: () => edits.move(outermost(ids), "top") } : null;
+        }
+        const onto = byId.get(Number(el.dataset.treeDrop));
+        const li = el.closest("li");
+        if (!onto || !li || ids.includes(onto.id)) return null;
+        const folder = onto.kind === "folder";
+        let mark = rowZone(el, y, folder);
+        if (folder && mark === "after" && !collapsed.has(onto.id)) mark = "into";
+        const target: MoveTarget = mark === "into" ? { into: onto.id } : mark === "before" ? { before: onto.id } : { after: onto.id };
+        return { el: mark === "into" ? el : li, mark, drop: () => edits.move(outermost(ids), target) };
+      },
+      onStart: () => setDragging(new Set(ids)),
+      onEnd: () => {
+        setDragging(null);
+        justDragged.current = true;
+        setTimeout(() => (justDragged.current = false));
+      },
+    });
   };
 
   const menuItems = (p: Playlist | null): MenuItem[] => {
@@ -441,6 +438,7 @@ export function Sidebar({
               style={{ paddingLeft: 12 + depth * 14 }}
               tabIndex={-1}
               data-tree-drop={p.id}
+              data-spring={isFolder && !open ? "" : undefined}
               data-track-drop={p.kind === "playlist" ? "playlist" : undefined}
               data-playlist-id={p.id}
               onMouseDown={(e) => onItemMouseDown(p, e)}
@@ -480,7 +478,7 @@ export function Sidebar({
       ref={navRef}
       tabIndex={-1}
       onKeyDown={onTreeKey}
-      className={`sidebar${dragging !== null ? " tree-dragging" : ""}`}
+      className="sidebar"
     >
       <div className="sidebar-rail" role="tablist" aria-label="Sources" aria-orientation="vertical">
         {SOURCES.map((x) => (
@@ -489,6 +487,7 @@ export function Sidebar({
             role="tab"
             aria-selected={source === x.id}
             className={`rail-button${source === x.id ? " selected" : ""}`}
+            data-spring={source === x.id ? undefined : ""}
             title={x.tip}
             onClick={() => setSource(x.id)}
           >
@@ -560,7 +559,6 @@ export function Sidebar({
         )}
         {source === "my_tags" && (
           <>
-            <div className="panel-heading">My Tags</div>
             <MyTagTree tags={myTags} view={view} onSelect={onSelect} edits={myTagEdits} />
           </>
         )}
@@ -867,14 +865,17 @@ function deviceMenuItems(d: Device, p: UsbPlaylist | null, ask: (a: DeviceAsk) =
 export interface MyTagEdits {
   create: (name: string, column: number | null) => void;
   rename: (id: number, name: string) => void;
-  move: (id: number, position: number) => void;
+  /** To `position` among the columns (`column` null for a column) or in `column`. */
+  move: (id: number, column: number | null, position: number) => void;
   remove: (id: number) => void;
 }
 
 type TagAsk =
   { kind: "create"; column: MyTag | null } | { kind: "rename"; tag: MyTag } | { kind: "delete"; tag: MyTag };
 
-/** My Tags: each column a folder of its tags; closed until opened. Right-click to edit. */
+/** My Tags: each column a folder of its tags; closed until opened. Right-click
+ * anywhere to edit; drag a tag or column to reorder it, or a tag onto another
+ * column to move it there. */
 function MyTagTree({
   tags,
   view,
@@ -886,14 +887,17 @@ function MyTagTree({
   onSelect: (view: View) => void;
   edits: MyTagEdits;
 }) {
-  const [open, setOpen] = useState<Set<number | "root">>(new Set(["root"]));
+  const [open, setOpen] = useState<Set<number>>(new Set());
   const [menu, setMenu] = useState<{
     x: number;
     y: number;
     tag: MyTag | null;
   } | null>(null);
   const [ask, setAsk] = useState<TagAsk | null>(null);
-  const toggle = (id: number | "root") =>
+  const [dragging, setDragging] = useState<number | null>(null);
+  /** A drag just ended: swallow the click that follows the mouseup. */
+  const justDragged = useRef(false);
+  const toggle = (id: number) =>
     setOpen((o) => {
       const next = new Set(o);
       if (!next.delete(id)) next.add(id);
@@ -901,9 +905,58 @@ function MyTagTree({
     });
   const onMenu = (e: React.MouseEvent, tag: MyTag | null) => {
     e.preventDefault();
+    e.stopPropagation();
     setMenu({ x: e.clientX, y: e.clientY, tag });
   };
-  const siblings = (t: MyTag) => tags.filter((x) => x.parent_id === t.parent_id);
+  const columns = tags.filter((c) => c.parent_id === null);
+  // A tag goes above or below the tag it's dropped on, or onto a column's
+  // name to go at the end of it. A column goes above or below another (the
+  // line drawn under its tags when it's open), or below the last one when
+  // dropped on the empty space under them.
+  const dropAt = (t: MyTag, under: Element | null, y: number): TreeDrop | null => {
+    const el = under?.closest<HTMLElement>("[data-tag-drop]");
+    const key = el?.dataset.tagDrop;
+    if (!el || key === undefined || key === "none") return null;
+    const onto = tags.find((x) => x.id === Number(key));
+    if (onto?.id === t.id) return null;
+    if (t.parent_id !== null) {
+      if (!onto) return null;
+      if (onto.parent_id === null)
+        return {
+          el,
+          mark: "into",
+          drop: () => {
+            setOpen((o) => new Set([...o, onto.id]));
+            edits.move(t.id, onto.id, tags.length);
+          },
+        };
+      const mark = rowZone(el, y, false);
+      const others = tags.filter((x) => x.parent_id === onto.parent_id && x.id !== t.id);
+      return { el, mark, drop: () => edits.move(t.id, onto.parent_id, others.indexOf(onto) + (mark === "after" ? 1 : 0)) };
+    }
+    const others = columns.filter((c) => c.id !== t.id);
+    if (!onto) {
+      const last = others[others.length - 1];
+      const li = last && document.querySelector<HTMLElement>(`[data-tag-drop="${last.id}"]`)?.closest("li");
+      if (!li || columns[columns.length - 1].id === t.id) return null;
+      return { el: li, mark: "after", drop: () => edits.move(t.id, null, others.length) };
+    }
+    if (onto.parent_id !== null) return null;
+    const li = el.closest("li");
+    if (!li) return null;
+    const mark = open.has(onto.id) ? "before" : rowZone(el, y, false);
+    return { el: li, mark, drop: () => edits.move(t.id, null, others.indexOf(onto) + (mark === "after" ? 1 : 0)) };
+  };
+  const beginDrag = (t: MyTag, event: React.MouseEvent) =>
+    beginTreeDrag(event, {
+      target: (under, y) => dropAt(t, under, y),
+      onStart: () => setDragging(t.id),
+      onEnd: () => {
+        setDragging(null);
+        justDragged.current = true;
+        setTimeout(() => (justDragged.current = false));
+      },
+    });
   const menuItems = (tag: MyTag | null): MenuItem[] => {
     if (!tag)
       return [
@@ -912,8 +965,6 @@ function MyTagTree({
           onSelect: () => setAsk({ kind: "create", column: null }),
         },
       ];
-    const sibs = siblings(tag);
-    const at = sibs.findIndex((x) => x.id === tag.id);
     const column = tag.parent_id === null;
     return [
       ...(column
@@ -926,98 +977,84 @@ function MyTagTree({
         : []),
       { label: "Rename…", onSelect: () => setAsk({ kind: "rename", tag }) },
       {
-        label: "Move up",
-        disabled: at === 0,
-        onSelect: () => edits.move(tag.id, at - 1),
-      },
-      {
-        label: "Move down",
-        disabled: at === sibs.length - 1,
-        onSelect: () => edits.move(tag.id, at + 1),
-      },
-      {
         label: column ? "Delete column…" : "Delete tag…",
         danger: true,
         onSelect: () => setAsk({ kind: "delete", tag }),
       },
     ];
   };
-  const folder = (id: number | "root", name: string, depth: number, tag: MyTag | null, title?: string) => (
-    <button
-      className="tree-item"
-      style={{ paddingLeft: 26 + 14 * depth }}
-      title={title}
-      onClick={() => toggle(id)}
-      onContextMenu={(e) => onMenu(e, tag)}
-    >
-      <span className="tree-icon" aria-hidden>
-        {open.has(id) ? "▾" : "▸"}
-      </span>
-      <span className="tree-name">{name}</span>
-    </button>
-  );
   return (
     <>
-      <ul className="tree">
-        <li>
-          {folder("root", "My Tags", 0, null, "Tags for your tracks, in columns. Right-click to add or edit.")}
-          {open.has("root") && (
-            <ul>
-              {tags.length === 0 && (
-                <li>
-                  <button
-                    className="tree-item"
-                    style={{ paddingLeft: 40 }}
-                    onClick={() => setAsk({ kind: "create", column: null })}
-                  >
-                    <span className="tree-name">+ New column</span>
-                  </button>
-                </li>
-              )}
-              {tags
-                .filter((c) => c.parent_id === null)
-                .map((column) => (
-                  <li key={column.id}>
-                    {folder(column.id, column.name, 1, column)}
-                    {open.has(column.id) && (
-                      <ul>
-                        {tags
-                          .filter((t) => t.parent_id === column.id)
-                          .map((t) => (
-                            <li key={t.id}>
-                              <button
-                                className={`tree-item${view.kind === "my_tag" && view.id === t.id ? " selected" : ""}`}
-                                style={{ paddingLeft: 54 }}
-                                onClick={() => onSelect({ kind: "my_tag", id: t.id })}
-                                onContextMenu={(e) => onMenu(e, t)}
-                              >
-                                <span className="tree-icon" aria-hidden>
-                                  #
-                                </span>
-                                <span className="tree-name">{t.name}</span>
-                                <span className="tree-count">{t.tracks}</span>
-                              </button>
-                            </li>
-                          ))}
-                        {!tags.some((t) => t.parent_id === column.id) && (
-                          <li>
-                            <button
-                              className="tree-item"
-                              style={{ paddingLeft: 54 }}
-                              onClick={() => setAsk({ kind: "create", column })}
-                            >
-                              <span className="tree-name">+ New tag</span>
-                            </button>
-                          </li>
-                        )}
-                      </ul>
-                    )}
-                  </li>
-                ))}
-            </ul>
+      <div
+        className="my-tags"
+        data-tag-drop="end"
+        title="Right-click to add a column. Drag tags and columns to reorder them."
+        onContextMenu={(e) => onMenu(e, null)}
+      >
+        <div className="panel-heading" data-tag-drop="none">
+          My Tags
+        </div>
+        <ul className="tree">
+          {columns.length === 0 && (
+            <li>
+              <button className="tree-item" style={{ paddingLeft: 26 }} onClick={() => setAsk({ kind: "create", column: null })}>
+                <span className="tree-name">+ New column</span>
+              </button>
+            </li>
           )}
-        </li>
-      </ul>
+          {columns.map((column) => (
+            <li key={column.id}>
+              <button
+                className={`tree-item${dragging === column.id ? " dragging" : ""}`}
+                style={{ paddingLeft: 26 }}
+                data-tag-drop={column.id}
+                data-spring={open.has(column.id) ? undefined : ""}
+                onMouseDown={(e) => beginDrag(column, e)}
+                onClick={() => !justDragged.current && toggle(column.id)}
+                onContextMenu={(e) => onMenu(e, column)}
+              >
+                <span className="tree-icon" aria-hidden>
+                  {open.has(column.id) ? "▾" : "▸"}
+                </span>
+                <span className="tree-name">{column.name}</span>
+              </button>
+              {open.has(column.id) && (
+                <ul>
+                  {tags
+                    .filter((t) => t.parent_id === column.id)
+                    .map((t) => (
+                      <li key={t.id}>
+                        <button
+                          className={`tree-item${view.kind === "my_tag" && view.id === t.id ? " selected" : ""}${dragging === t.id ? " dragging" : ""}`}
+                          style={{ paddingLeft: 40 }}
+                          data-tag-drop={t.id}
+                          data-track-drop="my_tag"
+                          data-my-tag-id={t.id}
+                          onMouseDown={(e) => beginDrag(t, e)}
+                          onClick={() => !justDragged.current && onSelect({ kind: "my_tag", id: t.id })}
+                          onContextMenu={(e) => onMenu(e, t)}
+                        >
+                          <span className="tree-icon" aria-hidden>
+                            #
+                          </span>
+                          <span className="tree-name">{t.name}</span>
+                          <span className="tree-count">{t.tracks}</span>
+                        </button>
+                      </li>
+                    ))}
+                  {!tags.some((t) => t.parent_id === column.id) && (
+                    <li>
+                      <button className="tree-item" style={{ paddingLeft: 40 }} onClick={() => setAsk({ kind: "create", column })}>
+                        <span className="tree-name">+ New tag</span>
+                      </button>
+                    </li>
+                  )}
+                </ul>
+              )}
+            </li>
+          ))}
+        </ul>
+      </div>
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.tag)} onClose={() => setMenu(null)} />}
       {ask && ask.kind !== "delete" && (
         <Dialog
@@ -1037,7 +1074,7 @@ function MyTagTree({
             if (ask.kind === "rename") edits.rename(ask.tag.id, name);
             else {
               edits.create(name, ask.column?.id ?? null);
-              setOpen((o) => new Set([...o, "root", ...(ask.column ? [ask.column.id] : [])]));
+              if (ask.column) setOpen((o) => new Set([...o, ask.column!.id]));
             }
           }}
         />
@@ -1138,34 +1175,28 @@ function UsbTree({
   onMove: (id: number, parent: number | null, position: number | null) => void;
 }) {
   const [dragging, setDragging] = useState<number | null>(null);
-  // Dragging a stick playlist: onto a folder moves it inside, onto a playlist
-  // puts it just before, onto the stick's own row moves it to the top level.
-  const beginDrag = (p: UsbPlaylist, event: React.MouseEvent) => {
-    if (event.button !== 0) return;
-    const [startX, startY] = [event.clientX, event.clientY];
-    let started = false;
-    const move = (e: MouseEvent) => {
-      if (!started && Math.hypot(e.clientX - startX, e.clientY - startY) < DRAG_THRESHOLD_PX) return;
-      started = true;
-      setDragging(p.id);
-    };
-    const up = (e: MouseEvent) => {
-      window.removeEventListener("mousemove", move);
-      window.removeEventListener("mouseup", up);
-      if (!started) return;
-      setDragging(null);
-      const target = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>("[data-stick-drop]");
-      if (!target || target.dataset.devicePath !== path) return;
-      if (target.dataset.stickDrop === "root") return onMove(p.id, null, null);
-      const onto = library.playlists.find((x) => x.id === Number(target.dataset.stickDrop));
-      if (!onto || onto.id === p.id) return;
-      if (onto.is_folder) return onMove(p.id, onto.id, null);
-      const siblings = library.playlists.filter((x) => x.parent_id === onto.parent_id && x.id !== p.id);
-      onMove(p.id, onto.parent_id, siblings.indexOf(onto));
-    };
-    window.addEventListener("mousemove", move);
-    window.addEventListener("mouseup", up);
-  };
+  // Dragging a stick playlist: above or below a row, into a folder (its
+  // middle, or the bottom of an open one), or onto the stick's own row for
+  // the end of the top level.
+  const beginDrag = (p: UsbPlaylist, event: React.MouseEvent) =>
+    beginTreeDrag(event, {
+      target: (under, y): TreeDrop | null => {
+        const el = under?.closest<HTMLElement>("[data-stick-drop]");
+        if (!el || el.dataset.devicePath !== path) return null;
+        if (el.dataset.stickDrop === "root") return { el, mark: "into", drop: () => onMove(p.id, null, null) };
+        const onto = library.playlists.find((x) => x.id === Number(el.dataset.stickDrop));
+        const li = el.closest("li");
+        if (!onto || !li || onto.id === p.id) return null;
+        let mark = rowZone(el, y, onto.is_folder);
+        if (onto.is_folder && mark === "after" && !collapsed.has(onto.id)) mark = "into";
+        if (mark === "into") return { el, mark, drop: () => onMove(p.id, onto.id, null) };
+        const siblings = library.playlists.filter((x) => x.parent_id === onto.parent_id && x.id !== p.id);
+        const at = siblings.indexOf(onto) + (mark === "after" ? 1 : 0);
+        return { el: li, mark, drop: () => onMove(p.id, onto.parent_id, at) };
+      },
+      onStart: () => setDragging(p.id),
+      onEnd: () => setDragging(null),
+    });
   const [collapsed, setCollapsed] = useState<Set<number>>(new Set([HISTORY_FOLDER]));
   const toggle = (id: number) =>
     setCollapsed((c) => {
@@ -1204,6 +1235,7 @@ function UsbTree({
                 style={{ paddingLeft: 12 + depth * 14 }}
                 title={p.name}
                 data-stick-drop={p.id}
+                data-spring={p.is_folder && !open ? "" : undefined}
                 onMouseDown={(e) => beginDrag(p, e)}
                 data-track-drop={p.is_folder ? undefined : "device-playlist"}
                 data-playlist-id={p.id}

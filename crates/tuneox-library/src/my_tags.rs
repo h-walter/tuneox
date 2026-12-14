@@ -78,6 +78,7 @@ impl Library {
         if let Some(c) = column {
             check_column(&tx, c)?;
         }
+        check_unique(&tx, column, name, None)?;
         tx.execute(
             "INSERT INTO my_tag (parent_id, position, name, edited)
              VALUES (?1, (SELECT coalesce(max(position) + 1, 0) FROM my_tag WHERE parent_id IS ?1), ?2, 1)",
@@ -91,7 +92,8 @@ impl Library {
     pub fn rename_my_tag(&self, id: i64, name: &str) -> Result<()> {
         let name = check_name(name)?;
         let tx = self.conn.unchecked_transaction()?;
-        parent_of(&tx, id)?;
+        let parent = parent_of(&tx, id)?;
+        check_unique(&tx, parent, name, Some(id))?;
         tx.execute(
             "UPDATE my_tag SET name = ?2, edited = 1 WHERE id = ?1",
             params![id, name],
@@ -117,6 +119,11 @@ impl Library {
         };
         if let Some(c) = to {
             check_column(&tx, c)?;
+        }
+        if from != to {
+            let name: String =
+                tx.query_row("SELECT name FROM my_tag WHERE id = ?1", [id], |r| r.get(0))?;
+            check_unique(&tx, to, &name, Some(id))?;
         }
         let mut siblings: Vec<i64> = tx
             .prepare(
@@ -306,6 +313,34 @@ fn check_column(tx: &Transaction, id: i64) -> Result<()> {
             "My Tag {id} is a tag, not a column"
         ))),
     }
+}
+
+/// Two tags in one column (or two columns) can't share a name, ignoring case.
+fn check_unique(
+    tx: &Transaction,
+    parent: Option<i64>,
+    name: &str,
+    except: Option<i64>,
+) -> Result<()> {
+    let taken: bool = tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM my_tag WHERE parent_id IS ?1 AND lower(name) = lower(?2) AND id IS NOT ?3)",
+        params![parent, name, except],
+        |r| r.get(0),
+    )?;
+    if !taken {
+        return Ok(());
+    }
+    let place = match parent {
+        None => "a column".to_string(),
+        Some(c) => {
+            let column: String =
+                tx.query_row("SELECT name FROM my_tag WHERE id = ?1", [c], |r| r.get(0))?;
+            format!("a tag in {column}")
+        }
+    };
+    Err(Error::InvalidEdit(format!(
+        "There's already {place} called \"{name}\""
+    )))
 }
 
 fn check_name(name: &str) -> Result<&str> {
