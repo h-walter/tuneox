@@ -189,6 +189,7 @@ mod tests {
                 ExportUsbInput {
                     path: stick.display().to_string(),
                     playlist_ids: None,
+                    all_tracks: false,
                     replace_existing: false,
                     newer_players: Some(false),
                     dry_run: false,

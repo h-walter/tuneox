@@ -52,6 +52,9 @@ pub(crate) struct Selection {
     pub library: String,
     /// The library's playlists that were exported; `None` for all of them.
     pub playlist_ids: Option<Vec<PlaylistId>>,
+    /// The whole collection went too, as "All tracks".
+    #[serde(default)]
+    pub all_tracks: bool,
     pub newer_players: bool,
 }
 

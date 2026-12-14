@@ -490,10 +490,18 @@ export const api = {
   autoRelocate: (folders: string[]) => run<Relocated>("auto_relocate", { folders }),
   playerSettings: () => run<{ settings: PlayerSetting[] }>("get_player_settings", {}).then((r) => r.settings),
   setPlayerSettings: (settings: Record<string, string>) => run("set_player_settings", { settings }),
-  exportUsb: (path: string, playlistIds: number[] | null, replaceExisting: boolean, newerPlayers: boolean) =>
+  /** `allTracks`: the whole collection goes too, as an "All tracks" playlist. */
+  exportUsb: (
+    path: string,
+    playlistIds: number[] | null,
+    replaceExisting: boolean,
+    newerPlayers: boolean,
+    allTracks = false,
+  ) =>
     run<ExportReport>("export_usb", {
       path,
       ...(playlistIds ? { playlist_ids: playlistIds } : {}),
+      all_tracks: allTracks,
       replace_existing: replaceExisting,
       newer_players: newerPlayers,
     }),

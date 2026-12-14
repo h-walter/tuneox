@@ -434,6 +434,7 @@ mod tests {
                 ExportUsbInput {
                     path: stick.display().to_string(),
                     playlist_ids: Some(vec![gigs]),
+                    all_tracks: false,
                     replace_existing: false,
                     newer_players: Some(false),
                     dry_run: false,
@@ -639,6 +640,7 @@ mod import_library_tests {
             ExportUsbInput {
                 path: stick.display().to_string(),
                 playlist_ids: Some(vec![gigs]),
+                all_tracks: false,
                 replace_existing: false,
                 newer_players: Some(false),
                 dry_run: false,

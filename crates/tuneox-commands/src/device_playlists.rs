@@ -636,6 +636,7 @@ mod tests {
             ExportUsbInput {
                 path: path.clone(),
                 playlist_ids: None,
+                all_tracks: false,
                 replace_existing: false,
                 newer_players: None,
                 dry_run: false,
@@ -713,6 +714,7 @@ mod tests {
             ExportUsbInput {
                 path: path.clone(),
                 playlist_ids: Some(vec![saturday]),
+                all_tracks: false,
                 replace_existing: false,
                 newer_players: None,
                 dry_run: false,
