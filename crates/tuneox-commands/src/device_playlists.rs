@@ -26,7 +26,7 @@ use crate::{Command, Context, Effect, Error, Result};
 
 /// Reads the stick's library, lets `f` change it, patches `export.pdb` in
 /// place (tables the edit didn't touch keep their bytes) and writes it back.
-fn edit<T>(path: &str, f: impl FnOnce(&Path, &mut DeviceLibrary) -> Result<T>) -> Result<T> {
+pub(crate) fn edit<T>(path: &str, f: impl FnOnce(&Path, &mut DeviceLibrary) -> Result<T>) -> Result<T> {
     let root = PathBuf::from(path);
     if crate::export_usb::marked_broken(&root) {
         return Err(Error::InvalidInput(format!(
@@ -119,7 +119,7 @@ fn find(lib: &mut DeviceLibrary, id: u32) -> Result<&mut PdbPlaylist> {
 
 /// Puts `id` under `parent` at `position` (end if `None`), renumbering its
 /// siblings. A folder can't go inside itself.
-fn place(lib: &mut DeviceLibrary, id: u32, parent: u32, position: Option<u32>) -> Result<()> {
+pub(crate) fn place(lib: &mut DeviceLibrary, id: u32, parent: u32, position: Option<u32>) -> Result<()> {
     if parent != 0 {
         let mut at = parent;
         while at != 0 {
@@ -299,7 +299,7 @@ impl Command for DeleteDevicePlaylist {
 
 /// Removes a playlist, or a folder and everything in it. Returns the
 /// tracks they had.
-fn drop_playlist(lib: &mut DeviceLibrary, id: u32) -> Result<HashSet<u32>> {
+pub(crate) fn drop_playlist(lib: &mut DeviceLibrary, id: u32) -> Result<HashSet<u32>> {
     find(lib, id)?;
     let mut gone = HashSet::from([id]);
     // Children can be listed before parents, so repeat until stable.

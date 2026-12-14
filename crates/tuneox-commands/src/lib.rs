@@ -19,6 +19,7 @@ mod change_sets;
 mod cue_edit;
 mod decks;
 mod device_playlists;
+mod group_playlists;
 mod devices;
 mod duplicates;
 mod dvs;
@@ -195,6 +196,7 @@ pub use playlist_files::{
     ExportPlaylistFile, ExportPlaylistFileInput, ExportPlaylistFileOutput, ImportM3u,
     ImportM3uInput, ImportM3uOutput, PlaylistFileFormat,
 };
+pub use group_playlists::{GroupField, GroupIntoPlaylists, GroupIntoPlaylistsInput, GroupIntoPlaylistsOutput};
 pub use playlist_style::{GetPlaylistArtwork, SetPlaylistColor};
 pub use playlists::{
     AddToPlaylist, AddToPlaylistInput, CreatePlaylist, CreatePlaylistInput, CreateSmartPlaylist,
@@ -554,6 +556,7 @@ registry![
     RemoveFromPlaylist,
     ReorderPlaylist,
     MergePlaylists,
+    GroupIntoPlaylists,
     SetPlaylistTracks,
     ImportM3u,
     ExportPlaylistFile,
