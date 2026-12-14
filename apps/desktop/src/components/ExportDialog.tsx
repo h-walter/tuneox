@@ -3,9 +3,9 @@
 // formats: the user never sees "Device Library" vs "OneLibrary". Both are
 // written from one plan; newer players need this build to have the key.
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { PlayerSettingsDialog } from "./PlayerSettingsDialog";
-import { api, onProgress, type Device, type ExportReport, type Playlist, type Progress } from "../api";
+import { api, type Device, type ExportReport, type Playlist } from "../api";
 
 const OLDER = "XDJ-RX3, XDJ-XZ, XDJ-RR, CDJ-3000, CDJ-2000NXS2 and earlier";
 const NEWER = "XDJ-AZ, OPUS-QUAD, OMNIS-DUO, CDJ-3000X";
@@ -17,6 +17,7 @@ export function ExportDialog({
   trackCount,
   onClose,
   onDone,
+  onError,
 }: {
   devices: Device[];
   playlists: Playlist[];
@@ -24,6 +25,7 @@ export function ExportDialog({
   trackCount: number;
   onClose: () => void;
   onDone: (path: string, report: ExportReport) => void;
+  onError: (message: string) => void;
 }) {
   const [path, setPath] = useState(initialPath ?? devices[0]?.path ?? "");
   // The whole collection by default; playlists are picked on top.
@@ -32,9 +34,6 @@ export function ExportDialog({
   const [replace, setReplace] = useState(false);
   const canNewer = devices[0]?.onelibrary_writable ?? false;
   const [newer, setNewer] = useState(canNewer);
-  const [running, setRunning] = useState<Progress | "starting" | null>(null);
-  const [report, setReport] = useState<ExportReport | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const device = devices.find((d) => d.path === path);
@@ -49,13 +48,6 @@ export function ExportDialog({
   }, [playlists]);
   const all = chosen.size === playlists.length;
 
-  useEffect(() => {
-    const off = onProgress((p) => p.command === "export_usb" && setRunning(p));
-    return () => {
-      off.then((f) => f());
-    };
-  }, []);
-
   const toggle = (id: number) =>
     setChosen((s) => {
       const next = new Set(s);
@@ -64,66 +56,24 @@ export function ExportDialog({
       return next;
     });
 
-  const run = async () => {
-    setRunning("starting");
-    setError(null);
-    try {
-      const ids = all ? null : [...chosen];
-      const done = await api.exportUsb(path, ids, replace, newer && canNewer, allTracks);
-      setReport(done);
-      onDone(path, done);
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setRunning(null);
-    }
+  // The dialog closes as the export starts: the toolbar shows how it's
+  // going, and a message says how it went.
+  const run = () => {
+    onClose();
+    const ids = all ? null : [...chosen];
+    api.exportUsb(path, ids, replace, newer && canNewer, allTracks).then(
+      (report) => onDone(path, report),
+      (e) => onError(String(e)),
+    );
   };
 
-  const percent = running && running !== "starting" && running.total > 0 ? (100 * running.done) / running.total : null;
-
   return (
-    <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && !running && onClose()}>
+    <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="dialog export-dialog" role="dialog" aria-label="Export to USB">
         <h2>Export to USB</h2>
-        {report ? (
-          <>
-            <p>
-              Exported {report.tracks.toLocaleString()} tracks and {report.playlists} playlists to {device?.name ?? path}.{" "}
-              {report.audio_copied > 0
-                ? `Copied ${report.audio_copied} audio files (${formatBytes(report.bytes_copied)}).`
-                : "No new audio to copy."}{" "}
-              {report.removed > 0 && `Removed ${report.removed} files earlier exports needed and this one doesn't. `}
-              {report.newer_players ? "Works on older and newer players." : "Works on older players."}
-            </p>
-            {report.cue_changes > 0 && (
-              <p className="muted">First brought home {report.cue_changes} cue changes made on players.</p>
-            )}
-            {report.history_plays > 0 && (
-              <p className="muted">
-                First brought home {report.history_plays} plays from the stick's history; they're under History.
-              </p>
-            )}
-            {report.warnings.map((w) => (
-              <p key={w} className="dialog-warning">{w}</p>
-            ))}
-            {report.missing.length > 0 && (
-              <p className="dialog-warning">
-                {report.missing.length} tracks were left out because their audio file is missing.
-              </p>
-            )}
-            {report.backup && <p className="muted">The library that was on the stick is backed up in {report.backup}.</p>}
-            <p className="muted">Eject the stick in Finder before unplugging it.</p>
-            <div className="dialog-buttons">
-              <button className="primary" onClick={onClose}>
-                Done
-              </button>
-            </div>
-          </>
-        ) : (
-          <>
             <label className="dialog-field">
               <span>Stick</span>
-              <select value={path} onChange={(e) => setPath(e.target.value)} disabled={running !== null}>
+              <select value={path} onChange={(e) => setPath(e.target.value)}>
                 {devices.length === 0 && <option value="">Plug in a USB stick</option>}
                 {devices.map((d) => (
                   <option key={d.path} value={d.path}>
@@ -196,43 +146,35 @@ export function ExportDialog({
               </div>
             </fieldset>
 
-            {error && <p className="dialog-warning">{error}</p>}
-            {running && (
-              <div className="progress">
-                <div className="progress-bar" style={{ width: percent != null ? `${percent}%` : "8%" }} />
-              </div>
-            )}
             <div className="dialog-buttons">
-              <button className="link-inline" onClick={() => setSettingsOpen(true)} disabled={running !== null}>
+              <button className="link-inline" onClick={() => setSettingsOpen(true)}>
                 Player settings…
               </button>
-              <button
-                className="link-inline"
-                onClick={onClose}
-                title={running ? "The export carries on; the toolbar shows how it's going" : undefined}
-              >
-                {running ? "Keep working" : "Cancel"}
+              <button className="link-inline" onClick={onClose}>
+                Cancel
               </button>
               <button
                 className="primary"
                 onClick={run}
-                disabled={running !== null || !path || (chosen.size === 0 && !allTracks) || (foreign && !replace)}
+                disabled={!path || (chosen.size === 0 && !allTracks) || (foreign && !replace)}
               >
-                {running ? (running === "starting" ? "Starting…" : `${capitalize(running.stage)}…`) : "Export"}
+                Export
               </button>
             </div>
-          </>
-        )}
       </div>
       {settingsOpen && <PlayerSettingsDialog onClose={() => setSettingsOpen(false)} />}
     </div>
   );
 }
 
-function formatBytes(n: number) {
-  return n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`;
+/** How an export went, in a line. */
+export function exportSummary(stick: string, r: ExportReport): string {
+  const copied = r.audio_copied > 0 ? `, ${formatBytes(r.bytes_copied)} of audio copied` : ", no new audio";
+  const missing = r.missing.length ? ` · ${r.missing.length} left out (audio file missing)` : "";
+  const warnings = r.warnings.length ? ` · ${r.warnings.join(" ")}` : "";
+  return `Exported to ${stick}: ${r.tracks.toLocaleString()} tracks, ${r.playlists} playlists${copied}${missing}${warnings}. Eject it in Finder before unplugging.`;
 }
 
-function capitalize(text: string) {
-  return text.charAt(0).toUpperCase() + text.slice(1);
+function formatBytes(n: number) {
+  return n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`;
 }
