@@ -145,7 +145,7 @@ export default function App() {
   const closeMenu = useCallback(() => setMenu(null), []);
   const [devices, setDevices] = useState<Device[]>([]);
   const [usb, setUsb] = useState<{ path: string; library: UsbLibrary } | null>(null);
-  const [exporting, setExporting] = useState<boolean | "all">(false);
+  const [exporting, setExporting] = useState(false);
   // Change sets an agent staged for review.
   const [staged, setStaged] = useState(0);
   const [reviewing, setReviewing] = useState(false);
@@ -1746,7 +1746,7 @@ export default function App() {
           edits={edits}
           deviceEdits={deviceEdits}
           onSmart={setSmart}
-          onExportAllTracks={() => setExporting("all")}
+          onExportAllTracks={() => setExporting(true)}
           onPlaylistFile={playlistFile}
           footer={
             <>
@@ -2086,7 +2086,6 @@ export default function App() {
           devices={devices}
           playlists={playlists}
           initialPath={view.kind === "device" ? view.path : null}
-          allTracks={exporting === "all"}
           trackCount={tracks.size}
           onClose={() => setExporting(false)}
           onDone={(path, report) => {

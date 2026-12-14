@@ -14,7 +14,6 @@ export function ExportDialog({
   devices,
   playlists,
   initialPath,
-  allTracks: initialAllTracks = false,
   trackCount,
   onClose,
   onDone,
@@ -22,15 +21,14 @@ export function ExportDialog({
   devices: Device[];
   playlists: Playlist[];
   initialPath: string | null;
-  /** Start with the whole collection ticked (All tracks' right-click). */
-  allTracks?: boolean;
   trackCount: number;
   onClose: () => void;
   onDone: (path: string, report: ExportReport) => void;
 }) {
   const [path, setPath] = useState(initialPath ?? devices[0]?.path ?? "");
-  const [chosen, setChosen] = useState<Set<number>>(() => new Set(playlists.map((p) => p.id)));
-  const [allTracks, setAllTracks] = useState(initialAllTracks);
+  // The whole collection by default; playlists are picked on top.
+  const [chosen, setChosen] = useState<Set<number>>(() => new Set());
+  const [allTracks, setAllTracks] = useState(true);
   const [replace, setReplace] = useState(false);
   const canNewer = devices[0]?.onelibrary_writable ?? false;
   const [newer, setNewer] = useState(canNewer);
