@@ -3421,6 +3421,27 @@ fn loop_roll_loops_while_held_then_picks_up_where_the_track_got_to() {
 }
 
 #[test]
+fn a_playing_deck_plays_on_into_a_new_track() {
+    let engine = Engine::offline(RATE);
+    click_deck(&engine, 1, 120.0, 0.25, vec![]);
+    engine.play(1).unwrap();
+    render(&engine, 2.0);
+    // Swapped while playing: the new track plays from where auto cue
+    // parks it (the first beat).
+    engine.set_auto_cue(AutoCue::FirstBeat).unwrap();
+    click_deck(&engine, 1, 124.0, 0.5, vec![]);
+    let state = engine.deck(1).unwrap();
+    assert!(state.playing, "{state:?}");
+    render(&engine, 1.0);
+    let at = engine.deck(1).unwrap().position_us;
+    assert!((1_400_000..1_600_000).contains(&at), "{at}");
+    // A paused deck stays paused.
+    engine.pause(1).unwrap();
+    click_deck(&engine, 1, 120.0, 0.25, vec![]);
+    assert!(!engine.deck(1).unwrap().playing);
+}
+
+#[test]
 fn auto_cue_parks_on_load_and_hot_cues_can_wait_for_a_press() {
     let engine = Engine::offline(RATE);
     let cues = || vec![hot_cue(0, 6.0, None), memory_cue(3.0)];

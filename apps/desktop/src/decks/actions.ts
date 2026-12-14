@@ -48,8 +48,6 @@ export function loadTrack(deck: DeckId, trackId: number): void {
     track_id: trackId,
     loading: true,
     error: null,
-    playing: false,
-    rate: 0,
     position_us: 0,
     cue_us: null,
     cue_hot_cue: null,

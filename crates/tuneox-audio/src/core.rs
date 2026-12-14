@@ -565,11 +565,17 @@ impl Core {
         match control {
             Control::Load { deck, track } => {
                 let gain_db = track.gain_db;
+                // A playing deck plays on into the new track, from where
+                // auto cue parks it (as players do); it waits for the audio.
+                let was_playing = self.decks[deck].moving();
                 let (pcm, grid) = self.decks[deck].load(track);
                 if let Some(stems) = self.decks[deck].stems.take() {
                     self.discard(Garbage::Stems(stems));
                 }
                 self.decks[deck].after_load(self.auto_cue, self.hot_cue_auto_load);
+                if was_playing {
+                    self.decks[deck].play();
+                }
                 if let Some(pcm) = pcm {
                     self.discard(Garbage::Track(pcm));
                 }

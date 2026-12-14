@@ -212,7 +212,7 @@ pub(crate) fn track_file(ctx: &Context, id: TrackId) -> Result<(TrackInfo, PathB
 
 impl Command for DeckLoad {
     const NAME: &'static str = "deck_load";
-    const DESCRIPTION: &'static str = "Loads a library track onto deck 1–4 with its beat grid, hot cues (pads A–P) and memory cues. The deck parks at 0:00, paused, with no cue point and no loop; if it was sync master, master passes to the other deck. Returns at once while the file decodes in the background (`loading`); it can play as soon as audio is ready.";
+    const DESCRIPTION: &'static str = "Loads a library track onto deck 1–4 with its beat grid, hot cues (pads A–P) and memory cues. The deck parks at 0:00 (or where auto cue says) with no cue point and no loop, and keeps playing if it was playing (once the new audio is ready); if it was sync master, master passes to the other deck. Returns at once while the file decodes in the background (`loading`); it can play as soon as audio is ready.";
     const EFFECT: Effect = Effect::Playback;
     const PLAYER: bool = true;
     type Input = DeckLoadInput;
