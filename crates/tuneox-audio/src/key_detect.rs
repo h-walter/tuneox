@@ -32,6 +32,8 @@ const HIGHEST_NOTE: u8 = 96;
 const NOTES: usize = (HIGHEST_NOTE - LOWEST_NOTE) as usize + 1;
 /// Measurement points per semitone, a third of a semitone apart.
 const PER_NOTE: usize = 3;
+/// Measurement points computed together.
+const LANES: usize = 8;
 
 /// Collects the decimated mono signal while the track is analysed.
 pub(crate) struct KeyInput {
@@ -103,18 +105,28 @@ pub(crate) fn spectra(samples: &[f32], rate: f64) -> Vec<Vec<f64>> {
             for ((f, &x), w) in frame.iter_mut().zip(chunk).zip(&window) {
                 *f = x as f64 * w;
             }
-            coeffs
-                .iter()
-                .map(|&coeff| {
-                    let (mut s1, mut s2) = (0.0, 0.0);
-                    for &x in &frame {
-                        let s0 = x + coeff * s1 - s2;
-                        s2 = s1;
-                        s1 = s0;
+            // Goertzel, eight points at a time: independent recurrences side
+            // by side keep the core busy (each point's arithmetic is as
+            // before, so the result is the same).
+            let mut out = Vec::with_capacity(coeffs.len());
+            for c in coeffs.chunks(LANES) {
+                let mut coeff = [0.0; LANES];
+                coeff[..c.len()].copy_from_slice(c);
+                let (mut s1, mut s2) = ([0.0; LANES], [0.0; LANES]);
+                for &x in &frame {
+                    for k in 0..LANES {
+                        let s0 = x + coeff[k] * s1[k] - s2[k];
+                        s2[k] = s1[k];
+                        s1[k] = s0;
                     }
-                    (s1 * s1 + s2 * s2 - coeff * s1 * s2).max(0.0).sqrt()
-                })
-                .collect()
+                }
+                out.extend((0..c.len()).map(|k| {
+                    (s1[k] * s1[k] + s2[k] * s2[k] - coeff[k] * s1[k] * s2[k])
+                        .max(0.0)
+                        .sqrt()
+                }));
+            }
+            out
         })
         .collect()
 }

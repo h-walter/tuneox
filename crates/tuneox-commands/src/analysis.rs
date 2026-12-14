@@ -99,21 +99,25 @@ pub struct Analyzer {
 }
 
 impl Analyzer {
-    /// Starts workers (half the CPU cores) on the library at `path`. With
+    /// Starts workers (all cores but two; half of them while a deck or the
+    /// preview is playing) on the library at `path`. With
     /// `engine`, a deck holding a track shows its new analysis at once.
     pub fn start(path: &Path, engine: Option<tuneox_audio::Engine>) -> Result<Self> {
         let shared: Shared = Arc::default();
-        let workers = std::thread::available_parallelism()
-            .map_or(2, |n| n.get() / 2)
-            .max(1);
-        for _ in 0..workers {
+        // Half the cores always; all but two while nothing is playing, so
+        // playback keeps its headroom.
+        let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+        let always = (cores / 2).max(1);
+        let workers = cores.saturating_sub(2).max(always);
+        for i in 0..workers {
+            let idle_only = i >= always;
             let mut library = Library::open(path)?;
             library.set_lock_wait(std::time::Duration::from_secs(10))?;
             let shared = shared.clone();
             let engine = engine.clone();
             std::thread::Builder::new()
                 .name("tuneox-analyze".into())
-                .spawn(move || work(&library, &shared, engine.as_ref()))?;
+                .spawn(move || work(&library, &shared, engine.as_ref(), idle_only))?;
         }
         Ok(Self { shared })
     }
@@ -123,12 +127,31 @@ impl Analyzer {
     }
 }
 
-fn work(library: &Library, shared: &Shared, engine: Option<&tuneox_audio::Engine>) {
+/// Whether a deck or the preview player is playing.
+fn playing(engine: Option<&tuneox_audio::Engine>) -> bool {
+    engine
+        .is_some_and(|e| (1..=4).any(|d| e.deck(d).is_ok_and(|s| s.playing)) || e.preview().playing)
+}
+
+/// `idle_only` workers take no job while something is playing.
+fn work(
+    library: &Library,
+    shared: &Shared,
+    engine: Option<&tuneox_audio::Engine>,
+    idle_only: bool,
+) {
     let (state, wake) = &**shared;
     loop {
         let (id, redo_grid) = {
             let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
             loop {
+                if idle_only && !s.queue.is_empty() && playing(engine) {
+                    s = wake
+                        .wait_timeout(s, std::time::Duration::from_secs(1))
+                        .unwrap_or_else(|e| e.into_inner())
+                        .0;
+                    continue;
+                }
                 if let Some(job) = s.queue.pop_front() {
                     s.running += 1;
                     break job;
@@ -714,6 +737,15 @@ mod tests {
         };
         assert_eq!(status["finished"], json!([2]), "{status}");
         assert!(engine.mixer().channels[0].auto_gain_db < 0.0);
+        // The extra workers stand down while a deck plays.
+        assert!(!super::playing(Some(&engine)));
+        engine
+            .wait_until_loaded(1, std::time::Duration::from_secs(5))
+            .unwrap();
+        engine.play(1).unwrap();
+        assert!(super::playing(Some(&engine)));
+        engine.pause(1).unwrap();
+        assert!(!super::playing(Some(&engine)));
         assert_eq!(
             run(
                 &mut ctx,
