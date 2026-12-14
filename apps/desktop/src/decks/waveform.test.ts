@@ -165,6 +165,24 @@ describe("painters", () => {
     expect(at(out, 1, 0, 1)).toBe(BLACK);
   });
 
+  test("RGB detail: colours blend between neighbours and darken toward the top", () => {
+    // A red column next to a blue one, both full height, then silence.
+    const full = widen(31, 31);
+    const wf = waveform("rgb", [[255, 0, 0, full], [0, 0, 255, full], [0, 0, 0, 0]]);
+    const width = 3;
+    const height = 10;
+    const out = new Uint32Array(width * height);
+    paintDetailTile(wf, { x0: 0, width, height, columnsPerPixel: 1, baselineAtBottom: true }, out);
+    const rgbOf = (v: number) => [v & 255, (v >> 8) & 255, (v >> 16) & 255];
+    const [r0, , b0] = rgbOf(at(out, width, 0, 9));
+    const [r1, , b1] = rgbOf(at(out, width, 1, 9));
+    expect(r0).toBeGreaterThan(b0); // still mostly red…
+    expect(b0).toBeGreaterThan(0); // …tinted by its blue neighbour
+    expect(b1).toBeGreaterThan(r1);
+    expect(rgbOf(at(out, width, 0, 0))[0]).toBeLessThan(r0); // darker at the top
+    expect(at(out, width, 2, 9)).toBe(BLACK); // silence draws nothing
+  });
+
   test("detail tile past the end of the track stays black", () => {
     const wf = waveform("blue", [[255, 255]]);
     const out = new Uint32Array(4 * 2);

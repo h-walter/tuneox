@@ -241,17 +241,76 @@ export function paintDetailTile(wf: Waveform, tile: DetailTile, out: Uint32Array
       for (let r = 0; r < p1; r++) {
         out[rowIndex(baselineAtBottom, height, r) * width + x] = r < p3 ? c3c : r < p2 ? c2c : c1c;
       }
+    } else if (wf.style === "rgb") {
+      paintRgbColumn(wf, start + cpp / 2, cpp, c0, c1, height, (r, color) => {
+        out[rowIndex(baselineAtBottom, height, r) * width + x] = color;
+      });
     } else {
-      // The loudest record in the range decides colour and height.
+      // BLUE: the loudest record in the range decides colour and height.
       let best = c0;
-      const hOffset = wf.style === "rgb" ? 3 : 0;
-      for (let c = c0 + 1; c < c1; c++) if (d[c * n + hOffset] > d[best * n + hOffset]) best = c;
+      for (let c = c0 + 1; c < c1; c++) if (d[c * n] > d[best * n]) best = c;
       const o = best * n;
-      const [rgb, fraction] = wf.style === "rgb" ? rgbDetailColumn(d[o], d[o + 1], d[o + 2], d[o + 3]) : blueDetailColumn(d[o], d[o + 1]);
+      const [rgb, fraction] = blueDetailColumn(d[o], d[o + 1]);
       const p = px(fraction, height);
       const color = pack(rgb[0], rgb[1], rgb[2]);
       for (let r = 0; r < p; r++) out[rowIndex(baselineAtBottom, height, r) * width + x] = color;
     }
+  }
+}
+
+/**
+ * How rekordbox's deck view softens the RGB detail (compared on screen, not
+ * decoded): colours blend over neighbouring columns instead of jumping
+ * between 3-bit values, each bar is brightest at its baseline and darker
+ * toward its top, and the top edge is anti-aliased.
+ * ponytail: tuned by eye against one rekordbox screenshot; refine with more.
+ */
+export const RGB_BLEND_COLUMNS = 1.5; // Gaussian sigma, in columns (10 ms)
+export const RGB_TOP_SHADE = 0.6; // brightness at the top of a bar
+
+/**
+ * One RGB detail pixel column. Height is the tallest record it covers;
+ * colour is a Gaussian-weighted mean of the records around `centre`.
+ */
+export function paintRgbColumn(
+  wf: Waveform,
+  centre: number,
+  cpp: number,
+  c0: number,
+  c1: number,
+  height: number,
+  set: (row: number, color: number) => void,
+): void {
+  const d = wf.data;
+  const n = wf.bytesPerColumn;
+  let top = 0;
+  for (let c = c0; c < c1; c++) if (d[c * n + 3] > top) top = d[c * n + 3];
+  if (top === 0) return;
+  const sigma = Math.max(RGB_BLEND_COLUMNS, cpp / 2);
+  const reach = Math.ceil(3 * sigma);
+  const mid = Math.floor(centre);
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  let sum = 0;
+  for (let c = Math.max(0, mid - reach); c <= Math.min(wf.columns - 1, mid + reach); c++) {
+    const o = c * n;
+    // Quiet records barely tint their louder neighbours.
+    const w = Math.exp(-(((c + 0.5 - centre) / sigma) ** 2) / 2) * (d[o + 3] + 1);
+    const [[cr, cg, cb]] = rgbDetailColumn(d[o], d[o + 1], d[o + 2], 0);
+    r += cr * w;
+    g += cg * w;
+    b += cb * w;
+    sum += w;
+  }
+  r /= sum;
+  g /= sum;
+  b /= sum;
+  const h = (top / 255) * height;
+  const full = Math.min(height, Math.floor(h));
+  for (let row = 0; row < Math.min(height, Math.ceil(h)); row++) {
+    const k = (1 - ((1 - RGB_TOP_SHADE) * row) / Math.max(1, h)) * (row < full ? 1 : h - full);
+    set(row, pack(Math.round(r * k), Math.round(g * k), Math.round(b * k)));
   }
 }
 
