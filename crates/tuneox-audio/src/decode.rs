@@ -154,7 +154,88 @@ struct Opened {
 
 fn open(path: &Path) -> Result<Opened, String> {
     let file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    open_source(Box::new(file), path.extension().and_then(|e| e.to_str()))
+    let mut opened = open_source(Box::new(file), path.extension().and_then(|e| e.to_str()))?;
+    opened.frames = track_frames(path, opened.frames, opened.sample_rate);
+    Ok(opened)
+}
+
+/// The track's length in frames. symphonia's `num_frames` is right except
+/// for fragmented MP4 (streaming-style `moof` segments, as some downloads
+/// are): there it's the first fragment's length, ~10 s, and the whole file
+/// would be cut short. Those files get the sum of their `sidx` segment
+/// indexes instead, or None (unknown) without them.
+fn track_frames(path: &Path, header: Option<usize>, sample_rate: u32) -> Option<usize> {
+    let mp4 = path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        ["m4a", "mp4", "m4v", "mov", "aac"]
+            .iter()
+            .any(|x| e.eq_ignore_ascii_case(x))
+    });
+    if !mp4 {
+        return header;
+    }
+    match File::open(path)
+        .ok()
+        .and_then(|mut f| mp4_fragments(&mut f))
+    {
+        Some((timescale, units)) => match (timescale, units) {
+            (Some(ts), u) if ts > 0 && u > 0 => {
+                Some((u as u128 * sample_rate as u128 / ts as u128) as usize)
+            }
+            _ => None,
+        },
+        None => header,
+    }
+}
+
+/// For a fragmented MP4 (a top-level `moof`): the `sidx` timescale and the
+/// summed durations of its media segments. None if it isn't fragmented or
+/// can't be read.
+fn mp4_fragments(r: &mut (impl std::io::Read + std::io::Seek)) -> Option<(Option<u32>, u64)> {
+    use std::io::SeekFrom;
+    let end = r.seek(SeekFrom::End(0)).ok()?;
+    let mut at = 0u64;
+    let (mut fragmented, mut timescale, mut units) = (false, None, 0u64);
+    while at + 8 <= end {
+        r.seek(SeekFrom::Start(at)).ok()?;
+        let mut head = [0u8; 16];
+        r.read_exact(&mut head[..8]).ok()?;
+        let mut size = u32::from_be_bytes(head[..4].try_into().ok()?) as u64;
+        let kind = [head[4], head[5], head[6], head[7]];
+        if size == 1 {
+            r.read_exact(&mut head[8..]).ok()?;
+            size = u64::from_be_bytes(head[8..].try_into().ok()?);
+        } else if size == 0 {
+            size = end - at;
+        }
+        if size < 8 {
+            return None;
+        }
+        match &kind {
+            b"moof" => fragmented = true,
+            b"sidx" => {
+                let mut body = vec![0u8; (size.min(1 << 20) - 8) as usize];
+                r.read_exact(&mut body).ok()?;
+                let be32 = |i: usize| -> Option<u32> {
+                    Some(u32::from_be_bytes(body.get(i..i + 4)?.try_into().ok()?))
+                };
+                // version/flags, reference_ID, timescale, then the earliest
+                // time and first offset (32- or 64-bit), reserved, count.
+                timescale = Some(be32(8)?);
+                let refs = if body[0] == 0 { 20 } else { 28 };
+                let count = u16::from_be_bytes(body.get(refs + 2..refs + 4)?.try_into().ok()?);
+                for n in 0..count as usize {
+                    let entry = refs + 4 + n * 12;
+                    // Top bit set: a reference to another sidx, not media.
+                    if be32(entry)? >> 31 == 0 {
+                        units += be32(entry + 4)? as u64;
+                    }
+                }
+            }
+            _ => {}
+        }
+        at += size;
+    }
+    fragmented.then_some((timescale, units))
 }
 
 fn open_source(source: Box<dyn MediaSource>, extension: Option<&str>) -> Result<Opened, String> {
@@ -467,7 +548,9 @@ pub fn read_tags(path: &Path) -> Option<tuneox_core::TrackInfo> {
     let track = format.default_track(TrackType::Audio)?;
     let audio = track.codec_params.as_ref().and_then(|p| p.audio()).cloned();
     let sample_rate = audio.as_ref().and_then(|a| a.sample_rate);
-    let duration_secs = match (track.num_frames, sample_rate) {
+    let frames =
+        sample_rate.and_then(|rate| track_frames(path, track.num_frames.map(|n| n as usize), rate));
+    let duration_secs = match (frames, sample_rate) {
         (Some(frames), Some(rate)) if rate > 0 => Some(frames as f64 / rate as f64),
         _ => None,
     };
@@ -718,5 +801,65 @@ mod middle_tests {
         );
         let read = read.load(Ordering::Relaxed);
         assert!(read < size / 4, "read {read} of {size} bytes");
+    }
+}
+
+#[cfg(test)]
+mod fragment_tests {
+    use super::mp4_fragments;
+    use std::io::Cursor;
+
+    /// A box: size, kind, body.
+    fn mp4_box(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut out = ((body.len() + 8) as u32).to_be_bytes().to_vec();
+        out.extend_from_slice(kind);
+        out.extend_from_slice(body);
+        out
+    }
+
+    /// A version-0 `sidx`: timescale 44100, references `(sidx?, duration)`.
+    fn sidx(refs: &[(bool, u32)]) -> Vec<u8> {
+        let mut body = vec![0u8; 4]; // version 0, flags
+        body.extend(1u32.to_be_bytes()); // reference_ID
+        body.extend(44_100u32.to_be_bytes());
+        body.extend([0u8; 8]); // earliest time, first offset
+        body.extend(0u16.to_be_bytes());
+        body.extend((refs.len() as u16).to_be_bytes());
+        for &(to_sidx, duration) in refs {
+            body.extend((((to_sidx as u32) << 31) | 1000).to_be_bytes());
+            body.extend(duration.to_be_bytes());
+            body.extend(0x9000_0000u32.to_be_bytes());
+        }
+        mp4_box(b"sidx", &body)
+    }
+
+    #[test]
+    fn a_fragmented_mp4_is_as_long_as_its_segment_indexes() {
+        let mut file = mp4_box(b"ftyp", b"M4A \0\0\0\0");
+        file.extend(mp4_box(b"moov", &[0; 32]));
+        // Ten-second segments, as the truncated downloads had; one index
+        // also points at another index, which isn't media.
+        for refs in [
+            &[(false, 441_000)][..],
+            &[(false, 441_000), (true, 99)],
+            &[(false, 220_500)],
+        ] {
+            file.extend(sidx(refs));
+            file.extend(mp4_box(b"moof", &[0; 16]));
+            file.extend(mp4_box(b"mdat", &[0; 64]));
+        }
+        assert_eq!(
+            mp4_fragments(&mut Cursor::new(&file)),
+            Some((Some(44_100), 2 * 441_000 + 220_500))
+        );
+
+        // Not fragmented: the header's length stands.
+        let plain = [
+            mp4_box(b"ftyp", b"M4A \0\0\0\0"),
+            mp4_box(b"moov", &[0; 32]),
+            mp4_box(b"mdat", &[0; 64]),
+        ]
+        .concat();
+        assert_eq!(mp4_fragments(&mut Cursor::new(&plain)), None);
     }
 }

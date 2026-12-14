@@ -3560,6 +3560,41 @@ fn auto_cue_first_sound_parks_where_the_level_is_crossed() {
     assert_eq!(deck(true).1, None, "a deck moved meanwhile stays put");
 }
 
+/// A fragmented MP4 (10 s `moof` segments, as some downloads are) loads
+/// whole: symphonia gives the first segment's length as the track's, which
+/// used to cut the deck off 30 s after it. The fixture is a 50 s sine made
+/// with `ffmpeg -f lavfi -i sine=frequency=440:sample_rate=8000:duration=50
+/// -ac 1 -c:a aac -b:a 8k -movflags +frag_keyframe+empty_moov+default_base_moof+dash
+/// -frag_duration 10000000`.
+#[test]
+fn a_fragmented_m4a_loads_its_full_length() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/fragmented.m4a");
+    assert!((crate::read_tags(&path).unwrap().duration_secs.unwrap() - 50.0).abs() < 0.5);
+    let engine = Engine::offline(RATE);
+    engine
+        .load(
+            1,
+            LoadRequest {
+                track_id: None,
+                source: Source::File(path),
+                beat_grid: None,
+                cues: vec![],
+                bpm: None,
+                duration_secs: None,
+                auto_gain_db: None,
+            },
+        )
+        .unwrap();
+    let state = engine
+        .wait_until_loaded(1, Duration::from_secs(10))
+        .unwrap();
+    assert!(
+        (state.duration_us as f64 / 1e6 - 50.0).abs() < 0.5,
+        "loaded {} s of 50",
+        state.duration_us as f64 / 1e6
+    );
+}
+
 /// D11: every file in `TUNEOX_CODEC_CORPUS` (a folder holding `source.wav`
 /// and encodings of it) decodes; prints each one's length and offset against
 /// the source (positive: the audio comes later). Skipped without it.
