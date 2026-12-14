@@ -345,8 +345,18 @@ pub(crate) fn generate_cues(
         crate::vocals::GetVocalRegionsInput { track_id: id },
     )?;
     let bar_us = 4 * (beat_us(beats.len() - 1) - beat_us(0)) / (beats.len() as i64 - 1);
-    let mut last_end: Option<i64> = None;
+    // Pieces split by less than a bar (a breath) are one line.
+    let mut sung: Vec<crate::vocals::VocalRegion> = Vec::new();
     for r in &vocals.regions {
+        match sung.last_mut() {
+            Some(last) if r.start_us - last.end_us < bar_us => {
+                last.end_us = last.end_us.max(r.end_us)
+            }
+            _ => sung.push(*r),
+        }
+    }
+    let mut last_end: Option<i64> = None;
+    for r in &sung {
         // Short bits (ad-libs, a shout) neither count nor hide the
         // next entrance; a line back within 4 bars isn't a new one.
         if r.end_us - r.start_us < 2 * bar_us {

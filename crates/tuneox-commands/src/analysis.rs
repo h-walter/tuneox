@@ -656,10 +656,12 @@ mod tests {
         );
         let engine = tuneox_audio::Engine::offline(48_000);
         let mut ctx = ctx.with_engine(engine.clone());
-        // Vocals from 8.9 s (nearest bar: 8 s), back after a short gap
+        // Vocals from 8.9 s (nearest 2-bar line: 8 s; split at a breath, its
+        // first piece under 2 bars), back after a short gap
         // (not a new entrance), a blip (too short), and from 47.5 s (on the
         // drop at 48 s).
-        let vocals = r#"[{"start_us":8900000,"end_us":14000000},
+        let vocals = r#"[{"start_us":8900000,"end_us":10000000},
+            {"start_us":10500000,"end_us":14000000},
             {"start_us":15000000,"end_us":20000000},
             {"start_us":40000000,"end_us":41000000},
             {"start_us":47500000,"end_us":60000000}]"#;
