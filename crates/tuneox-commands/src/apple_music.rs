@@ -41,6 +41,9 @@ pub struct ImportAppleMusicInput {
 pub struct ImportAppleMusicOutput {
     /// Songs new to the collection.
     pub added: usize,
+    /// Audio files copied into ~/Music/TuneOx/Collection; the songs in
+    /// Music's folder are left as they are.
+    pub copied_into_tuneox: u64,
     /// Songs already in it.
     pub already_in_library: u64,
     /// Songs whose file isn't on this Mac (in the cloud only, or moved).
@@ -72,7 +75,7 @@ pub struct ImportAppleMusic;
 
 impl Command for ImportAppleMusic {
     const NAME: &'static str = "import_apple_music";
-    const DESCRIPTION: &'static str = "Imports the Apple Music (iTunes) library from the XML Music exports (File > Library > Export Library…; by default the one Music shares in ~/Music): songs whose files are on this Mac join the collection where they are (not copied), with tags read from the files, and the playlists and folders are rebuilt in a top-level \"Apple Music\" folder (replaced on re-import). Music's own lists (Library, Music, Downloaded…) are skipped; smart playlists come in as their current songs.";
+    const DESCRIPTION: &'static str = "Imports the Apple Music (iTunes) library from the XML Music exports (File > Library > Export Library…; by default the one Music shares in ~/Music): songs whose files are on this Mac join the collection, copied into ~/Music/TuneOx/Collection (Music's files are left as they are), with tags read from the files, and the playlists and folders are rebuilt in a top-level \"Apple Music\" folder (replaced on re-import). Music's own lists (Library, Music, Downloaded…) are skipped; smart playlists come in as their current songs.";
     const EFFECT: Effect = Effect::Edit;
     type Input = ImportAppleMusicInput;
     type Output = ImportAppleMusicOutput;
@@ -111,18 +114,31 @@ impl Command for ImportAppleMusic {
         }
         let mut list: Vec<PathBuf> = files.values().cloned().collect();
         list.sort();
-        let copies = ctx.music_folder.take();
-        let added = crate::add_files::add(ctx, list);
-        ctx.music_folder = copies;
-        let added = added?;
+        // Added as add_files does: copied into the TuneOx folder. Songs
+        // added before this copied are copied now too.
+        let added = crate::add_files::add(ctx, list)?;
+        let (leftovers, _) = crate::add_files::copy_outside_tracks_in(ctx)?;
+        let copied_into_tuneox = if ctx.music_folder.is_some() {
+            added.added.len() as u64 + leftovers
+        } else {
+            0
+        };
         let mut library_of: HashMap<i64, TrackId> = HashMap::new();
+        // Read-only: the copies are found by the file they were copied from.
+        let import = ctx.library.import("files", "local")?;
         for (id, file) in &files {
-            if let Some(track) = ctx.library.track_by_path(&file.to_string_lossy())? {
+            let text = file.to_string_lossy();
+            let track = match import.track_at(&text)? {
+                Some(track) => Some(track),
+                None => import.track_for_source(&text)?.map(|(track, _)| track),
+            };
+            if let Some(track) = track {
                 library_of.insert(*id, track);
             }
         }
-
+        drop(import);
         let mut out = ImportAppleMusicOutput {
+            copied_into_tuneox,
             added: added.added.len(),
             already_in_library: added.already_in_library,
             not_on_this_mac,
@@ -250,7 +266,9 @@ mod tests {
             (out["playlists"].as_u64(), out["folders"].as_u64()),
             (Some(1), Some(1))
         );
-        assert!(!tmp.path().join("TuneOx").exists(), "not copied");
+        assert_eq!(out["copied_into_tuneox"], 2, "{out}");
+        assert!(media.join("b.wav").is_file(), "Music's files stay");
+        let copies = tmp.path().join("TuneOx").join("Collection");
         let all = ctx.library.playlists().unwrap();
         let names: Vec<_> = all.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(names, ["Apple Music", "Sets", "Friday"]);
@@ -261,7 +279,7 @@ mod tests {
             .collect();
         assert_eq!(
             paths,
-            [media.join("b.wav"), media.join("a song.wav")].map(|p| p.display().to_string())
+            [copies.join("b.wav"), copies.join("a song.wav")].map(|p| p.display().to_string())
         );
 
         // Again: nothing new, the folder replaced.
@@ -273,6 +291,13 @@ mod tests {
             ),
             (Some(0), Some(2))
         );
-        assert_eq!(ctx.library.playlists().unwrap().len(), 3);
+        assert_eq!(again["copied_into_tuneox"], 0, "{again}");
+        let all = ctx.library.playlists().unwrap();
+        assert_eq!(all.len(), 3);
+        assert_eq!(
+            ctx.library.playlist_tracks(all[2].id).unwrap().len(),
+            2,
+            "songs found again by their original files"
+        );
     }
 }

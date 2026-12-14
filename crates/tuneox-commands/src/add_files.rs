@@ -323,6 +323,17 @@ impl Command for ConsolidateTracks {
     }
 }
 
+/// Copies every collection track whose file lives outside the TuneOx folder
+/// into it, as consolidate_tracks does. Importers call it so the collection
+/// never depends on files somewhere else. Returns (copied, couldn't copy).
+pub(crate) fn copy_outside_tracks_in(ctx: &mut Context) -> Result<(u64, u64)> {
+    if ctx.music_folder.is_none() {
+        return Ok((0, 0));
+    }
+    let out = ConsolidateTracks::run(ctx, ConsolidateTracksInput { ids: None })?;
+    Ok((out.copied.len() as u64, out.failed_count))
+}
+
 pub struct ReplaceTrackFile;
 
 #[derive(Debug, Deserialize, JsonSchema)]

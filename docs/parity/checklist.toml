@@ -264,8 +264,8 @@ rekordbox = "File > Import > Track/Folder; drag from Finder"
 priority = "P1"
 commands = ["add_files", "add_folder", "consolidate_tracks", "replace_track_file"]
 ui = ["add_files", "consolidate_tracks", "replace_track_file"]
-tests = ["a_track_gets_a_better_file_and_keeps_its_cues_tags_and_playlists"]
-notes = "Replace file… (track menu, one track) swaps in a better copy of the audio and keeps tags, cues, grid and playlists; the quality check runs again."
+tests = ["a_track_gets_a_better_file_and_keeps_its_cues_tags_and_playlists", "xml_import_copies_files_into_the_tuneox_folder"]
+notes = "Replace file… (track menu, one track) swaps in a better copy of the audio and keeps tags, cues, grid and playlists; the quality check runs again. Every way into the collection now copies the file into ~/Music/TuneOx/Collection: rekordbox, rekordbox XML and Apple Music imports copy too (originals left in place), so moving or deleting the source folders loses nothing."
 
 [[item]]
 id = "L03"
