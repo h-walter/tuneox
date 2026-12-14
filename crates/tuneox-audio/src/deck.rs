@@ -339,7 +339,20 @@ pub(crate) struct Deck {
     fade_in: u32,
     tail: Option<Tail>,
     last_step: f64,
+    /// Auto Cue's first sound, while the decoder hasn't reached it yet.
+    find_sound: Option<FindSound>,
 }
+
+/// Looking for the first frame at or above `level` (linear), from frame `from`.
+#[derive(Clone, Copy)]
+struct FindSound {
+    level: f32,
+    from: usize,
+}
+
+/// Frames [`Deck::find_first_sound`] scans per call: one second at 48 kHz,
+/// well under a millisecond on the audio thread.
+const FIND_SOUND_FRAMES: usize = 48_000;
 
 impl Default for Deck {
     fn default() -> Self {
@@ -388,6 +401,7 @@ impl Default for Deck {
             fade_in: 0,
             tail: None,
             last_step: 0.0,
+            find_sound: None,
         }
     }
 }
@@ -466,6 +480,7 @@ impl Deck {
         self.tail = None;
         self.audible = false;
         self.fade_in = 0;
+        self.find_sound = None;
         self.jumps = self.jumps.wrapping_add(1);
         old
     }
@@ -581,13 +596,20 @@ impl Deck {
 
     /// After [`Self::load`]: park where `auto_cue` says, and with
     /// `hot_cue_auto_load` off keep the hot cues off the pads until pressed.
-    pub fn after_load(&mut self, auto_cue: crate::AutoCue, hot_cue_auto_load: bool) {
+    pub fn after_load(&mut self, auto_cue: crate::AutoCue, level_db: f64, hot_cue_auto_load: bool) {
         if !hot_cue_auto_load {
             self.stashed = std::mem::replace(&mut self.hot_cues, [None; HOT_CUES]);
         }
         let first_beat = self.grid.as_ref().map(|g| g.time_at(0.0).max(0.0));
         match auto_cue {
             crate::AutoCue::Off => {}
+            crate::AutoCue::FirstSound => {
+                self.find_sound = Some(FindSound {
+                    level: 10f32.powf(level_db as f32 / 20.0),
+                    from: 0,
+                });
+                self.find_first_sound();
+            }
             crate::AutoCue::MemoryCue if self.memory_cue_count() > 0 => {
                 self.memory_cue_call(MemoryTarget::Index(0))
             }
@@ -597,6 +619,37 @@ impl Deck {
                     self.jump_to(t);
                 }
             }
+        }
+    }
+
+    /// Auto Cue's first sound: scans what's decoded so far, a bounded slice
+    /// per call, and parks there once found. Gives up, staying at 0:00, if
+    /// the deck has been moved or cued meanwhile or the track is silent.
+    fn find_first_sound(&mut self) {
+        let Some(mut find) = self.find_sound.take() else {
+            return;
+        };
+        if self.moving() || self.pos != 0.0 || self.cue.is_some() {
+            return;
+        }
+        let Some(pcm) = self.pcm.as_deref().filter(|p| p.error().is_none()) else {
+            return;
+        };
+        let done = pcm.is_done();
+        let readable = pcm.decoded_frames();
+        let end = readable.min(find.from + FIND_SOUND_FRAMES);
+        let found = (find.from..end)
+            .find(|&i| {
+                let (l, r) = pcm.frame(i as i64, readable);
+                l.abs().max(r.abs()) >= find.level
+            })
+            .map(|i| i as f64 / pcm.sample_rate() as f64);
+        if let Some(t) = found {
+            self.set_cue(t);
+            self.jump_to(t);
+        } else if end < readable || !done {
+            find.from = end;
+            self.find_sound = Some(find);
         }
     }
 
@@ -1238,6 +1291,7 @@ impl Deck {
     pub fn render(&mut self, left: &mut [f32], right: &mut [f32], device_rate: f64) -> bool {
         left.fill(0.0);
         right.fill(0.0);
+        self.find_first_sound();
         // Moved out and back rather than cloned: cloning an `Arc` here could
         // make the audio thread the one that frees it.
         let Some(pcm) = self.pcm.take() else {
