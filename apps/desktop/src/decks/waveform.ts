@@ -277,7 +277,33 @@ export const RGB_BLEND_COLUMNS = 1.5; // Gaussian sigma, in columns (10 ms)
 export const RGB_TOP_SHADE = 0.6; // brightness at the top of a bar
 
 /**
- * One RGB detail pixel column. Height is the tallest record it covers;
+ * How fast an RGB bar falls after a peak, per column (1/150 s): rekordbox's
+ * deck view builds its waveform from the audio with an instant attack and a
+ * slow release (research/rekordbox-decks.md §4.4, "Smoothing"), so each kick
+ * draws as a wedge. The stored CDJ heights drop to nothing within ~70 ms,
+ * which drew spikes with black gaps between them.
+ */
+export const RGB_RELEASE = 0.95; // tuned to a rekordbox screenshot: ~0.3 s to fade to a quarter
+
+const heldCache = new WeakMap<Waveform, Float32Array>();
+
+/** The RGB heights (0–255) after rekordbox-style peak hold with release. */
+export function heldHeights(wf: Waveform): Float32Array {
+  let held = heldCache.get(wf);
+  if (!held) {
+    held = new Float32Array(wf.columns);
+    let v = 0;
+    for (let c = 0; c < wf.columns; c++) {
+      v = Math.max(wf.data[c * wf.bytesPerColumn + 3], v * RGB_RELEASE);
+      held[c] = v;
+    }
+    heldCache.set(wf, held);
+  }
+  return held;
+}
+
+/**
+ * One RGB detail pixel column. Height is the tallest held height it covers;
  * colour is a Gaussian-weighted mean of the records around `centre`.
  */
 export function paintRgbColumn(
@@ -291,9 +317,10 @@ export function paintRgbColumn(
 ): void {
   const d = wf.data;
   const n = wf.bytesPerColumn;
+  const held = heldHeights(wf);
   let top = 0;
-  for (let c = c0; c < c1; c++) if (d[c * n + 3] > top) top = d[c * n + 3];
-  if (top === 0) return;
+  for (let c = c0; c < c1; c++) if (held[c] > top) top = held[c];
+  if (top < 0.5) return;
   const sigma = Math.max(RGB_BLEND_COLUMNS, cpp / 2);
   const reach = Math.ceil(3 * sigma);
   const mid = Math.floor(centre);
