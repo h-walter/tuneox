@@ -88,6 +88,10 @@ pub struct ExportUsbInput {
     /// Omit for every playlist.
     #[serde(default)]
     pub playlist_ids: Option<Vec<PlaylistId>>,
+    /// Also put the whole collection on the stick, as an "All tracks"
+    /// playlist at the top (tracks in no playlist included).
+    #[serde(default)]
+    pub all_tracks: bool,
     /// Replace a library on the stick that TuneOx didn't write (e.g. one from
     /// rekordbox). It's moved to `PIONEER/TuneOx/backup-<time>/` first.
     #[serde(default)]
@@ -219,6 +223,8 @@ fn keep_stick_playlists(
 /// What players and rekordbox allow on a stick.
 const MAX_PLAYLIST_TRACKS: usize = 10_000;
 const MAX_LISTS: usize = 1_000;
+/// `ExportUsbInput::all_tracks`'s playlist, in place of a library ID.
+const ALL_TRACKS: PlaylistId = -1;
 /// Room kept free for the databases, analysis files and artwork.
 const SPACE_MARGIN: u64 = 32 << 20;
 
@@ -367,9 +373,31 @@ impl Command for ExportUsb {
             ));
             selected.truncate(MAX_LISTS);
         }
+        // The collection as a playlist; its ID is no library playlist's.
+        let all_list = Playlist {
+            id: ALL_TRACKS,
+            parent_id: None,
+            name: "All tracks".into(),
+            kind: PlaylistKind::Playlist,
+            position: 0,
+            track_count: 0,
+            color: None,
+        };
+        if input.all_tracks {
+            selected.insert(0, &all_list);
+            selected.truncate(MAX_LISTS);
+        }
         let mut playlist_tracks = HashMap::new();
         for p in selected.iter().filter(|p| p.kind != PlaylistKind::Folder) {
-            let mut ids = ctx.library.playlist_tracks(p.id)?;
+            let mut ids = if p.id == ALL_TRACKS {
+                ctx.library
+                    .tracks(0, u32::MAX)?
+                    .into_iter()
+                    .map(|t| t.id)
+                    .collect()
+            } else {
+                ctx.library.playlist_tracks(p.id)?
+            };
             if ids.len() > MAX_PLAYLIST_TRACKS {
                 out.warnings.push(format!(
                     "\"{}\" has {} tracks; a stick's playlist holds {MAX_PLAYLIST_TRACKS}, so the rest were left off.",
@@ -626,6 +654,7 @@ impl Command for ExportUsb {
             sync: Some(stick_manifest::Selection {
                 library: library_id(ctx),
                 playlist_ids: input.playlist_ids.clone(),
+                all_tracks: input.all_tracks,
                 newer_players: newer,
             }),
         };
@@ -1106,7 +1135,7 @@ impl Command for SyncUsbSticks {
                     .filter(|id| all.iter().any(|p| p.id == *id))
                     .collect::<Vec<_>>()
             });
-            if playlist_ids.as_ref().is_some_and(|ids| ids.is_empty()) {
+            if !selection.all_tracks && playlist_ids.as_ref().is_some_and(|ids| ids.is_empty()) {
                 sticks.push(SyncedStick {
                     path,
                     export: None,
@@ -1121,6 +1150,7 @@ impl Command for SyncUsbSticks {
                 ExportUsbInput {
                     path: path.clone(),
                     playlist_ids,
+                    all_tracks: selection.all_tracks,
                     replace_existing: false,
                     newer_players: Some(selection.newer_players && onelibrary_writable()),
                     dry_run: false,
@@ -1175,6 +1205,41 @@ pub(crate) mod tests {
 
     /// A library with two playlists in a folder, sharing one track; one
     /// track has rekordbox analysis files, one audio file is missing.
+    #[test]
+    fn all_tracks_puts_the_whole_collection_on_the_stick() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (music, stick) = (tmp.path().join("music"), tmp.path().join("STICK"));
+        std::fs::create_dir_all(&music).unwrap();
+        std::fs::create_dir_all(&stick).unwrap();
+        let mut ctx = setup(&music);
+        let collection = ctx.library.tracks(0, u32::MAX).unwrap().len();
+        // No playlists chosen: only the collection goes.
+        let out = ExportUsb::run(
+            &mut ctx,
+            ExportUsbInput {
+                path: stick.display().to_string(),
+                playlist_ids: Some(vec![]),
+                all_tracks: true,
+                replace_existing: false,
+                newer_players: Some(false),
+                dry_run: false,
+            },
+        )
+        .unwrap();
+        let lib = pdb::read(stick.join("PIONEER/rekordbox/export.pdb")).unwrap();
+        assert_eq!(out.playlists, 1);
+        assert_eq!(lib.playlists[0].name, "All tracks");
+        assert_eq!(lib.playlists[0].parent_id, 0);
+        let on_stick = lib.tracks.len();
+        assert!(
+            on_stick >= 2 && on_stick <= collection,
+            "{on_stick} of {collection}"
+        );
+        assert_eq!(lib.playlists[0].track_ids.len(), on_stick);
+        let sync = stick_manifest::read(&stick).unwrap().sync.unwrap();
+        assert!(sync.all_tracks);
+    }
+
     pub(crate) fn setup(music: &Path) -> Context {
         let mut lib = Library::open_in_memory().unwrap();
         let anlz = music.join("anlz");
@@ -1286,6 +1351,7 @@ pub(crate) mod tests {
                 ExportUsbInput {
                     path: stick.display().to_string(),
                     playlist_ids: None,
+                    all_tracks: false,
                     replace_existing: false,
                     newer_players: None,
                     dry_run: false,
@@ -1497,6 +1563,7 @@ pub(crate) mod tests {
             ExportUsbInput {
                 path: stick.display().to_string(),
                 playlist_ids: None,
+                all_tracks: false,
                 replace_existing: false,
                 newer_players: Some(false),
                 dry_run: false,
@@ -1584,6 +1651,7 @@ pub(crate) mod tests {
                 ExportUsbInput {
                     path: stick.display().to_string(),
                     playlist_ids: only,
+                    all_tracks: false,
                     replace_existing: false,
                     newer_players: Some(false),
                     dry_run: false,
@@ -1658,6 +1726,7 @@ pub(crate) mod tests {
         let input = |dry_run| ExportUsbInput {
             path: stick.display().to_string(),
             playlist_ids: None,
+            all_tracks: false,
             replace_existing: false,
             newer_players: None,
             dry_run,
@@ -1706,6 +1775,7 @@ pub(crate) mod tests {
         let input = |replace| ExportUsbInput {
             path: stick.display().to_string(),
             playlist_ids: None,
+            all_tracks: false,
             replace_existing: replace,
             newer_players: None,
             dry_run: false,
@@ -1778,6 +1848,7 @@ pub(crate) mod tests {
             ExportUsbInput {
                 path: stick.display().to_string(),
                 playlist_ids: Some(vec![saturday.id]),
+                all_tracks: false,
                 replace_existing: false,
                 newer_players: None,
                 dry_run: false,
@@ -1995,6 +2066,7 @@ pub(crate) mod tests {
             ExportUsbInput {
                 path: stick.display().to_string(),
                 playlist_ids: None,
+                all_tracks: false,
                 replace_existing: false,
                 newer_players: None,
                 dry_run,

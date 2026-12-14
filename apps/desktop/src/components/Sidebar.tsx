@@ -85,6 +85,8 @@ interface Props {
   onSmart: (target: { parent: number | null } | { playlist: Playlist }) => void;
   /** Import an .m3u/.m3u8 into a folder (or the top level), or export a playlist to a file. */
   onPlaylistFile: (action: { importInto: number | null } | { export: Playlist }) => void;
+  /** Open Export to USB with the whole collection ticked. */
+  onExportAllTracks: () => void;
 }
 
 const DRAG_THRESHOLD_PX = 5;
@@ -139,6 +141,7 @@ export function Sidebar({
   footer,
   onSmart,
   onPlaylistFile,
+  onExportAllTracks,
 }: Props) {
   const children = useMemo(() => {
     const map = new Map<number | null, Playlist[]>();
@@ -167,6 +170,7 @@ export function Sidebar({
     if (s) setSource(s);
   }, [view]);
   /** The "+ New" menu or a device's right-click menu. */
+  const [collectionMenu, setCollectionMenu] = useState<{ x: number; y: number } | null>(null);
   const [newMenu, setNewMenu] = useState<{ x: number; y: number; parent: number | null } | null>(null);
   const [deviceMenu, setDeviceMenu] = useState<{
     x: number;
@@ -487,6 +491,10 @@ export function Sidebar({
             <button
               className={`tree-item collection${view.kind === "collection" ? " selected" : ""}`}
               onClick={() => onSelect({ kind: "collection" })}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                setCollectionMenu({ x: e.clientX, y: e.clientY });
+              }}
             >
               <span className="tree-icon" aria-hidden>
                 ◉
@@ -630,6 +638,18 @@ export function Sidebar({
       </div>
       {menu && (
         <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.playlist)} onClose={() => setMenu(null)} />
+      )}
+      {collectionMenu && (
+        <ContextMenu
+          x={collectionMenu.x}
+          y={collectionMenu.y}
+          onClose={() => setCollectionMenu(null)}
+          items={[
+            devices.length
+              ? { label: "Export to USB…", onSelect: onExportAllTracks }
+              : { label: "Export to USB: plug in a stick first", disabled: true, onSelect: () => {} },
+          ]}
+        />
       )}
       {newMenu && (
         <ContextMenu

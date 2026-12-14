@@ -14,17 +14,23 @@ export function ExportDialog({
   devices,
   playlists,
   initialPath,
+  allTracks: initialAllTracks = false,
+  trackCount,
   onClose,
   onDone,
 }: {
   devices: Device[];
   playlists: Playlist[];
   initialPath: string | null;
+  /** Start with the whole collection ticked (All tracks' right-click). */
+  allTracks?: boolean;
+  trackCount: number;
   onClose: () => void;
   onDone: (path: string, report: ExportReport) => void;
 }) {
   const [path, setPath] = useState(initialPath ?? devices[0]?.path ?? "");
   const [chosen, setChosen] = useState<Set<number>>(() => new Set(playlists.map((p) => p.id)));
+  const [allTracks, setAllTracks] = useState(initialAllTracks);
   const [replace, setReplace] = useState(false);
   const canNewer = devices[0]?.onelibrary_writable ?? false;
   const [newer, setNewer] = useState(canNewer);
@@ -65,7 +71,7 @@ export function ExportDialog({
     setError(null);
     try {
       const ids = all ? null : [...chosen];
-      const done = await api.exportUsb(path, ids, replace, newer && canNewer);
+      const done = await api.exportUsb(path, ids, replace, newer && canNewer, allTracks);
       setReport(done);
       onDone(path, done);
     } catch (e) {
@@ -173,6 +179,12 @@ export function ExportDialog({
                 </button>
               </legend>
               <div className="dialog-list">
+                <label className="dialog-check" title="Your whole collection, as an All tracks playlist on the stick">
+                  <input type="checkbox" checked={allTracks} onChange={(e) => setAllTracks(e.target.checked)} />
+                  <span>
+                    All tracks <span className="muted">{trackCount.toLocaleString()}</span>
+                  </span>
+                </label>
                 {playlists.length === 0 && <p className="muted">No playlists yet.</p>}
                 {playlists.map((p) => (
                   <label key={p.id} className="dialog-check" style={{ paddingLeft: 12 * (depth.get(p.id) ?? 0) }}>
@@ -206,7 +218,7 @@ export function ExportDialog({
               <button
                 className="primary"
                 onClick={run}
-                disabled={running !== null || !path || chosen.size === 0 || (foreign && !replace)}
+                disabled={running !== null || !path || (chosen.size === 0 && !allTracks) || (foreign && !replace)}
               >
                 {running ? (running === "starting" ? "Starting…" : `${capitalize(running.stage)}…`) : "Export"}
               </button>
