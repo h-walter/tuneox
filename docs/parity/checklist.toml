@@ -253,7 +253,8 @@ priority = "P1"
 commands = ["library_summary", "list_playlists", "get_playlist", "list_tracks", "get_track"]
 ui = ["list_playlists", "list_tracks"]
 tests = ["pages_through_tracks_and_finds_playlists"]
-manual = ["Scroll a 10k and a 100k collection at 60 fps"]
+notes = "Cmd/Ctrl+A in the track table (after clicking a track) selects every track in the list, playlist or collection."
+manual = ["Scroll a 10k and a 100k collection at 60 fps", "Click a track in a playlist, press Cmd+A: every track in the playlist is selected"]
 
 [[item]]
 id = "L02"
@@ -857,8 +858,8 @@ priority = "P2"
 commands = ["suggest_cues"]
 ui = ["Suggest cues"]
 tests = ["suggests_cues_where_the_bass_comes_and_goes_or_from_phrases"]
-notes = "suggest_cues {track_id, apply} suggests memory cues: at each change of phrase when the track has phrases (rekordbox's or set_phrases), otherwise Start on the first downbeat and Drop/Break where the bass (RMS below 150 Hz) rises or falls 6 dB between 8-bar spans of the beat grid. apply saves them as memory cues named after the suggestion, skipping places within 0.1 s of a cue, up to 10. Track menu: Suggest cues. On a real library copy: phrase-based cues matched rekordbox's phrases; bass-based ones on 6 local techno/house tracks landed on the audible drops and breakdowns. Not yet: a learned model (vocals, builds), hot cue suggestions."
-manual = ["Right-click a track without cues › Suggest cues: memory cues appear on the overview at the intro, drops and breakdowns"]
+notes = "suggest_cues {track_id, apply} suggests memory cues: at each change of phrase when the track has phrases (rekordbox's or set_phrases), otherwise Start on the first downbeat and Drop/Break where the bass (RMS below 150 Hz) rises or falls 6 dB between 8-bar spans of the beat grid. apply saves them as memory cues named after the suggestion, skipping places within 0.1 s of a cue, up to 10. Track menu: Suggest cues. On a real library copy: phrase-based cues matched rekordbox's phrases; bass-based ones on 6 local techno/house tracks landed on the audible drops and breakdowns. Not yet: a learned model (vocals, builds), hot cue suggestions. 2026-12-14: suggestions now go on the free hot cue pads A–H first (all-in-ones and CDJs show those; memory cues only appear under MEMORY), then as memory cues (up to 10). With more suggestions than free pads, the pads go to the first cue, then drops, choruses and vocal entrances, kept in time order. Suggestions include where vocals come in (get_vocal_regions: rekordbox's analysis or TuneOx's): a Vocal cue on the nearest bar, or '… + Vocal' on a phrase or drop cue within a bar; vocal bits under 2 bars are ignored and a line back within 4 bars isn't a new entrance. Checked on 3 of the user's vocal tracks: suggested, exported to a scratch stick, read back as named hot cues A–H plus memory cues."
+manual = ["Right-click a track without cues › Suggest cues: hot cues A–H appear at the intro, drops, breakdowns and where the vocals come in, and show on a player's pads after export"]
 
 [[item]]
 id = "C09"
