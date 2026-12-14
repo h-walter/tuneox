@@ -139,10 +139,11 @@ impl Command for SuggestTracks {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct SuggestCuesInput {
+pub struct GenerateCuesInput {
     pub track_id: TrackId,
-    /// Save the suggestions as memory cues (named after them), skipping
-    /// places that already have a cue, up to 10 memory cues.
+    /// Save the suggestions, named after them, on the free hot cue pads
+    /// A–H (what every player shows), then as memory cues (up to 10),
+    /// skipping places that already have a cue.
     #[serde(default)]
     pub apply: bool,
 }
@@ -150,129 +151,203 @@ pub struct SuggestCuesInput {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct CueSuggestion {
     pub start_us: i64,
-    /// "Intro", "Chorus" … from phrases; "Start", "Drop", "Break" from the bass.
+    /// "Intro", "Chorus" … from phrases; "Start", "Drop", "Break" from the
+    /// bass; "Vocal" (or "… + Vocal") where the vocals come in.
     pub label: String,
     pub why: String,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
-pub struct SuggestCuesOutput {
+pub struct GenerateCuesOutput {
     pub track_id: TrackId,
     /// "phrases" (the track's phrase analysis) or "bass" (where the bass
     /// comes and goes, every 8 bars).
     pub from: String,
     pub suggestions: Vec<CueSuggestion>,
-    /// Memory cues saved with `apply`.
+    /// Cues saved with `apply`, hot and memory.
     pub added: usize,
 }
 
-pub struct SuggestCues;
+pub struct GenerateCues;
 
 /// A cue this close to another is the same cue.
 const SAME_US: i64 = 100_000;
 const MEMORY_CUES: usize = 10;
+/// Hot cue pads A–H: the ones every player shows.
+const HOT_CUES: u8 = 8;
 
-impl Command for SuggestCues {
-    const NAME: &'static str = "suggest_cues";
-    const DESCRIPTION: &'static str = "Suggests memory cues for a track, rule-based and local: at each change of phrase (from rekordbox's phrase analysis or set_phrases), or without phrases, where the bass comes in or drops out on 8-bar boundaries of the beat grid (Start, Drop, Break). Needs a beat grid. `apply` saves them as memory cues named after the suggestion, leaving existing cues alone.";
+impl Command for GenerateCues {
+    const NAME: &'static str = "generate_cues";
+    const DESCRIPTION: &'static str = "Suggests cues for a track, rule-based and local: at each change of phrase (from rekordbox's phrase analysis or set_phrases), or without phrases, where the bass comes in or drops out on 8-bar boundaries of the beat grid (Start, Drop, Break), plus where the vocals come in (Vocal, from get_vocal_regions). Needs a beat grid. `apply` saves them, named after the suggestion, on the free hot cue pads A–H and then as memory cues, leaving existing cues alone.";
     const EFFECT: Effect = Effect::Edit;
-    type Input = SuggestCuesInput;
-    type Output = SuggestCuesOutput;
+    type Input = GenerateCuesInput;
+    type Output = GenerateCuesOutput;
 
-    fn run(ctx: &mut Context, input: SuggestCuesInput) -> Result<SuggestCuesOutput> {
-        let id = input.track_id;
-        let track = ctx
-            .library
-            .track(id)?
-            .ok_or_else(|| Error::NotFound(format!("track {id}")))?;
-        let beats = match ctx.library.beat_grid(id)? {
-            Some(grid) if grid.beats.len() > 1 => grid.beats,
-            _ => {
-                return Err(Error::InvalidInput(format!(
-                    "track {id} has no beat grid: analyze it first"
-                )));
+    fn run(ctx: &mut Context, input: GenerateCuesInput) -> Result<GenerateCuesOutput> {
+        generate_cues(&ctx.library, input)
+    }
+}
+
+/// Cue suggestions for a track, saved when `input.apply` (see
+/// generate_cues).
+pub(crate) fn generate_cues(
+    library: &tuneox_library::Library,
+    input: GenerateCuesInput,
+) -> Result<GenerateCuesOutput> {
+    let id = input.track_id;
+    let track = library
+        .track(id)?
+        .ok_or_else(|| Error::NotFound(format!("track {id}")))?;
+    let beats = match library.beat_grid(id)? {
+        Some(grid) if grid.beats.len() > 1 => grid.beats,
+        _ => {
+            return Err(Error::InvalidInput(format!(
+                "track {id} has no beat grid: analyze it first"
+            )));
+        }
+    };
+    let beat_us = |b: usize| beats[b.min(beats.len() - 1)].time_us;
+    let phrases =
+        crate::waveform::phrases_of(library, crate::waveform::GetPhrasesInput { track_id: id })?;
+    let (from, suggestions) = if !phrases.phrases.is_empty() {
+        let mut out: Vec<CueSuggestion> = Vec::new();
+        let mut last = "";
+        for p in &phrases.phrases {
+            if p.label != last {
+                out.push(CueSuggestion {
+                    start_us: beat_us(p.beat as usize - 1),
+                    label: p.label.clone(),
+                    why: format!("{} phrase from beat {}", p.label, p.beat),
+                });
             }
-        };
-        let beat_us = |b: usize| beats[b.min(beats.len() - 1)].time_us;
-        let phrases = <crate::waveform::GetPhrases as Command>::run(
-            ctx,
-            crate::waveform::GetPhrasesInput { track_id: id },
-        )?;
-        let (from, suggestions) = if !phrases.phrases.is_empty() {
-            let mut out: Vec<CueSuggestion> = Vec::new();
-            let mut last = "";
-            for p in &phrases.phrases {
-                if p.label != last {
-                    out.push(CueSuggestion {
-                        start_us: beat_us(p.beat as usize - 1),
-                        label: p.label.clone(),
-                        why: format!("{} phrase from beat {}", p.label, p.beat),
-                    });
-                }
-                last = &p.label;
-            }
-            ("phrases", out)
-        } else {
-            // 8-bar spans from the first downbeat; the bass level of each.
-            let first = beats.iter().position(|b| b.bar_position == 1).unwrap_or(0);
-            let mut bounds: Vec<i64> = (first..beats.len()).step_by(32).map(beat_us).collect();
-            let period = beat_us(beats.len() - 1) - beat_us(beats.len() - 2);
-            bounds.push(beat_us(beats.len() - 1) + period);
-            let levels = tuneox_audio::bass_levels(std::path::Path::new(&track.info.path), &bounds)
-                .map_err(|e| Error::InvalidInput(format!("couldn't read track {id}: {e}")))?;
-            let mut out = vec![CueSuggestion {
-                start_us: bounds[0],
-                label: "Start".into(),
-                why: "first downbeat".into(),
-            }];
-            // ponytail: a fixed 6 dB step on 8-bar spans; a learned model
-            // (rekordbox's) also finds vocals and builds.
-            for (i, pair) in levels.windows(2).enumerate() {
-                let change = pair[1] - pair[0];
-                let label = if change > 0.0 { "Drop" } else { "Break" };
-                // A second drop (or break) in a row only goes further.
-                if change.abs() >= 6.0 && out.last().is_none_or(|l| l.label != label) {
-                    out.push(CueSuggestion {
-                        start_us: bounds[i + 1],
-                        label: label.into(),
-                        why: format!("bass {change:+.0} dB at bar {}", (i + 1) * 8 + 1),
-                    });
-                }
-            }
-            ("bass", out)
-        };
-        let mut added = 0;
-        if input.apply {
-            let existing = ctx.library.cues(id)?;
-            let mut memory = existing.iter().filter(|c| c.hot_cue.is_none()).count();
-            for s in &suggestions {
-                if memory >= MEMORY_CUES {
-                    break;
-                }
-                if existing
-                    .iter()
-                    .any(|c| (c.start_us - s.start_us).abs() < SAME_US)
-                {
-                    continue;
-                }
-                let cue = tuneox_core::Cue {
-                    hot_cue: None,
-                    start_us: s.start_us,
-                    end_us: None,
-                    color: None,
-                    comment: Some(s.label.clone()),
-                    active_loop: false,
-                };
-                ctx.library.add_cue(id, &cue)?;
-                memory += 1;
-                added += 1;
+            last = &p.label;
+        }
+        ("phrases", out)
+    } else {
+        // 8-bar spans from the first downbeat; the bass level of each.
+        let first = beats.iter().position(|b| b.bar_position == 1).unwrap_or(0);
+        let mut bounds: Vec<i64> = (first..beats.len()).step_by(32).map(beat_us).collect();
+        let period = beat_us(beats.len() - 1) - beat_us(beats.len() - 2);
+        bounds.push(beat_us(beats.len() - 1) + period);
+        let levels = tuneox_audio::bass_levels(std::path::Path::new(&track.info.path), &bounds)
+            .map_err(|e| Error::InvalidInput(format!("couldn't read track {id}: {e}")))?;
+        let mut out = vec![CueSuggestion {
+            start_us: bounds[0],
+            label: "Start".into(),
+            why: "first downbeat".into(),
+        }];
+        // ponytail: a fixed 6 dB step on 8-bar spans; a learned model
+        // (rekordbox's) also finds vocals and builds.
+        for (i, pair) in levels.windows(2).enumerate() {
+            let change = pair[1] - pair[0];
+            let label = if change > 0.0 { "Drop" } else { "Break" };
+            // A second drop (or break) in a row only goes further.
+            if change.abs() >= 6.0 && out.last().is_none_or(|l| l.label != label) {
+                out.push(CueSuggestion {
+                    start_us: bounds[i + 1],
+                    label: label.into(),
+                    why: format!("bass {change:+.0} dB at bar {}", (i + 1) * 8 + 1),
+                });
             }
         }
-        Ok(SuggestCuesOutput {
-            track_id: id,
-            from: from.into(),
-            suggestions,
-            added,
-        })
+        ("bass", out)
+    };
+    let mut suggestions = suggestions;
+    // Where the vocals come in: a cue on the nearest bar line, or on the
+    // cue already there.
+    let vocals = crate::vocals::vocal_regions_of(
+        library,
+        crate::vocals::GetVocalRegionsInput { track_id: id },
+    )?;
+    let bar_us = 4 * (beat_us(beats.len() - 1) - beat_us(0)) / (beats.len() as i64 - 1);
+    let mut last_end: Option<i64> = None;
+    for r in &vocals.regions {
+        // Short bits (ad-libs, a shout) neither count nor hide the
+        // next entrance; a line back within 4 bars isn't a new one.
+        if r.end_us - r.start_us < 2 * bar_us {
+            continue;
+        }
+        let new = last_end.is_none_or(|end| r.start_us - end >= 4 * bar_us);
+        last_end = Some(r.end_us);
+        if !new {
+            continue;
+        }
+        let Some(bar) = beats
+            .iter()
+            .filter(|b| b.bar_position == 1)
+            .min_by_key(|b| (b.time_us - r.start_us).abs())
+        else {
+            continue;
+        };
+        match suggestions
+            .iter_mut()
+            .find(|s| (s.start_us - bar.time_us).abs() < bar_us)
+        {
+            Some(s) if !s.label.ends_with("Vocal") => {
+                s.label += " + Vocal";
+                s.why += ", vocals come in";
+            }
+            Some(_) => {}
+            None => suggestions.push(CueSuggestion {
+                start_us: bar.time_us,
+                label: "Vocal".into(),
+                why: format!(
+                    "vocals come in ({})",
+                    vocals.source.as_deref().unwrap_or("detected")
+                ),
+            }),
+        }
     }
+    suggestions.sort_by_key(|s| s.start_us);
+    let mut added = 0;
+    if input.apply {
+        let existing = library.cues(id)?;
+        let mut memory = existing.iter().filter(|c| c.hot_cue.is_none()).count();
+        let mut free = (0..HOT_CUES).filter(|p| existing.iter().all(|c| c.hot_cue != Some(*p)));
+        let new: Vec<&CueSuggestion> = suggestions
+            .iter()
+            .filter(|s| {
+                existing
+                    .iter()
+                    .all(|c| (c.start_us - s.start_us).abs() >= SAME_US)
+            })
+            .collect();
+        // More than the free pads: the pads go to the first cue, then
+        // drops, choruses and vocals, then the rest; still in time order.
+        let rank = |i: usize, s: &CueSuggestion| match s.label.as_str() {
+            _ if i == 0 => 0,
+            l if l.contains("Vocal") || l.starts_with("Drop") || l.starts_with("Chorus") => 1,
+            _ => 2,
+        };
+        let mut by_rank: Vec<usize> = (0..new.len()).collect();
+        by_rank.sort_by_key(|&i| (rank(i, new[i]), i));
+        let pads = free.clone().count();
+        let on_pads: Vec<usize> = by_rank.into_iter().take(pads).collect();
+        for (i, s) in new.into_iter().enumerate() {
+            let hot_cue = if on_pads.contains(&i) {
+                free.next()
+            } else if memory < MEMORY_CUES {
+                memory += 1;
+                None
+            } else {
+                continue;
+            };
+            let cue = tuneox_core::Cue {
+                hot_cue,
+                start_us: s.start_us,
+                end_us: None,
+                color: None,
+                comment: Some(s.label.clone()),
+                active_loop: false,
+            };
+            library.add_cue(id, &cue)?;
+            added += 1;
+        }
+    }
+    Ok(GenerateCuesOutput {
+        track_id: id,
+        from: from.into(),
+        suggestions,
+        added,
+    })
 }

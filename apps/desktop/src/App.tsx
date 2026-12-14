@@ -52,6 +52,7 @@ import { ReviewDialog } from "./components/ReviewDialog";
 import { MissingFilesDialog } from "./components/MissingFilesDialog";
 import { DuplicatesDialog } from "./components/DuplicatesDialog";
 import { EditModeDialog } from "./components/EditModeDialog";
+import { AnalysisSettingsDialog } from "./components/AnalysisSettingsDialog";
 import { SmartPlaylistDialog } from "./components/SmartPlaylistDialog";
 import { Splitter } from "./components/Splitter";
 import { ContextMenu, Dialog, Toasts, type MenuItem } from "./components/decks/Overlays";
@@ -128,6 +129,7 @@ export default function App() {
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   // EDIT mode open on a track.
   const [editMode, setEditMode] = useState<{ id: number; title: string } | null>(null);
+  const [analysisSettings, setAnalysisSettings] = useState(false);
   /** For the open track menu: how many of the chosen tracks have each My Tag. */
   const [menuTags, setMenuTags] = useState<Map<number, number> | null>(null);
   const [ask, setAsk] = useState<
@@ -1445,14 +1447,14 @@ export default function App() {
     }
     if (!onDevice)
       items.push({
-        label: "Suggest cues",
+        label: "Generate cues",
         onSelect: async () => {
           let added = 0;
           for (const id of chosen) {
-            const r = await run<{ added: number }>("suggest_cues", { track_id: id, apply: true }).catch((e) => (toast(e), null));
+            const r = await run<{ added: number }>("generate_cues", { track_id: id, apply: true }).catch((e) => (toast(e), null));
             added += r?.added ?? 0;
           }
-          toast(added ? `Added ${added} memory cue${added > 1 ? "s" : ""} at phrase changes, drops and breaks` : "No new cues to suggest");
+          toast(added ? `Added ${added} cue${added > 1 ? "s" : ""} at phrase changes, drops, breaks and vocals` : "No new cues to add");
           if (added) tracksEdited(chosen);
         },
       });
@@ -1514,9 +1516,10 @@ export default function App() {
         label: `Analyze${plural}`,
         onSelect: async () => {
           const n = await analyze(chosen);
-          if (!n) toast(chosen.length === 1 ? "Already analysed by rekordbox" : "These were analysed by rekordbox");
+          toast(n ? `Analysing ${n} track${n > 1 ? "s" : ""}` : "Their analysis is locked");
         },
       },
+      { label: "Analysis settings…", onSelect: () => setAnalysisSettings(true) },
       {
         label: `Copy into TuneOx folder${plural}`,
         onSelect: async () => {
@@ -2060,6 +2063,7 @@ export default function App() {
           onClose={() => setSmart(null)}
         />
       )}
+      {analysisSettings && <AnalysisSettingsDialog onClose={() => setAnalysisSettings(false)} />}
       {editMode && (
         <EditModeDialog
           trackId={editMode.id}

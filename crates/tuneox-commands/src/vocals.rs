@@ -94,8 +94,11 @@ pub(crate) fn detect_missing(
     library: &Library,
     track_id: TrackId,
     frames: &VocalFrames,
+    redo: bool,
 ) -> Result<()> {
-    if library.vocals(track_id)?.is_some() || rekordbox_levels(library, track_id)?.is_some() {
+    if (!redo && library.vocals(track_id)?.is_some())
+        || rekordbox_levels(library, track_id)?.is_some()
+    {
         return Ok(());
     }
     if let Some(regions) = detect(library, track_id, frames)? {
@@ -123,29 +126,7 @@ impl Command for GetVocalRegions {
     type Output = VocalRegionsOutput;
 
     fn run(ctx: &mut Context, input: GetVocalRegionsInput) -> Result<VocalRegionsOutput> {
-        let track_id = input.track_id;
-        if ctx.library.track(track_id)?.is_none() {
-            return Err(Error::NotFound(format!("track {track_id}")));
-        }
-        if let Some(v) = rekordbox_levels(&ctx.library, track_id)? {
-            return Ok(VocalRegionsOutput {
-                track_id,
-                source: Some("rekordbox".into()),
-                regions: frame_regions(
-                    v.frame_secs(),
-                    v.levels.iter().map(|&l| l >= PVDI_VOCAL_LEVEL),
-                ),
-            });
-        }
-        let regions: Option<Vec<VocalRegion>> = ctx
-            .library
-            .vocals(track_id)?
-            .and_then(|json| serde_json::from_str(&json).ok());
-        Ok(VocalRegionsOutput {
-            track_id,
-            source: regions.as_ref().map(|_| "tuneox".into()),
-            regions: regions.unwrap_or_default(),
-        })
+        vocal_regions_of(&ctx.library, input)
     }
 }
 
@@ -188,4 +169,33 @@ impl Command for DetectVocals {
             regions,
         })
     }
+}
+
+/// Where a track has vocals: rekordbox's detection, else TuneOx's.
+pub(crate) fn vocal_regions_of(
+    library: &Library,
+    input: GetVocalRegionsInput,
+) -> Result<VocalRegionsOutput> {
+    let track_id = input.track_id;
+    if library.track(track_id)?.is_none() {
+        return Err(Error::NotFound(format!("track {track_id}")));
+    }
+    if let Some(v) = rekordbox_levels(library, track_id)? {
+        return Ok(VocalRegionsOutput {
+            track_id,
+            source: Some("rekordbox".into()),
+            regions: frame_regions(
+                v.frame_secs(),
+                v.levels.iter().map(|&l| l >= PVDI_VOCAL_LEVEL),
+            ),
+        });
+    }
+    let regions: Option<Vec<VocalRegion>> = library
+        .vocals(track_id)?
+        .and_then(|json| serde_json::from_str(&json).ok());
+    Ok(VocalRegionsOutput {
+        track_id,
+        source: regions.as_ref().map(|_| "tuneox".into()),
+        regions: regions.unwrap_or_default(),
+    })
 }

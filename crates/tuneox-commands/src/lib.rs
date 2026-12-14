@@ -228,7 +228,7 @@ pub use stick_backup::{BackupUsb, ListUsbBackups, RestoreUsb};
 pub use stick_cues::{ImportUsbCues, ImportUsbCuesOutput};
 pub use stick_home::{Home, ImportUsbChanges, ImportUsbLibrary, ImportUsbLibraryOutput};
 pub use suggest::{
-    CueSuggestion, SuggestCues, SuggestCuesInput, SuggestCuesOutput, SuggestTracks,
+    CueSuggestion, GenerateCues, GenerateCuesInput, GenerateCuesOutput, SuggestTracks,
     SuggestTracksInput,
 };
 pub use trash::{
@@ -623,7 +623,7 @@ registry![
     AutomixStart,
     AutomixStop,
     MixPointLink,
-    SuggestCues,
+    GenerateCues,
     GetTagList,
     SetTagList,
     SetStemCue,

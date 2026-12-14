@@ -21,20 +21,65 @@ const TARGET_LUFS: f64 = -10.0;
 /// Finished tracks `analysis_status` remembers.
 const RECENT: usize = 1000;
 
+/// What analysis does: rekordbox's Track Analysis Setting, plus Generate
+/// cues. Saved as the `analysis` app setting.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AnalysisParts {
+    /// BPM and beat grid.
+    pub bpm_grid: bool,
+    pub key: bool,
+    /// Phrases (TuneOx's own; rekordbox's are kept where it has them).
+    pub phrases: bool,
+    /// Vocal positions (TuneOx's own; rekordbox's are kept where it has them).
+    pub vocals: bool,
+    /// Generate cues (generate_cues with apply) after the rest.
+    pub cues: bool,
+}
+
+impl Default for AnalysisParts {
+    fn default() -> Self {
+        Self {
+            bpm_grid: true,
+            key: true,
+            phrases: true,
+            vocals: true,
+            cues: false,
+        }
+    }
+}
+
+/// The parts the `analysis` setting asks for.
+pub(crate) fn parts_setting(ctx: &Context) -> AnalysisParts {
+    crate::app_settings::read(ctx)
+        .ok()
+        .and_then(|s| serde_json::from_value(s.get("analysis")?.clone()).ok())
+        .unwrap_or_default()
+}
+
+/// A queued track: `redo` (asked for by name) replaces its grid, key,
+/// phrases and vocals too, and analyses tracks rekordbox analysed.
+#[derive(Debug, Clone, Copy)]
+struct Job {
+    redo: bool,
+    parts: AnalysisParts,
+}
+
 /// Analyses one track and saves the result; returns whether it worked.
-/// Analyses one track. `redo_grid`: replace its beat grid too (unless
-/// edited by hand), not just fill in a missing or stale one.
-fn analyze_one(library: &Library, id: TrackId, redo_grid: bool) -> bool {
+fn analyze_one(library: &Library, id: TrackId, job: Job) -> bool {
+    let Job { redo, parts } = job;
     let Ok(Some(track)) = library.track(id) else {
         return false;
     };
     let analysis = analyze_file(Path::new(&track.info.path));
-    // rekordbox's analysis (or a locked one) stays; only the embedding is added.
-    let keep = track.info.analysis_locked || library.analysis_dir(id).ok().flatten().is_some();
+    // rekordbox's analysis (unless asked to redo it) or a locked one stays;
+    // only the embedding is added.
+    let keep =
+        track.info.analysis_locked || (!redo && library.analysis_dir(id).ok().flatten().is_some());
     if keep {
         return match &analysis {
             Ok(a) => {
-                let _ = crate::vocals::detect_missing(library, id, &a.vocal);
+                let _ = crate::vocals::detect_missing(library, id, &a.vocal, false);
                 a.embedding
                     .as_ref()
                     .is_some_and(|e| library.save_embedding(id, e).is_ok())
@@ -48,8 +93,12 @@ fn analyze_one(library: &Library, id: TrackId, redo_grid: bool) -> bool {
                 let db = (TARGET_LUFS - l).clamp(AUTO_GAIN_MIN_DB as f64, AUTO_GAIN_MAX_DB as f64);
                 (db * 10.0).round() / 10.0
             });
-            let tempo = a.tempo.as_ref().map(|t| (t.bpm, &t.grid));
-            let key = a.key.map(|k| (k.key, k.confidence));
+            let tempo = a
+                .tempo
+                .as_ref()
+                .map(|t| (t.bpm, &t.grid))
+                .filter(|_| parts.bpm_grid);
+            let key = a.key.map(|k| (k.key, k.confidence)).filter(|_| parts.key);
             library
                 .save_analysis(
                     id,
@@ -59,7 +108,7 @@ fn analyze_one(library: &Library, id: TrackId, redo_grid: bool) -> bool {
                     tempo,
                     key,
                     None,
-                    redo_grid,
+                    redo,
                 )
                 .and_then(|()| {
                     a.embedding
@@ -69,12 +118,26 @@ fn analyze_one(library: &Library, id: TrackId, redo_grid: bool) -> bool {
         }
         Err(e) => library.save_analysis(id, None, None, &[], None, None, Some(e), false),
     };
-    // Phrases and vocals from the new grid and waveform, unless it has some.
+    // Phrases and vocals from the new grid and waveform, unless it has some
+    // (or redoing them); then cues from all that.
     if result.is_ok()
         && let Ok(a) = &analysis
     {
-        let _ = crate::phrase_detect::detect_missing(library, id);
-        let _ = crate::vocals::detect_missing(library, id, &a.vocal);
+        if parts.phrases {
+            let _ = crate::phrase_detect::detect_missing(library, id, redo);
+        }
+        if parts.vocals {
+            let _ = crate::vocals::detect_missing(library, id, &a.vocal, redo);
+        }
+        if parts.cues {
+            let _ = crate::suggest::generate_cues(
+                library,
+                crate::suggest::GenerateCuesInput {
+                    track_id: id,
+                    apply: true,
+                },
+            );
+        }
     }
     result.is_ok() && analysis.is_ok()
 }
@@ -82,7 +145,7 @@ fn analyze_one(library: &Library, id: TrackId, redo_grid: bool) -> bool {
 #[derive(Default)]
 struct State {
     /// Tracks to analyse, and whether to redo their grids.
-    queue: VecDeque<(TrackId, bool)>,
+    queue: VecDeque<(TrackId, Job)>,
     running: u64,
     done: u64,
     failed: u64,
@@ -142,7 +205,7 @@ fn work(
 ) {
     let (state, wake) = &**shared;
     loop {
-        let (id, redo_grid) = {
+        let (id, job) = {
             let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
             loop {
                 if idle_only && !s.queue.is_empty() && playing(engine) {
@@ -161,7 +224,7 @@ fn work(
         };
         let loaded = engine.filter(|e| !e.decks_with(id).is_empty());
         let before = loaded.and_then(|_| crate::decks::deck_view(library, id).ok());
-        let ok = analyze_one(library, id, redo_grid);
+        let ok = analyze_one(library, id, job);
         if let (Some(engine), Some(before)) = (loaded, before) {
             crate::decks::push_deck_views(engine, library, &[(id, before)]);
         }
@@ -186,8 +249,11 @@ pub struct AnalyzeTracks;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AnalyzeTracksInput {
-    /// Tracks to (re)analyse, redoing their beat grids (unless edited by
-    /// hand). Leave out for every collection track that has no analysis yet.
+    /// Tracks to (re)analyse, as rekordbox's Analyze Track does: their beat
+    /// grid (unless edited by hand), key, phrases and vocals are redone, and
+    /// tracks rekordbox analysed are analysed too (keeping its phrases and
+    /// vocals); locked tracks are left alone. Leave out for every
+    /// collection track that has no analysis yet.
     #[serde(default)]
     pub ids: Option<Vec<TrackId>>,
     /// Also compute audio embeddings (for suggest_tracks) for every
@@ -195,33 +261,42 @@ pub struct AnalyzeTracksInput {
     /// analysis, whose analysis is left as it is. Decodes each track once.
     #[serde(default)]
     pub embeddings: bool,
+    /// What to analyse; default: the `analysis` setting (BPM and grid, key,
+    /// phrases and vocals; not cues unless set).
+    #[serde(default)]
+    pub parts: Option<AnalysisParts>,
 }
 
 impl Command for AnalyzeTracks {
     const NAME: &'static str = "analyze_tracks";
-    const DESCRIPTION: &'static str = "Analyses tracks rekordbox never analysed: waveforms (3-band, rgb, blue), loudness \
-        (sets the auto gain unless the track has one) and a constant-tempo BPM and beat grid \
-        (unless the track has a grid; the BPM unless its tags were edited). Without ids, every collection track without \
-        analysis. With ids, the beat grid is redone too, unless it was edited by hand. Tracks with rekordbox analysis are skipped. In the desktop app it runs in the \
-        background (see analysis_status); elsewhere it finishes before returning. count = tracks queued.";
+    const DESCRIPTION: &'static str = "Analyses tracks: waveforms (3-band, rgb, blue), loudness \
+        (sets the auto gain unless the track has one), then what `parts` (default: the `analysis` app setting) \
+        asks for: a constant-tempo BPM and beat grid, key, phrases, vocal positions and Generate cues (off \
+        unless set). Without ids, every collection track without analysis, filling in only what's missing. \
+        With ids, as rekordbox's Analyze Track: grid (unless edited by hand), key, phrases and vocals are \
+        redone, tracks rekordbox analysed included (its phrases and vocals are kept); locked tracks are \
+        skipped. In the desktop app it runs in the background (see analysis_status); elsewhere it finishes \
+        before returning. count = tracks queued.";
     const EFFECT: Effect = Effect::Edit;
     type Input = AnalyzeTracksInput;
     type Output = CountOutput;
 
     fn run(ctx: &mut Context, input: AnalyzeTracksInput) -> Result<CountOutput> {
-        // Asked for by name (the track menu's Analyze): redo the grid too.
-        let redo_grid = input.ids.is_some();
+        // Asked for by name (the track menu's Analyze): redo it all.
+        let job = Job {
+            redo: input.ids.is_some(),
+            parts: input.parts.unwrap_or_else(|| parts_setting(ctx)),
+        };
         let asked = input.ids.clone();
         let mut ids = match input.ids {
             None => ctx.library.tracks_to_analyze()?,
             Some(ids) => {
                 let mut keep = Vec::new();
                 for id in ids {
-                    if ctx.library.analysis_dir(id)?.is_none()
-                        && ctx
-                            .library
-                            .track(id)?
-                            .is_some_and(|t| !t.info.analysis_locked)
+                    if ctx
+                        .library
+                        .track(id)?
+                        .is_some_and(|t| !t.info.analysis_locked)
                     {
                         keep.push(id);
                     }
@@ -262,8 +337,11 @@ impl Command for AnalyzeTracks {
                 let mut s = analyzer.state();
                 for id in ids {
                     match s.queue.iter_mut().find(|(q, _)| *q == id) {
-                        Some(job) => job.1 |= redo_grid,
-                        None => s.queue.push_back((id, redo_grid)),
+                        Some(queued) => {
+                            queued.1.redo |= job.redo;
+                            queued.1.parts = job.parts;
+                        }
+                        None => s.queue.push_back((id, job)),
                     }
                 }
                 drop(s);
@@ -272,7 +350,7 @@ impl Command for AnalyzeTracks {
             None => {
                 for (i, id) in ids.into_iter().enumerate() {
                     ctx.progress("analyzing", i as u64, count);
-                    analyze_one(&ctx.library, id, redo_grid);
+                    analyze_one(&ctx.library, id, job);
                 }
             }
         }
@@ -578,15 +656,37 @@ mod tests {
         );
         let engine = tuneox_audio::Engine::offline(48_000);
         let mut ctx = ctx.with_engine(engine.clone());
+        // Vocals from 8.9 s (nearest bar: 8 s), back after a short gap
+        // (not a new entrance), a blip (too short), and from 47.5 s (on the
+        // drop at 48 s).
+        let vocals = r#"[{"start_us":8900000,"end_us":14000000},
+            {"start_us":15000000,"end_us":20000000},
+            {"start_us":40000000,"end_us":41000000},
+            {"start_us":47500000,"end_us":60000000}]"#;
+        ctx.library.set_vocals(1, Some(vocals)).unwrap();
+        // Six pads already set, away from the suggestions: two go on the
+        // last free pads (G, H), the rest become memory cues.
+        for pad in 0..6u8 {
+            let cue = tuneox_core::Cue {
+                hot_cue: Some(pad),
+                start_us: 1_000_000 + 2_000_000 * pad as i64,
+                end_us: None,
+                color: None,
+                comment: None,
+                active_loop: false,
+            };
+            ctx.library.add_cue(1, &cue).unwrap();
+        }
         run(&mut ctx, "deck_load", json!({ "deck": 1, "track_id": 1 }));
         let out = run(
             &mut ctx,
-            "suggest_cues",
+            "generate_cues",
             json!({ "track_id": 1, "apply": true }),
         );
         assert_eq!(out["from"], "bass", "{out}");
         // The deck holding the track shows them at once.
-        assert_eq!(engine.deck(1).unwrap().memory_cues.len(), 4);
+        assert_eq!(engine.deck(1).unwrap().hot_cues.len(), 8);
+        assert_eq!(engine.deck(1).unwrap().memory_cues.len(), 3);
         let got: Vec<(String, f64)> = out["suggestions"]
             .as_array()
             .unwrap()
@@ -600,32 +700,40 @@ mod tests {
             .collect();
         let want = [
             ("Start", 0.0),
+            ("Vocal", 8.0),
             ("Drop", 16.0),
             ("Break", 32.0),
-            ("Drop", 48.0),
+            ("Drop + Vocal", 48.0),
         ];
         assert_eq!(got.len(), want.len(), "{out}");
         for ((label, at), (want_label, want_at)) in got.iter().zip(want) {
             assert!(label == want_label && (at - want_at).abs() < 0.6, "{out}");
         }
-        assert_eq!(out["added"], 4);
+        assert_eq!(out["added"], 5);
         let cues = ctx.library.cues(1).unwrap();
-        assert_eq!(
+        let pad = |label: &str| {
             cues.iter()
-                .filter(|c| c.comment.as_deref() == Some("Drop"))
-                .count(),
-            2
-        );
+                .filter(|c| c.comment.as_deref() == Some(label))
+                .map(|c| c.hot_cue)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(pad("Start"), [Some(6)]);
+        assert_eq!(pad("Vocal"), [Some(7)]);
+        assert_eq!(pad("Drop"), [None]);
+        assert_eq!(pad("Break"), [None]);
+        assert_eq!(pad("Drop + Vocal"), [None]);
         // Undo takes them off the deck too; redo puts them back.
         run(&mut ctx, "undo", json!({}));
+        assert_eq!(engine.deck(1).unwrap().hot_cues.len(), 6);
         assert_eq!(engine.deck(1).unwrap().memory_cues.len(), 0);
         run(&mut ctx, "redo", json!({}));
-        assert_eq!(engine.deck(1).unwrap().memory_cues.len(), 4);
+        assert_eq!(engine.deck(1).unwrap().hot_cues.len(), 8);
+        assert_eq!(engine.deck(1).unwrap().memory_cues.len(), 3);
         // Again: nothing new to add.
         assert_eq!(
             run(
                 &mut ctx,
-                "suggest_cues",
+                "generate_cues",
                 json!({ "track_id": 1, "apply": true })
             )["added"],
             0
@@ -639,7 +747,7 @@ mod tests {
             { "beat": 49, "label": "Up" }, { "beat": 65, "label": "Chorus" },
         ] }),
         );
-        let out = run(&mut ctx, "suggest_cues", json!({ "track_id": 1 }));
+        let out = run(&mut ctx, "generate_cues", json!({ "track_id": 1 }));
         assert_eq!(out["from"], "phrases");
         let labels: Vec<_> = out["suggestions"]
             .as_array()
@@ -647,7 +755,11 @@ mod tests {
             .iter()
             .map(|s| s["label"].clone())
             .collect();
-        assert_eq!(labels, [json!("Intro"), json!("Up"), json!("Chorus")]);
+        // Phrases at 0, 16 and 32 s; vocals come in at 8 and 48 s.
+        assert_eq!(
+            labels,
+            ["Intro", "Vocal", "Up", "Chorus", "Vocal"].map(|l| json!(l))
+        );
     }
 
     #[test]
@@ -752,6 +864,43 @@ mod tests {
         let preview = json!({ "track_id": 2, "style": "three_band", "resolution": "preview" });
         assert_eq!(run(&mut ctx, "get_waveform", preview)["columns"], 1200);
         assert_eq!(run(&mut ctx, "cancel_analysis", json!({}))["count"], 0);
+    }
+
+    #[test]
+    fn analysis_does_what_the_setting_asks_and_redoes_rekordbox_s() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.wav");
+        write_signal(&path, 32.0, groove(124.0));
+        let db = dir.path().join("library.db");
+        let mut ctx = Context::new(Library::open(&db).unwrap(), Some(db.clone()));
+        ctx.music_folder = Some(dir.path().join("Music"));
+        // No key; Generate cues on; the rest as default.
+        run(
+            &mut ctx,
+            "set_settings",
+            json!({ "settings": { "analysis": { "key": false, "cues": true } } }),
+        );
+        run(&mut ctx, "add_files", json!({ "paths": [path] }));
+        run(&mut ctx, "analyze_tracks", json!({}));
+        let t = ctx.library.track(1).unwrap().unwrap().info;
+        assert!((t.bpm.unwrap() - 124.0).abs() < 0.1, "{:?}", t.bpm);
+        assert_eq!(t.key, None);
+        let cues = ctx.library.cues(1).unwrap();
+        assert_eq!(cues[0].hot_cue, Some(0), "{cues:?}");
+        // Analysed by rekordbox: Analyze still redoes it, with these parts.
+        ctx.library.set_analysis_dir(1, "/nowhere").unwrap();
+        let parts = json!({ "bpmGrid": false, "key": true, "phrases": false, "vocals": false, "cues": false });
+        assert_eq!(
+            run(
+                &mut ctx,
+                "analyze_tracks",
+                json!({ "ids": [1], "parts": parts })
+            )["count"],
+            1
+        );
+        assert!(ctx.library.track(1).unwrap().unwrap().info.key.is_some());
+        // Analysing what's missing leaves it alone.
+        assert_eq!(run(&mut ctx, "analyze_tracks", json!({}))["count"], 0);
     }
 
     #[test]
