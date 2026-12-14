@@ -97,7 +97,7 @@ const SOURCES: { id: Source; label: string; tip: string; icon: React.ReactNode }
   { id: "devices", label: "Devices", tip: "USB sticks and SD cards", icon: <svg width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden><path d="M5 1h6v6H5zM4 7h8v8H4z" /></svg> },
 ];
 
-/** The rail source a view lives in; Tag List and Trash sit under every panel. */
+/** The rail source a view lives in; Tag List sits under every panel, Trash at the rail's foot. */
 function sourceOf(view: View): Source | null {
   switch (view.kind) {
     case "collection":
@@ -461,6 +461,19 @@ export function Sidebar({
             <span>{x.label}</span>
           </button>
         ))}
+        {/* Trash: pinned to the bottom of the rail. */}
+        <button
+          className={`rail-button trash${view.kind === "trash" ? " selected" : ""}`}
+          data-track-drop="trash"
+          title="Trash: tracks removed from the collection. Drop tracks here to remove them."
+          onClick={() => onSelect({ kind: "trash" })}
+        >
+          {trashCount > 0 && <span className="rail-count">{trashCount.toLocaleString()}</span>}
+          <svg width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden>
+            <path d="M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4M6.5 6.5v5M9.5 6.5v5" />
+          </svg>
+          <span>Trash</span>
+        </button>
       </div>
       <div className="sidebar-panel" role="tabpanel">
       <div className="sidebar-scroll">
@@ -607,18 +620,6 @@ export function Sidebar({
             ☰
           </span>
           <span className="tree-name">Tag List</span>
-        </button>
-        <button
-          className={`tree-item trash${view.kind === "trash" ? " selected" : ""}`}
-          data-track-drop="trash"
-          title="Tracks removed from the collection. Drop tracks here to remove them."
-          onClick={() => onSelect({ kind: "trash" })}
-        >
-          <span className="tree-icon" aria-hidden>
-            ⌫
-          </span>
-          <span className="tree-name">Trash</span>
-          {trashCount > 0 && <span className="tree-count">{trashCount.toLocaleString()}</span>}
         </button>
       </div>
       <div className="sidebar-footer">{footer}</div>
