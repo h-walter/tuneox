@@ -3,7 +3,7 @@ import { automixStore } from "../decks/automix";
 import { samplerStore } from "../decks/sampler";
 import { beginTreeDrag, rowZone, type TreeDrop } from "./treeDrag";
 import type { Device, GroupField, HistorySession, MyTag, Playlist, UsbBackup, UsbLibrary, UsbPlaylist } from "../api";
-import { clickSelection, PLAYLIST_COLORS } from "../model";
+import { clickSelection, PLAYLIST_COLORS, viewTags } from "../model";
 import { LinkExport } from "./LinkExport";
 import { ContextMenu, Dialog, type MenuItem } from "./decks/Overlays";
 
@@ -28,7 +28,8 @@ export type View =
   /** A play history session brought home from a stick. */
   | { kind: "history"; id: number }
   /** The collection tracks with a My Tag. */
-  | { kind: "my_tag"; id: number }
+  /** The tracks with a My Tag; with `more`, also the tags ⌘-clicked with it: tracks with all of them (`all`) or any. */
+  | { kind: "my_tag"; id: number; more?: number[]; all?: boolean }
   /** The Explorer: a folder on this computer (null: the places to start from). */
   | { kind: "explorer"; path: string | null }
   /** A USB stick: all its tracks (playlist null), one of its playlists, or a play history. */
@@ -888,6 +889,14 @@ function MyTagTree({
   edits: MyTagEdits;
 }) {
   const [open, setOpen] = useState<Set<number>>(new Set());
+  const picked = view.kind === "my_tag" ? viewTags(view) : [];
+  // Click shows one tag; ⌘-click adds a tag to the ones shown, or takes it off.
+  const pick = (id: number, add: boolean) => {
+    if (!add || view.kind !== "my_tag") return onSelect({ kind: "my_tag", id });
+    const next = picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id];
+    if (next.length === 0) return onSelect({ kind: "collection" });
+    onSelect({ kind: "my_tag", id: next[0], more: next.slice(1), all: view.all });
+  };
   const [menu, setMenu] = useState<{
     x: number;
     y: number;
@@ -994,6 +1003,24 @@ function MyTagTree({
         <div className="panel-heading" data-tag-drop="none">
           My Tags
         </div>
+        {picked.length > 1 && view.kind === "my_tag" && (
+          <div className="tag-match" data-tag-drop="none" title="Tracks with every picked tag, or with any of them. ⌘-click tags to pick more.">
+            <span>{picked.length} tags · match</span>
+            <div className="segmented compact" role="radiogroup" aria-label="Match">
+              {([true, false] as const).map((all) => (
+                <button
+                  key={String(all)}
+                  role="radio"
+                  aria-checked={(view.all ?? true) === all}
+                  className={(view.all ?? true) === all ? "on" : ""}
+                  onClick={() => onSelect({ ...view, all })}
+                >
+                  {all ? "All" : "Any"}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <ul className="tree">
           {columns.length === 0 && (
             <li>
@@ -1025,13 +1052,13 @@ function MyTagTree({
                     .map((t) => (
                       <li key={t.id}>
                         <button
-                          className={`tree-item${view.kind === "my_tag" && view.id === t.id ? " selected" : ""}${dragging === t.id ? " dragging" : ""}`}
+                          className={`tree-item${picked.includes(t.id) ? " selected" : ""}${dragging === t.id ? " dragging" : ""}`}
                           style={{ paddingLeft: 40 }}
                           data-tag-drop={t.id}
                           data-track-drop="my_tag"
                           data-my-tag-id={t.id}
                           onMouseDown={(e) => beginDrag(t, e)}
-                          onClick={() => !justDragged.current && onSelect({ kind: "my_tag", id: t.id })}
+                          onClick={(e) => !justDragged.current && pick(t.id, e.metaKey || e.ctrlKey)}
                           onContextMenu={(e) => onMenu(e, t)}
                         >
                           <span className="tree-icon" aria-hidden>

@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import {
   camelot,
+  combineTagTracks,
+  viewTags,
   PLAYLIST_COLORS,
   shiftKey,
   DEFAULT_LAYOUT,
@@ -104,4 +106,15 @@ test("playlist colours are rekordbox's palette, 1 pink to 8 purple", () => {
     [7, "blue"],
     [8, "purple"],
   ]);
+});
+
+test("several My Tags: tracks with all of them, or with any", () => {
+  const lists = [
+    [5, 1, 3],
+    [3, 4, 5],
+  ];
+  expect(combineTagTracks(lists, true)).toEqual([5, 3]);
+  expect(combineTagTracks(lists, false)).toEqual([5, 1, 3, 4]);
+  expect(combineTagTracks([], true)).toEqual([]);
+  expect(viewTags({ id: 2, more: [7] })).toEqual([2, 7]);
 });

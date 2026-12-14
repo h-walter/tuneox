@@ -26,6 +26,8 @@ import {
   toRow,
   isLowQuality,
   trackIssues,
+  combineTagTracks,
+  viewTags,
   type ColumnId,
   type Issue,
   type Item,
@@ -338,7 +340,7 @@ export default function App() {
       : view.kind === "history"
         ? api.historyTrackIds(view.id)
         : view.kind === "my_tag"
-          ? api.myTagTrackIds(view.id)
+          ? Promise.all(viewTags(view).map(api.myTagTrackIds)).then((lists) => combineTagTracks(lists, view.all ?? true))
           : api.tagListIds()
     )
       .then((ids) => current && setPlaylistIds(ids))
@@ -886,7 +888,9 @@ export default function App() {
   }, [base, deferredQuery, sort]);
 
   const viewKey =
-    view.kind === "playlist" || view.kind === "history" || view.kind === "my_tag"
+    view.kind === "my_tag"
+      ? `my_tag:${viewTags(view).join(",")}:${view.all ?? true}`
+      : view.kind === "playlist" || view.kind === "history"
       ? `${view.kind}:${view.id}`
       : view.kind === "device"
         ? `device:${view.path}:${view.history ? "h" : ""}${view.playlist}`
@@ -1272,6 +1276,11 @@ export default function App() {
               })()
             : view.kind === "my_tag"
               ? (() => {
+                  const ids = viewTags(view);
+                  if (ids.length > 1) {
+                    const names = ids.map((id) => myTags.find((t) => t.id === id)?.name ?? "?");
+                    return names.join((view.all ?? true) ? " + " : " or ");
+                  }
                   const tag = myTags.find((t) => t.id === view.id);
                   const column = myTags.find((t) => t.id === tag?.parent_id);
                   return tag ? `${column ? `${column.name} › ` : ""}${tag.name}` : "My Tag";
@@ -1390,7 +1399,7 @@ export default function App() {
       const name = myTags.find((t) => t.id === id)?.name ?? "";
       if (!(await attempt(api.deleteMyTag(id)))) return;
       undoableTagEdit(`Deleted "${name}"`);
-      if (view.kind === "my_tag" && (view.id === id || myTags.find((t) => t.id === view.id)?.parent_id === id)) {
+      if (view.kind === "my_tag" && viewTags(view).some((v) => v === id || myTags.find((t) => t.id === v)?.parent_id === id)) {
         setView({ kind: "collection" });
       }
       await refreshMyTags();
@@ -1401,7 +1410,7 @@ export default function App() {
     const r = await attempt(all ? api.untagTracks(tag.id, chosen) : api.tagTracks(tag.id, chosen));
     if (!r) return;
     await refreshMyTags();
-    if (view.kind === "my_tag" && view.id === tag.id) setView({ ...view }); // reload its tracks
+    if (view.kind === "my_tag" && viewTags(view).includes(tag.id)) setView({ ...view }); // reload its tracks
     const n = `${r.count} ${r.count === 1 ? "track" : "tracks"}`;
     undoableTagEdit(all ? `Took ${tag.name} off ${n}` : `Put ${tag.name} on ${n}`);
   };

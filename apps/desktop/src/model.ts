@@ -527,3 +527,21 @@ export function trackIssues(
     });
   return issues;
 }
+
+/**
+ * Tracks for several My Tags at once: those with every tag (`all`) or with
+ * any of them, in the order the first tag lists them, then the others'.
+ */
+export function combineTagTracks(lists: number[][], all: boolean): number[] {
+  if (lists.length === 0) return [];
+  if (all) {
+    const sets = lists.slice(1).map((l) => new Set(l));
+    return lists[0].filter((id) => sets.every((s) => s.has(id)));
+  }
+  return [...new Set(lists.flat())];
+}
+
+/** The My Tags a My Tag view shows: its tag and any picked with it. */
+export function viewTags(view: { id: number; more?: number[] }): number[] {
+  return [view.id, ...(view.more ?? [])];
+}
