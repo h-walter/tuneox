@@ -114,10 +114,19 @@
   border-right: 1px solid var(--d-line);
 }
 
-.extras-col {
-  width: 96px;
+.extras-col,
+.sampler-col {
   flex-shrink: 0;
+  overflow: hidden auto;
   border-right: 1px solid var(--d-line);
+}
+
+.extras-col {
+  width: 156px;
+}
+
+.sampler-col {
+  width: 268px;
 }
 
 .deck-col {
@@ -537,23 +546,32 @@
 .mix-extras {
   display: flex;
   flex-direction: column;
-  height: 100%;
+  min-height: 100%;
+}
+
+/* Never squeeze controls into each other: the column scrolls instead. */
+.mix-extras > * {
+  flex-shrink: 0;
 }
 
 .extras-channel {
-  flex: 1;
+  flex: 1 0 auto;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 6px 4px;
+  padding: 2px 4px;
   min-height: 0;
 }
 
 .extras-channel .eqs {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: auto auto;
   gap: 2px;
+}
+
+.extras-channel .eqs .color-fx {
+  grid-column: span 2;
 }
 
 .channel-fader {
@@ -562,7 +580,7 @@
 
 .master .phones {
   display: flex;
-  gap: 4px;
+  gap: 14px;
   justify-content: center;
 }
 
