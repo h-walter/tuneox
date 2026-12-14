@@ -184,7 +184,21 @@ describe("painters", () => {
     expect(b1).toBeGreaterThan(r1);
     expect(rgbOf(at(out, width, 0, 3))[0]).toBeLessThan(r0); // darker toward the edge
     expect(at(out, width, 0, 9)).toBe(at(out, width, 0, 10)); // mirrored
-    expect(at(out, width, 2, 10)).toBe(BLACK); // silence draws nothing
+    expect(at(out, width, 2, 10)).not.toBe(BLACK); // silence right after shows the fading tail
+  });
+
+  test("RGB detail: a peak fades out over the following columns, like rekordbox's deck view", () => {
+    // One full-height column, then 60 silent ones.
+    const full = widen(31, 31);
+    const wf = waveform("rgb", [[255, 0, 0, full], ...Array.from({ length: 60 }, () => [0, 0, 0, 0])]);
+    const width = 61;
+    const height = 41;
+    const out = new Uint32Array(width * height);
+    paintDetailTile(wf, { x0: 0, width, height, columnsPerPixel: 1 }, out);
+    const reach = (x: number) => [...Array(21).keys()].filter((r) => at(out, width, x, 20 - r) !== BLACK).length;
+    expect(reach(5)).toBeLessThan(reach(0)); // shorter…
+    expect(reach(5)).toBeGreaterThan(reach(0) / 2); // …but still there after 33 ms
+    expect(reach(60)).toBeLessThan(reach(0) / 10); // nearly gone after 400 ms
   });
 
   test("detail tile past the end of the track stays black", () => {
