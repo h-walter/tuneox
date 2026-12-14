@@ -729,15 +729,39 @@ mod tests {
         run(&mut ctx, "redo", json!({}));
         assert_eq!(engine.deck(1).unwrap().hot_cues.len(), 8);
         assert_eq!(engine.deck(1).unwrap().memory_cues.len(), 3);
-        // Again: nothing new to add.
-        assert_eq!(
-            run(
-                &mut ctx,
-                "generate_cues",
-                json!({ "track_id": 1, "apply": true })
-            )["added"],
-            0
+        // Again: the generated cues are made afresh; the hand-set ones
+        // (and one renamed by hand) stay.
+        let cues = ctx.library.cues(1).unwrap();
+        let vocal = cues
+            .iter()
+            .find(|c| c.comment.as_deref() == Some("Vocal"))
+            .unwrap();
+        let mut mine = vocal.clone();
+        mine.comment = Some("Vocal chop".into());
+        let others: Vec<_> = cues
+            .iter()
+            .filter(|c| *c != vocal)
+            .cloned()
+            .chain([mine])
+            .collect();
+        ctx.library.set_cues(1, &others).unwrap();
+        let again = run(
+            &mut ctx,
+            "generate_cues",
+            json!({ "track_id": 1, "apply": true }),
         );
+        assert_eq!(
+            (again["removed"].clone(), again["added"].clone()),
+            (json!(4), json!(4)),
+            "{again}"
+        );
+        let cues = ctx.library.cues(1).unwrap();
+        assert_eq!(cues.iter().filter(|c| c.comment.is_none()).count(), 6);
+        assert!(
+            cues.iter()
+                .any(|c| c.comment.as_deref() == Some("Vocal chop"))
+        );
+        assert_eq!(cues.len(), 6 + 1 + 4);
         // With phrases, a cue at each change of phrase.
         run(
             &mut ctx,
