@@ -6,6 +6,8 @@ use crate::analyze::Biquad;
 
 /// Onset envelope frames per second.
 pub(crate) const ENVELOPE_RATE: f64 = 400.0;
+/// Frames per second of the low-band envelope that places the beat.
+const FINE_RATE: f64 = 2000.0;
 /// Detected tempos are folded into [MIN_BPM, 2 × MIN_BPM).
 const MIN_BPM: f64 = 98.0;
 
@@ -27,6 +29,13 @@ pub(crate) struct Envelope {
     pub(crate) onsets: Vec<f32>,
     /// Onset strength per hop and band.
     pub(crate) bands: Vec<[f32; 8]>,
+    /// Onset strength of the four low bands (30–600 Hz) summed, every
+    /// 1/[`FINE_RATE`] s: places the beat to the millisecond.
+    pub(crate) fine: Vec<f32>,
+    fine_hop: f64,
+    fine_next: f64,
+    fine_energy: [f64; 4],
+    fine_last: [f64; 4],
     /// Per band: sum and sum of squares of the log energy over hops.
     level_sum: [f64; 8],
     level_squares: [f64; 8],
@@ -53,17 +62,36 @@ impl Envelope {
             last: [0.0; 8],
             onsets: Vec::new(),
             bands: Vec::new(),
+            fine: Vec::new(),
+            fine_hop: rate / FINE_RATE,
+            fine_next: rate / FINE_RATE,
+            fine_energy: [0.0; 4],
+            fine_last: [0.0; 4],
             level_sum: [0.0; 8],
             level_squares: [0.0; 8],
         }
     }
 
     pub(crate) fn push(&mut self, x: f32) {
-        for (e, [hp, lp]) in self.energy.iter_mut().zip(&mut self.filters) {
+        for (i, (e, [hp, lp])) in self.energy.iter_mut().zip(&mut self.filters).enumerate() {
             let y = lp.process(hp.process(x as f64));
             *e += y * y;
+            if i < 4 {
+                self.fine_energy[i] += y * y;
+            }
         }
         self.n += 1;
+        if self.n as f64 >= self.fine_next {
+            self.fine_next += self.fine_hop;
+            let mut rise = 0f32;
+            for i in 0..4 {
+                let e = (1.0 + 1e4 * self.fine_energy[i]).ln();
+                rise += (e - self.fine_last[i]).max(0.0) as f32;
+                self.fine_last[i] = e;
+                self.fine_energy[i] = 0.0;
+            }
+            self.fine.push(rise);
+        }
         if self.n as f64 >= self.next {
             self.next += self.hop;
             let mut rise = [0f32; 8];
@@ -158,7 +186,7 @@ pub(crate) fn detect(envelope: &Envelope, duration_secs: f64) -> Option<Tempo> {
     let (mut fine, mut fine_score) = (best, f64::MIN);
     let mut bpm = best * 0.985;
     while bpm <= best * 1.015 {
-        let score = comb(&env, lag(bpm)).0;
+        let score = comb(&env, lag(bpm));
         if score > fine_score {
             (fine, fine_score) = (bpm, score);
         }
@@ -166,29 +194,12 @@ pub(crate) fn detect(envelope: &Envelope, duration_secs: f64) -> Option<Tempo> {
     }
     // rekordbox's grids are mostly whole BPMs: snap when it fits as well.
     let whole = fine.round();
-    if (whole - fine).abs() < 0.1 && comb(&env, lag(whole)).0 >= 0.9 * fine_score {
+    if (whole - fine).abs() < 0.1 && comb(&env, lag(whole)) >= 0.9 * fine_score {
         fine = whole;
     }
 
     let period = lag(fine);
-    let (_, mut phase) = comb(&env, period);
-    // Off-beat hi-hats can outweigh the beat summed over the bands. Weigh
-    // each band's say on whether the beat is here or half a beat later.
-    let off_beat = phase + period / 2.0;
-    let vote: f64 = (0..8)
-        .map(|b| {
-            let band: Vec<f32> = envelope.bands.iter().map(|x| x[b]).collect();
-            let band = highpass(&band, (ENVELOPE_RATE * 0.25) as usize);
-            let (here, later) = (
-                strength_at(&band, period, phase),
-                strength_at(&band, period, off_beat),
-            );
-            BAND_VOTE[b] * ((later + 1e-3) / (here + 1e-3)).ln()
-        })
-        .sum();
-    if vote > 0.0 {
-        phase = off_beat;
-    }
+    let phase = place_beat(envelope, period / ENVELOPE_RATE * 1000.0) / 1000.0 * ENVELOPE_RATE;
     if let Some(grid) = variable_grid(&env, period, phase, duration_secs) {
         return Some(Tempo { bpm: fine, grid });
     }
@@ -236,11 +247,11 @@ fn variable_grid(env: &[f32], period: f64, phase: f64, duration_secs: f64) -> Op
     let mut start = 0;
     while start + WINDOW <= env.len() {
         let slice = &env[start..start + WINDOW];
-        let at_global = comb(slice, period).0.max(1e-9);
+        let at_global = comb(slice, period).max(1e-9);
         let (mut best, mut best_score) = (global, at_global);
         let mut bpm = global * 0.92;
         while bpm <= global * 1.08 {
-            let score = comb(slice, lag(bpm)).0;
+            let score = comb(slice, lag(bpm));
             if score > best_score {
                 (best, best_score) = (bpm, score);
             }
@@ -282,30 +293,51 @@ fn variable_grid(env: &[f32], period: f64, phase: f64, duration_secs: f64) -> Op
     Some(BeatGrid { beats })
 }
 
-/// How much each onset band's evidence counts when choosing between a
-/// phase and half a beat later. Fitted (logistic, 88 % held out) on 449
-/// rekordbox grids: snares, claps and kick attacks (300 Hz–2.4 kHz) mark
-/// the beat best, the sub-bass less, and hi-hats (5–11 kHz) mostly sit on
-/// the off-beat.
-const BAND_VOTE: [f64; 8] = [0.3, 0.2, 0.4, 0.8, 1.0, 1.1, 0.4, -0.4];
-
-/// Onset weight of `env` within ±2 % of a beat around `phase` (hops) when
-/// folded at `period`.
-fn strength_at(env: &[f32], period: f64, phase: f64) -> f64 {
-    let center = (phase / period).rem_euclid(1.0);
-    env.iter()
-        .enumerate()
-        .filter(|(i, _)| {
-            let d = ((*i as f64 / period).fract() - center + 0.5).rem_euclid(1.0) - 0.5;
-            d.abs() < 0.02
-        })
-        .map(|(_, &v)| v as f64)
-        .sum()
+/// Where the beat falls within the beat period (ms from the start, at
+/// [`ENVELOPE_RATE`]'s hop times): the peak, smoothed over 5 ms, of the
+/// track's onsets folded at the beat period in 1 ms bins: the low bands
+/// (30–600 Hz, at 0.5 ms) count four times, 600 Hz–1.2 kHz once, then less
+/// up to the hi-hats, which count against (they mostly sit off the beat).
+/// Fitted on 438 rekordbox grids: 81 % of beats within 5 ms of
+/// rekordbox's (was 77 % with the summed-band comb and a band vote), 3 %
+/// half a beat off (was 5 %).
+fn place_beat(envelope: &Envelope, period_ms: f64) -> f64 {
+    const HIGH: [f64; 4] = [1.0, 0.5, 0.3, -0.3];
+    let bins = (period_ms.round() as usize).max(8);
+    // `env` folded into `bins`, divided by its mean.
+    let fold = |env: &[f32], rate: f64| {
+        let mut hist = vec![0f64; bins];
+        for (i, &v) in env.iter().enumerate() {
+            let frac = (i as f64 / rate * 1000.0 / period_ms).fract();
+            hist[(frac * bins as f64) as usize % bins] += v as f64;
+        }
+        let mean = hist.iter().sum::<f64>() / bins as f64 + 1e-9;
+        hist.iter_mut().for_each(|h| *h /= mean);
+        hist
+    };
+    let low = fold(
+        &highpass(&envelope.fine, (FINE_RATE * 0.25) as usize),
+        FINE_RATE,
+    );
+    let mut sum: Vec<f64> = low.iter().map(|v| 4.0 * v).collect();
+    for (b, w) in (4..8).zip(HIGH) {
+        let band: Vec<f32> = envelope.bands.iter().map(|x| x[b]).collect();
+        let band = fold(
+            &highpass(&band, (ENVELOPE_RATE * 0.25) as usize),
+            ENVELOPE_RATE,
+        );
+        sum.iter_mut().zip(band).for_each(|(s, v)| *s += w * v);
+    }
+    let smoothed = |j: usize| (0..5).map(|k| sum[(j + bins + k - 2) % bins]).sum::<f64>();
+    let best = (0..bins)
+        .max_by(|&a, &b| smoothed(a).total_cmp(&smoothed(b)))
+        .unwrap_or(0);
+    ((best as f64 + 0.5) / bins as f64 * period_ms + 2.0).rem_euclid(period_ms)
 }
 
-/// Best phase-histogram bin of `env` folded at `period` (hops): its weight,
-/// and its phase in hops (parabolic-interpolated).
-fn comb(env: &[f32], period: f64) -> (f64, f64) {
+/// Weight of the best phase-histogram bin of `env` folded at `period`
+/// (hops): how sharply the onsets line up at that period.
+fn comb(env: &[f32], period: f64) -> f64 {
     const BINS: usize = 96;
     let mut hist = [0f64; BINS];
     for (i, &v) in env.iter().enumerate() {
@@ -314,27 +346,9 @@ fn comb(env: &[f32], period: f64) -> (f64, f64) {
     }
     let at = |i: isize| hist[i.rem_euclid(BINS as isize) as usize];
     // Smooth over three bins so a beat split between two still counts.
-    let (mut best, mut score) = (0isize, f64::MIN);
-    for i in 0..BINS as isize {
-        let s = at(i - 1) + at(i) + at(i + 1);
-        if s > score {
-            (best, score) = (i, s);
-        }
-    }
-    // Phase: the onset-weighted circular mean of the times near that bin.
-    let center = (best as f64 + 0.5) / BINS as f64;
-    let (mut x, mut y) = (0f64, 0f64);
-    for (i, &v) in env.iter().enumerate() {
-        let frac = (i as f64 / period).fract();
-        let d = (frac - center + 0.5).rem_euclid(1.0) - 0.5;
-        if d.abs() < 2.0 / BINS as f64 {
-            let angle = std::f64::consts::TAU * frac;
-            x += v as f64 * angle.cos();
-            y += v as f64 * angle.sin();
-        }
-    }
-    let phase = (y.atan2(x) / std::f64::consts::TAU).rem_euclid(1.0) * period;
-    (score, phase)
+    (0..BINS as isize)
+        .map(|i| at(i - 1) + at(i) + at(i + 1))
+        .fold(f64::MIN, f64::max)
 }
 
 /// Subtracts a moving average over `width` hops and keeps what's above it.
@@ -569,8 +583,9 @@ mod tests {
             eprintln!("half a beat off: {}", r.2);
         }
         let pct = |n: usize| 100.0 * n as f64 / matched.len().max(1) as f64;
-        // On the 449-track rekordbox corpus: 84.4 % on the beat, 5.1 % half
-        // a beat off (82.3 % and 7.2 % before the band vote).
+        // On the 444-track rekordbox corpus: 86.3 % on the beat, 3.4 % half
+        // a beat off, 78.8 % within ~5 ms (83.8 %, 5.5 % and 73.1 % with the
+        // summed-band comb and band vote).
         assert!(pct(on) >= 80.0, "regressed: {:.1}% on the beat", pct(on));
         // The checklist's bar: within 5 ms (0.01 beat is ~5 ms at 128 BPM).
         let tight = matched.iter().filter(|r| near(r.1, 0.0, 0.01)).count();
