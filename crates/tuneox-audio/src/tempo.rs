@@ -160,6 +160,9 @@ pub(crate) fn detect(envelope: &Envelope, duration_secs: f64) -> Option<Tempo> {
     if env.iter().all(|&v| v <= 0.0) {
         return None;
     }
+    // The envelope is mostly zero between onsets: the searches below add
+    // up only its onsets (the same sums, in the same order).
+    let hits = onsets_of(&env);
 
     // Coarse: autocorrelation over the fold range. Each beat lag is helped
     // by its half, double, bar and two bars, so the pulse wins over its
@@ -168,8 +171,11 @@ pub(crate) fn detect(envelope: &Envelope, duration_secs: f64) -> Option<Tempo> {
     // beat and its half and double).
     let lag = |bpm: f64| ENVELOPE_RATE * 60.0 / bpm;
     let ac = |l: f64| -> f64 {
-        let l = (l.round() as usize).min(env.len());
-        env.iter().zip(&env[l..]).map(|(a, b)| (a * b) as f64).sum()
+        let l = l.round() as usize;
+        hits.iter()
+            .take_while(|&&(i, _)| (i as usize) + l < env.len())
+            .map(|&(i, a)| (a * env[i as usize + l]) as f64)
+            .sum()
     };
     let (mut best, mut best_score) = (0.0, f64::MIN);
     let mut bpm = MIN_BPM;
@@ -186,7 +192,7 @@ pub(crate) fn detect(envelope: &Envelope, duration_secs: f64) -> Option<Tempo> {
     let (mut fine, mut fine_score) = (best, f64::MIN);
     let mut bpm = best * 0.985;
     while bpm <= best * 1.015 {
-        let score = comb(&env, lag(bpm));
+        let score = comb(&hits, 0, lag(bpm));
         if score > fine_score {
             (fine, fine_score) = (bpm, score);
         }
@@ -194,13 +200,13 @@ pub(crate) fn detect(envelope: &Envelope, duration_secs: f64) -> Option<Tempo> {
     }
     // rekordbox's grids are mostly whole BPMs: snap when it fits as well.
     let whole = fine.round();
-    if (whole - fine).abs() < 0.1 && comb(&env, lag(whole)) >= 0.9 * fine_score {
+    if (whole - fine).abs() < 0.1 && comb(&hits, 0, lag(whole)) >= 0.9 * fine_score {
         fine = whole;
     }
 
     let period = lag(fine);
     let phase = place_beat(envelope, period / ENVELOPE_RATE * 1000.0) / 1000.0 * ENVELOPE_RATE;
-    if let Some(grid) = variable_grid(&env, period, phase, duration_secs) {
+    if let Some(grid) = variable_grid(&hits, env.len(), period, phase, duration_secs) {
         return Some(Tempo { bpm: fine, grid });
     }
     let step_us = 60e6 / fine;
@@ -238,20 +244,28 @@ const WINDOW_STEP: usize = WINDOW / 2;
 /// (×1.25) than the track's and differ from it by over 2 %, in two windows
 /// running. Beats then step at each window's tempo from `phase`. `None`
 /// for a steady track, which keeps its constant grid.
-fn variable_grid(env: &[f32], period: f64, phase: f64, duration_secs: f64) -> Option<BeatGrid> {
+fn variable_grid(
+    hits: &[(u32, f32)],
+    len: usize,
+    period: f64,
+    phase: f64,
+    duration_secs: f64,
+) -> Option<BeatGrid> {
     let global = ENVELOPE_RATE * 60.0 / period;
     let lag = |bpm: f64| ENVELOPE_RATE * 60.0 / bpm;
     // (centre hop, local BPM) per window.
     let mut local = Vec::new();
     let mut moved = 0;
     let mut start = 0;
-    while start + WINDOW <= env.len() {
-        let slice = &env[start..start + WINDOW];
-        let at_global = comb(slice, period).max(1e-9);
+    while start + WINDOW <= len {
+        let from = hits.partition_point(|&(i, _)| (i as usize) < start);
+        let to = hits.partition_point(|&(i, _)| (i as usize) < start + WINDOW);
+        let slice = &hits[from..to];
+        let at_global = comb(slice, start as u32, period).max(1e-9);
         let (mut best, mut best_score) = (global, at_global);
         let mut bpm = global * 0.92;
         while bpm <= global * 1.08 {
-            let score = comb(slice, lag(bpm));
+            let score = comb(slice, start as u32, lag(bpm));
             if score > best_score {
                 (best, best_score) = (bpm, score);
             }
@@ -335,13 +349,23 @@ fn place_beat(envelope: &Envelope, period_ms: f64) -> f64 {
     ((best as f64 + 0.5) / bins as f64 * period_ms + 2.0).rem_euclid(period_ms)
 }
 
-/// Weight of the best phase-histogram bin of `env` folded at `period`
-/// (hops): how sharply the onsets line up at that period.
-fn comb(env: &[f32], period: f64) -> f64 {
+/// The non-zero hops of `env`: (hop, value).
+fn onsets_of(env: &[f32]) -> Vec<(u32, f32)> {
+    env.iter()
+        .enumerate()
+        .filter(|&(_, &v)| v != 0.0)
+        .map(|(i, &v)| (i as u32, v))
+        .collect()
+}
+
+/// Weight of the best phase-histogram bin of the onsets `hits` (hops,
+/// counted from `start`) folded at `period` (hops): how sharply the onsets
+/// line up at that period.
+fn comb(hits: &[(u32, f32)], start: u32, period: f64) -> f64 {
     const BINS: usize = 96;
     let mut hist = [0f64; BINS];
-    for (i, &v) in env.iter().enumerate() {
-        let frac = (i as f64 / period).fract();
+    for &(i, v) in hits {
+        let frac = ((i - start) as f64 / period).fract();
         hist[(frac * BINS as f64) as usize % BINS] += v as f64;
     }
     let at = |i: isize| hist[i.rem_euclid(BINS as isize) as usize];
