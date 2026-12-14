@@ -125,7 +125,7 @@ export const commands = {
   quantizeValue: (beats: number) => run<PlayerStatus>("player_set_quantize_value", { beats }),
   syncPhase: (unit: "beat" | "bar") => run<PlayerStatus>("player_set_sync_phase", { unit }),
   smartCue: (on: boolean) => run<PlayerStatus>("player_set_smart_cue", { on }),
-  autoCue: (mode: AutoCue) => run<PlayerStatus>("player_set_auto_cue", { mode }),
+  autoCue: (mode: AutoCue, level_db: number) => run<PlayerStatus>("player_set_auto_cue", { mode, level_db }),
   hotCueAutoLoad: (on: boolean) => run<PlayerStatus>("player_set_hot_cue_auto_load", { on }),
   waveform: (trackId: number, style: WaveformStyle, resolution: WaveformResolution) =>
     run<WaveformResponse>("get_waveform", { track_id: trackId, style, resolution }),

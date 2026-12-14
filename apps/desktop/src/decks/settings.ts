@@ -4,7 +4,7 @@
 
 import { DEFAULT_JUMP, DEFAULT_LOOP_BEATS, JUMP_SIZES, LOOP_SIZES, type JumpSizeId } from "./grid";
 import type { KeyRemap } from "./keymap";
-import type { AutoCue, DeckId, PerDeck, WaveformStyle } from "./types";
+import { AUTO_CUE_LEVELS, type AutoCue, type DeckId, type PerDeck, type WaveformStyle } from "./types";
 import { run } from "../api";
 
 /**
@@ -45,6 +45,8 @@ export interface Settings {
   smartCue: boolean;
   /** Where decks park on load (off: 0:00). */
   autoCue: AutoCue;
+  /** Auto Cue's first-sound threshold, dBFS. */
+  autoCueLevel: number;
   /** Loading fills the pads with the track's hot cues (on by default). */
   hotCueAutoLoad: boolean;
   keyFormat: KeyFormat;
@@ -70,6 +72,7 @@ const PERSISTED: (keyof Settings)[] = [
   "masterTempo",
   "smartCue",
   "autoCue",
+  "autoCueLevel",
   "hotCueAutoLoad",
   "keyFormat",
   "keys",
@@ -94,6 +97,7 @@ const defaults: Settings = {
   masterTempo: [false, false, false, false],
   smartCue: false,
   autoCue: "off",
+  autoCueLevel: -60,
   hotCueAutoLoad: true,
   keyFormat: "camelot",
   keys: {},
@@ -123,7 +127,8 @@ function valid(s: Settings): Settings {
     fourDecks: s.fourDecks === true,
     masterTempo: pair(s.masterTempo, (v) => typeof v === "boolean", defaults.masterTempo),
     smartCue: s.smartCue === true,
-    autoCue: s.autoCue === "first_beat" || s.autoCue === "memory_cue" ? s.autoCue : "off",
+    autoCue: s.autoCue === "first_beat" || s.autoCue === "memory_cue" || s.autoCue === "first_sound" ? s.autoCue : "off",
+    autoCueLevel: (AUTO_CUE_LEVELS as readonly number[]).includes(s.autoCueLevel) ? s.autoCueLevel : -60,
     hotCueAutoLoad: s.hotCueAutoLoad !== false,
     keyFormat: s.keyFormat === "classic" ? "classic" : "camelot",
     previewCues: s.previewCues !== false,

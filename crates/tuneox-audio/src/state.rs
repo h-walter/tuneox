@@ -146,6 +146,17 @@ pub enum AutoCue {
     FirstBeat,
     /// The first memory cue (armed if it's a loop), else the first beat.
     MemoryCue,
+    /// The first sound louder than the Auto Cue level (rekordbox's and the
+    /// players' silence threshold); 0:00 if nothing is.
+    FirstSound,
+}
+
+/// The Auto Cue level's default, in dBFS: the middle of the players'
+/// −36…−78 dB range.
+pub const AUTO_CUE_LEVEL_DB: f64 = -60.0;
+
+fn auto_cue_level_db() -> f64 {
+    AUTO_CUE_LEVEL_DB
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -317,6 +328,9 @@ pub struct PlayerStatus {
     /// Where a deck parks when a track loads.
     #[serde(default)]
     pub auto_cue: AutoCue,
+    /// [`AutoCue::FirstSound`]'s threshold, in dBFS.
+    #[serde(default = "auto_cue_level_db")]
+    pub auto_cue_level_db: f64,
     /// Loading a track fills the pads with its hot cues (default). Off: the
     /// pads start empty and pressing one recalls the saved hot cue for it.
     #[serde(default = "yes")]
@@ -341,6 +355,7 @@ impl PlayerStatus {
             hot_cue_gate: false,
             smart_cue: false,
             auto_cue: AutoCue::Off,
+            auto_cue_level_db: AUTO_CUE_LEVEL_DB,
             hot_cue_auto_load: true,
             quantize_beats: 1.0,
             sync_phase: SyncPhase::Beat,

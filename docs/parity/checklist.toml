@@ -850,8 +850,8 @@ rekordbox = "AutoCueBehavior; MySettingAutoCueLevelComponent; modifyHotCueAutoLo
 priority = "P2"
 commands = ["player_set_auto_cue", "player_set_hot_cue_auto_load"]
 ui = ["Auto Cue"]
-tests = ["auto_cue_parks_on_load_and_hot_cues_can_wait_for_a_press"]
-notes = "player_set_auto_cue: off (0:00, default), first_beat, or memory_cue (the first memory cue, a loop armed, else the first beat): the deck parks there with the cue point set when a track loads. rekordbox's silence-level threshold isn't offered; the first beat stands in for it on gridded tracks. player_set_hot_cue_auto_load (on by default): off leaves the pads empty on load and a press recalls the saved hot cue for that pad (a CDJ's CALL) without jumping; a pad with nothing saved stores as usual. Global, not rekordbox's per-track flag. Both persist in settings and are re-sent at launch; toolbar buttons Auto Cue (cycles) and Hot Cue Load."
+tests = ["auto_cue_parks_on_load_and_hot_cues_can_wait_for_a_press", "auto_cue_first_sound_parks_where_the_level_is_crossed"]
+notes = "player_set_auto_cue: off (0:00, default), first_beat, memory_cue (the first memory cue, a loop armed, else the first beat), or first_sound (the first frame at or above level_db, −60 dB by default; the toolbar offers the players' −36…−78 dB steps; 0:00 if nothing is): the deck parks there with the cue point set when a track loads. first_sound scans the audio as it decodes, a second's worth per audio block, and gives up if the deck is moved or cued first. Global, not rekordbox's per-deck switch; rekordbox 7's model-driven placement (detect_cue_model) isn't copied. player_set_hot_cue_auto_load (on by default): off leaves the pads empty on load and a press recalls the saved hot cue for that pad (a CDJ's CALL) without jumping; a pad with nothing saved stores as usual. Global, not rekordbox's per-track flag. Both persist in settings and are re-sent at launch; toolbar buttons Auto Cue (cycles) and Hot Cue Load."
 
 [[item]]
 id = "C08"

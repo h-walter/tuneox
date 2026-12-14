@@ -210,6 +210,7 @@ export interface PlayerStatus {
   /** rekordbox's Smart Cue: a hot cue press also moves the cue point there. */
   smart_cue: boolean;
   auto_cue?: AutoCue;
+  auto_cue_level_db?: number;
   hot_cue_auto_load?: boolean;
   /** Quantize resolution in beats: 0.125, 0.25, 0.5 or 1. */
   quantize_beats: number;
@@ -316,4 +317,6 @@ export function emptyMixer(): MixerState {
 export const deckLetter = (deck: DeckId) => "ABCD"[deck - 1];
 
 /** Where a deck parks on load (rekordbox's Auto Cue). */
-export type AutoCue = "off" | "first_beat" | "memory_cue";
+export type AutoCue = "off" | "first_beat" | "memory_cue" | "first_sound";
+/** The players' Auto Cue levels, dBFS. */
+export const AUTO_CUE_LEVELS = [-36, -42, -48, -54, -60, -66, -72, -78] as const;
