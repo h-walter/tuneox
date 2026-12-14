@@ -40,8 +40,9 @@ feature = "Deck edits persist through a write-behind queue; transport never wait
 rekordbox = "n/a; architecture 'Latency rules' 1"
 priority = "P0"
 tests = ["deck_commands_do_not_wait_for_a_locked_library", "writes_wait_for_another_connections_write_lock"]
-notes = "QA 2026-12-11: with another connection holding the write lock, deck commands p99 under 0.01 ms. Found and fixed: deck_load waited for every queued deck save, so one cue save stuck behind an import's lock stalled loading any other track for up to 60 s; it now waits only for saves to the track it loads (deck_commands_do_not_wait_for_a_locked_library covers it). Left: watch the app for visible lag."
+notes = "QA 2026-12-11: with another connection holding the write lock, deck commands p99 under 0.01 ms. Found and fixed: deck_load waited for every queued deck save, so one cue save stuck behind an import's lock stalled loading any other track for up to 60 s; it now waits only for saves to the track it loads (deck_commands_do_not_wait_for_a_locked_library covers it). 2026-12-14, installed app (muted, scratch library, window in front): play, pause and seek sent over the app's socket 10 times each, the window captured until it changed. Unlocked: play on screen in 93 ms (median), a paused seek in 91 ms; with another connection holding the write lock for 19 s: 92 ms and 96 ms (max 100 ms); command round trips 23–40 ms either way. About 20 ms of each is the CLI starting. Note for repeat runs: a window behind other windows barely redraws (WebKit throttles its animation frames), so the canvas playhead seems not to move; bring it to the front first."
 manual = ["Hold an import's write lock, press play/pause/seek repeatedly: no visible lag"]
+verified = { "Hold an import's write lock, press play/pause/seek repeatedly: no visible lag" = "2026-12-14 Claude: installed app, window captured; 92–96 ms to screen with the lock held, same as without; see notes" }
 
 [[item]]
 id = "I03"
