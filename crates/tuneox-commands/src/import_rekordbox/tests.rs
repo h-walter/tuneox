@@ -366,6 +366,52 @@ fn import_reports_playlist_cycles() {
 }
 
 #[test]
+fn reimport_skips_a_folder_deleted_in_tuneox_with_everything_in_it() {
+    let root = tempfile::tempdir().unwrap();
+    let master = rekordbox_dir(root.path());
+    // Gigs (a folder) holds 10-9-26 and a folder Sub, which holds Deep.
+    let rekordbox = Connection::open(&master).unwrap();
+    rekordbox.pragma_update(None, "key", KEY).unwrap();
+    rekordbox
+        .execute_batch(
+            "INSERT INTO djmdPlaylist VALUES
+               ('sub', 'f', 'Sub', 1, 2, NULL, 0),
+               ('deep', 'sub', 'Deep', 0, 1, NULL, 0)",
+        )
+        .unwrap();
+    drop(rekordbox);
+    let mut ctx = Context::new(Library::open_in_memory().unwrap(), None);
+    run(&mut ctx, root.path(), &master, false);
+    let names = |ctx: &Context| {
+        let mut names: Vec<String> = ctx
+            .library
+            .playlists()
+            .unwrap()
+            .into_iter()
+            .map(|p| p.name)
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(names(&ctx), ["10-9-26", "Deep", "Gigs", "Recent", "Sub"]);
+
+    let gigs = ctx
+        .library
+        .playlists()
+        .unwrap()
+        .into_iter()
+        .find(|p| p.name == "Gigs")
+        .unwrap()
+        .id;
+    ctx.library.delete_playlist(gigs).unwrap();
+    // This used to panic: the folder's children were never reached, so they
+    // looked like a folder loop with no parent to follow.
+    let again = run(&mut ctx, root.path(), &master, false);
+    assert_eq!(names(&ctx), ["Recent"]);
+    assert_eq!(again.playlists.created, 0, "nothing deleted comes back");
+}
+
+#[test]
 fn reimport_without_analysis_marks_grid_stale() {
     use crate::{Command, GetBeatGrid, GetBeatGridInput};
     let root = tempfile::tempdir().unwrap();
