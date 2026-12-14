@@ -666,8 +666,9 @@ mod tests {
             {"start_us":40000000,"end_us":41000000},
             {"start_us":47500000,"end_us":60000000}]"#;
         ctx.library.set_vocals(1, Some(vocals)).unwrap();
-        // Six pads already set, more than 2 bars from the suggestions: two
-        // go on the last free pads (G, H), the rest become memory cues.
+        // Six pads already set, more than 2 bars from the suggestions: the
+        // intro and the first drop go on the last free pads (G, H); the
+        // rest become memory cues, the vocal on its own always.
         for pad in 0..6u8 {
             let cue = tuneox_core::Cue {
                 hot_cue: Some(pad),
@@ -720,8 +721,8 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(pad("Intro"), [Some(6)]);
-        assert_eq!(pad("Vocal"), [Some(7)]);
-        assert_eq!(pad("Drop"), [None]);
+        assert_eq!(pad("Drop"), [Some(7)]);
+        assert_eq!(pad("Vocal"), [None]);
         assert_eq!(pad("Break"), [None]);
         assert_eq!(pad("Drop + Vocal"), [None]);
         // Undo takes them off the deck too; redo puts them back.

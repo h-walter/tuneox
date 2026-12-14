@@ -199,7 +199,7 @@ const HOT_CUES: u8 = 8;
 
 impl Command for GenerateCues {
     const NAME: &'static str = "generate_cues";
-    const DESCRIPTION: &'static str = "Generates cues for a track, rule-based and local, only on 2-bar lines from the first downbeat (mostly the 4- and 8-bar ones): Intro at the first downbeat with sound, Drop and Break where the bass of the 4 bars after differs (in power) from the 4 bars before (by 3 dB, or 1.5 dB where a phrase starts, from rekordbox's phrase analysis or set_phrases), Outro at the outro phrase, and Vocal where the vocals come in after 8 bars without (from get_vocal_regions; pieces less than a bar apart joined; merged into a cue within 2 bars). A Break 4 bars or less before a Drop is left out, and nothing goes in the last 4 bars. Needs a beat grid. `apply` saves them, named after the suggestion, on the free hot cue pads A–H and then as memory cues, replacing cues it generated before (by name) and skipping places within 2 bars of other cues.";
+    const DESCRIPTION: &'static str = "Generates cues for a track, rule-based and local, only on 2-bar lines from the first downbeat (mostly the 4- and 8-bar ones): Intro at the first downbeat with sound, Drop and Break where the bass of the 4 bars after differs (in power) from the 4 bars before (by 3 dB, or 1.5 dB where a phrase starts, from rekordbox's phrase analysis or set_phrases), Outro at the outro phrase, and Vocal where the vocals come in after 8 bars without (from get_vocal_regions; pieces less than a bar apart joined; merged into a cue within 2 bars). A Break 4 bars or less before a Drop is left out, and nothing goes in the last 4 bars. Needs a beat grid. `apply` saves them, named after the suggestion, on the free hot cue pads A–H in time order (a Vocal on its own always as a memory cue) and then as memory cues, replacing cues it generated before (by name) and skipping places within 2 bars of other cues.";
     const EFFECT: Effect = Effect::Edit;
     type Input = GenerateCuesInput;
     type Output = GenerateCuesOutput;
@@ -441,17 +441,14 @@ pub(crate) fn generate_cues(
                     .all(|c| (c.start_us - s.start_us).abs() >= 2 * bar_us - bar_us / 4)
             })
             .collect();
-        // More than the free pads: the pads go to the first cue, then
-        // drops, breaks and vocals, then the rest; still in time order.
-        let rank = |i: usize, s: &CueSuggestion| match s.label.as_str() {
-            _ if i == 0 => 0,
-            l if l.contains("Vocal") || l.starts_with("Drop") || l.starts_with("Break") => 1,
-            _ => 2,
-        };
-        let mut by_rank: Vec<usize> = (0..new.len()).collect();
-        by_rank.sort_by_key(|&i| (rank(i, new[i]), i));
+        // The pads go to the cues in time order, but never a vocal on its
+        // own: vocal analysis also hears voice-like synths, so those stay
+        // memory cues. A vocal on a drop or break ("Drop + Vocal") keeps it.
         let pads = free.clone().count();
-        let on_pads: Vec<usize> = by_rank.into_iter().take(pads).collect();
+        let on_pads: Vec<usize> = (0..new.len())
+            .filter(|&i| new[i].label != "Vocal")
+            .take(pads)
+            .collect();
         for (i, s) in new.into_iter().enumerate() {
             let hot_cue = if on_pads.contains(&i) {
                 free.next()
