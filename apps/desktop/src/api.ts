@@ -331,7 +331,8 @@ export const api = {
   createMyTag: (name: string, columnId: number | null) =>
     run<{ id: number }>("create_my_tag", columnId === null ? { name } : { name, column_id: columnId }),
   renameMyTag: (id: number, name: string) => run<{ tags: MyTag[] }>("rename_my_tag", { id, name }),
-  moveMyTag: (id: number, position: number) => run<{ tags: MyTag[] }>("move_my_tag", { id, position }),
+  moveMyTag: (id: number, columnId: number | null, position: number) =>
+    run<{ tags: MyTag[] }>("move_my_tag", columnId === null ? { id, position } : { id, column_id: columnId, position }),
   deleteMyTag: (id: number) => run<{ count: number }>("delete_my_tag", { id }),
   listHistory: () => run<{ sessions: HistorySession[] }>("list_history").then((r) => r.sessions),
   /** Collection track IDs in play order; plays of tracks not in the collection are left out. */

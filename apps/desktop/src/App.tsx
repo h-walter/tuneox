@@ -136,7 +136,8 @@ export default function App() {
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   // EDIT mode open on a track.
   const [editMode, setEditMode] = useState<{ id: number; title: string } | null>(null);
-  const [analysisSettings, setAnalysisSettings] = useState(false);
+  /** Tracks waiting on the Analyze dialog. */
+  const [analysisSettings, setAnalysisSettings] = useState<number[] | null>(null);
   /** For the open track menu: how many of the chosen tracks have each My Tag. */
   const [menuTags, setMenuTags] = useState<Map<number, number> | null>(null);
   const [ask, setAsk] = useState<
@@ -432,7 +433,7 @@ export default function App() {
         if (target !== "top" && "into" in target) {
           for (const id of ids) await api.movePlaylist(id, target.into, null);
         } else {
-          // Each goes to the front (or just before the target), last one first,
+          // Each goes to the front (or just before or after the target), last one first,
           // so they end up in their original order.
           for (const id of [...ids].reverse()) {
             if (target === "top") {
@@ -440,12 +441,13 @@ export default function App() {
               continue;
             }
             const list = await api.playlists();
-            const onto = list.find((p) => p.id === target.before);
+            const after = "after" in target;
+            const onto = list.find((p) => p.id === (after ? target.after : target.before));
             const me = list.find((p) => p.id === id);
             if (!onto || !me) continue;
             // Moving out of the same folder first shifts later siblings up.
             const shift = me.parent_id === onto.parent_id && me.position < onto.position ? 1 : 0;
-            await api.movePlaylist(id, onto.parent_id, onto.position - shift);
+            await api.movePlaylist(id, onto.parent_id, onto.position + (after ? 1 : 0) - shift);
           }
         }
       } catch (e) {
@@ -640,6 +642,8 @@ export default function App() {
         addToStick(target.devicePath!, Number(target.playlistId), trackIds);
       } else if (target.trackDrop === "sampler") {
         samplerStore.load(Number(target.slot), trackIds[0]);
+      } else if (target.trackDrop === "my_tag") {
+        tagDropRef.current(Number(target.myTagId), trackIds);
       } else if (target.trackDrop === "tag_list") {
         editTagList({ add: trackIds });
       } else if (target.trackDrop === "trash") {
@@ -1375,8 +1379,8 @@ export default function App() {
       setMyTags(r.tags);
       undoableTagEdit(`Renamed to "${name.trim()}"`);
     },
-    move: async (id, position) => {
-      const r = await attempt(api.moveMyTag(id, position));
+    move: async (id, column, position) => {
+      const r = await attempt(api.moveMyTag(id, column, position));
       if (!r) return;
       setMyTags(r.tags);
       undoableTagEdit("Moved");
@@ -1399,6 +1403,12 @@ export default function App() {
     if (view.kind === "my_tag" && view.id === tag.id) setView({ ...view }); // reload its tracks
     const n = `${r.count} ${r.count === 1 ? "track" : "tracks"}`;
     undoableTagEdit(all ? `Took ${tag.name} off ${n}` : `Put ${tag.name} on ${n}`);
+  };
+  // Tracks dropped on a tag in the sidebar get it.
+  const tagDropRef = useRef((_id: number, _tracks: number[]) => {});
+  tagDropRef.current = (id, chosen) => {
+    const tag = myTags.find((t) => t.id === id);
+    if (tag) toggleTag(tag, chosen, false);
   };
   const tagItems = (chosen: number[]): MenuItem[] =>
     myTags
@@ -1453,97 +1463,12 @@ export default function App() {
       };
       usbWalk(null, 1);
     }
-    const items: MenuItem[] = [
-      { label: "Load to Deck A", onSelect: () => loadTrack(1, chosen[0]) },
-      { label: "Load to Deck B", onSelect: () => loadTrack(2, chosen[0]) },
-    ];
-    if (chosen.length === 1) items.push({ label: "Replace file…", onSelect: () => replaceFile(chosen[0]) });
-    if (!onDevice) {
-      const convert = async (format: "wav" | "aiff" | "mp3" | "aac") => {
-        toast(`Converting ${chosen.length} track${chosen.length > 1 ? "s" : ""}…`);
-        const r = await attempt(api.convertFiles(chosen, format));
-        if (!r) return;
-        await load();
-        const failed = r.failed.length ? ` · ${r.failed.length} failed: ${r.failed[0].error}` : "";
-        toast(`Converted ${r.converted.length} to ${format.toUpperCase()}; the originals are kept${failed}`, {
-          label: "Undo",
-          run: () => run("undo", {}).then(load, toast),
-        });
-      };
-      items.push({
-        label: `Convert file format${plural}`,
-        onSelect: () => {},
-        submenu: [
-          { label: "WAV", onSelect: () => convert("wav") },
-          { label: "AIFF", onSelect: () => convert("aiff") },
-          { label: "MP3 (320 kbps)", onSelect: () => convert("mp3") },
-          { label: "AAC (256 kbps)", onSelect: () => convert("aac") },
-        ],
-      });
-    }
-    if (chosen.length === 1 && !onDevice) {
-      const t = tracks.get(chosen[0]);
-      items.push({ label: "Edit mode…", onSelect: () => setEditMode({ id: chosen[0], title: t?.title ?? "" }) });
-    }
-    if (!onDevice)
-      items.push({
-        label: "Generate cues",
-        onSelect: async () => {
-          let [added, removed] = [0, 0];
-          for (const id of chosen) {
-            const r = await run<{ added: number; removed: number }>("generate_cues", { track_id: id, apply: true }).catch(
-              (e) => (toast(e), null),
-            );
-            added += r?.added ?? 0;
-            removed += r?.removed ?? 0;
-          }
-          toast(
-            added
-              ? `Generated ${added} cue${added > 1 ? "s" : ""} at phrase changes, drops, breaks and vocals${removed ? ` (replacing ${removed})` : ""}`
-              : "No cues to generate",
-          );
-          if (added || removed) tracksEdited(chosen);
-        },
-      });
-    if (!onDevice)
-      items.push({
-        label: "Separate stems",
-        onSelect: () =>
-          run("separate_stems", { track_ids: chosen }).then(
-            () => toast(`Separating stems of ${chosen.length} track${chosen.length > 1 ? "s" : ""}…`),
-            toast,
-          ),
-      });
-    if (!onDevice) {
-      items.push({
-        label: `Reload tags from file${plural}`,
-        onSelect: () =>
-          run<{ updated: number; failed: unknown[] }>("reload_tags", { ids: chosen }).then((r) => {
-            toast(`Tags reloaded: ${r.updated} changed${r.failed.length ? `, ${r.failed.length} unreadable` : ""}`);
-            if (r.updated) load();
-          }, toast),
-      });
-      if (chosen.length === 1) items.push({ label: "Copy cues", onSelect: () => (cueSource.current = chosen[0]) });
-      const from = cueSource.current;
-      const onto = chosen.filter((id) => id !== from);
-      if (from != null && onto.length) {
-        const name = tracks.get(from)?.title ?? "the copied track";
-        items.push({
-          label: `Paste cues from "${name}"${onto.length > 1 ? ` (${onto.length})` : ""}`,
-          onSelect: () => copyCues(from, onto),
-        });
-      }
-    }
-    const rows = base.filter((item) => selectedKeys.has(itemKey(item))).map((item) => item.row);
-    const warned = rows.filter((r) => issuesFor(r).active.length > 0);
-    const quiet = rows.filter((r) => issuesFor(r).dismissed.length > 0);
-    const count = (n: number) => (chosen.length > 1 ? ` (${n})` : "");
-    if (warned.length) {
-      items.push({ label: `Dismiss warnings${count(warned.length)}`, onSelect: () => setIssuesDismissed(warned, false) });
-    }
-    if (quiet.length) {
-      items.push({ label: `Bring back warnings${count(quiet.length)}`, onSelect: () => setIssuesDismissed(quiet, true) });
-    }
+    // Kept short: one entry per job, the rest in submenus (Load, Add to, Cues, File).
+    const deckItems: MenuItem[] = (decks.fourDecks ? [1, 2, 3, 4] : [1, 2]).map((d) => ({
+      label: `Deck ${"ABCD"[d - 1]}`,
+      onSelect: () => loadTrack(d as 1 | 2 | 3 | 4, chosen[0]),
+    }));
+    const items: MenuItem[] = [{ label: "Load to deck", onSelect: () => {}, submenu: deckItems }];
     if (onDevice) {
       items.push({ label: `Add to playlist${plural}`, onSelect: () => {}, submenu: targets });
       if (stickPlaylist) {
@@ -1560,18 +1485,70 @@ export default function App() {
         { label: `Remove from TuneOx${plural}…`, danger: true, onSelect: () => setEmptyAsk(chosen) },
       ];
     }
-    items.push(
-      { label: `Edit info${plural}…`, onSelect: () => editSelected.current() },
+    const convert = async (format: "wav" | "aiff" | "mp3" | "aac") => {
+      toast(`Converting ${chosen.length} track${chosen.length > 1 ? "s" : ""}…`);
+      const r = await attempt(api.convertFiles(chosen, format));
+      if (!r) return;
+      await load();
+      const failed = r.failed.length ? ` · ${r.failed.length} failed: ${r.failed[0].error}` : "";
+      toast(`Converted ${r.converted.length} to ${format.toUpperCase()}; the originals are kept${failed}`, {
+        label: "Undo",
+        run: () => run("undo", {}).then(load, toast),
+      });
+    };
+    const cueItems: MenuItem[] = [
       {
-        label: `Analyze${plural}`,
+        label: `Generate cues${plural}`,
         onSelect: async () => {
-          const n = await analyze(chosen);
-          toast(n ? `Analysing ${n} track${n > 1 ? "s" : ""}` : "Their analysis is locked");
+          let [added, removed] = [0, 0];
+          for (const id of chosen) {
+            const r = await run<{ added: number; removed: number }>("generate_cues", { track_id: id, apply: true }).catch(
+              (e) => (toast(e), null),
+            );
+            added += r?.added ?? 0;
+            removed += r?.removed ?? 0;
+          }
+          toast(
+            added
+              ? `Generated ${added} cue${added > 1 ? "s" : ""} at phrase changes, drops, breaks and vocals${removed ? ` (replacing ${removed})` : ""}`
+              : "No cues to generate",
+          );
+          if (added || removed) tracksEdited(chosen);
         },
       },
-      { label: "Analysis settings…", onSelect: () => setAnalysisSettings(true) },
+    ];
+    if (chosen.length === 1) cueItems.push({ label: "Copy cues", onSelect: () => (cueSource.current = chosen[0]) });
+    const from = cueSource.current;
+    const onto = chosen.filter((id) => id !== from);
+    if (from != null && onto.length) {
+      const name = tracks.get(from)?.title ?? "the copied track";
+      cueItems.push({
+        label: `Paste cues from "${name}"${onto.length > 1 ? ` (${onto.length})` : ""}`,
+        onSelect: () => copyCues(from, onto),
+      });
+    }
+    const fileItems: MenuItem[] = [
+      ...(chosen.length === 1 ? [{ label: "Replace file…", onSelect: () => replaceFile(chosen[0]) }] : []),
       {
-        label: `Copy into TuneOx folder${plural}`,
+        label: "Convert to",
+        onSelect: () => {},
+        submenu: [
+          { label: "WAV", onSelect: () => convert("wav") },
+          { label: "AIFF", onSelect: () => convert("aiff") },
+          { label: "MP3 (320 kbps)", onSelect: () => convert("mp3") },
+          { label: "AAC (256 kbps)", onSelect: () => convert("aac") },
+        ],
+      },
+      {
+        label: "Reload tags from file",
+        onSelect: () =>
+          run<{ updated: number; failed: unknown[] }>("reload_tags", { ids: chosen }).then((r) => {
+            toast(`Tags reloaded: ${r.updated} changed${r.failed.length ? `, ${r.failed.length} unreadable` : ""}`);
+            if (r.updated) load();
+          }, toast),
+      },
+      {
+        label: "Copy into TuneOx folder",
         onSelect: async () => {
           const r = await attempt(api.consolidateTracks(chosen));
           if (!r) return;
@@ -1583,18 +1560,47 @@ export default function App() {
           if (r.failed.length) console.warn("Tracks TuneOx couldn't copy:", r.failed);
         },
       },
-      { label: `Add to playlist${plural}`, onSelect: () => {}, submenu: targets },
-      { label: `New playlist from selection${plural}…`, onSelect: () => setAsk({ kind: "new", trackIds: chosen }) },
+      {
+        label: "Separate stems",
+        onSelect: () =>
+          run("separate_stems", { track_ids: chosen }).then(
+            () => toast(`Separating stems of ${chosen.length} track${chosen.length > 1 ? "s" : ""}…`),
+            toast,
+          ),
+      },
+    ];
+    const addItems: MenuItem[] = [
+      ...(view.kind === "tag_list" ? [] : [{ label: "Tag List", onSelect: () => editTagList({ add: chosen }) }]),
+      { label: "New playlist…", onSelect: () => setAsk({ kind: "new", trackIds: chosen }) },
+      ...targets,
+    ];
+    items.push(
+      { label: `Edit info${plural}…`, onSelect: () => editSelected.current() },
+      ...(chosen.length === 1
+        ? [{ label: "Edit mode…", onSelect: () => setEditMode({ id: chosen[0], title: tracks.get(chosen[0])?.title ?? "" }) }]
+        : []),
+      { label: `Analyze${plural}…`, onSelect: () => setAnalysisSettings(chosen) },
+      { label: `Add to${plural}`, onSelect: () => {}, submenu: addItems },
     );
     if (myTags.some((t) => t.parent_id !== null)) {
       items.push({ label: `My Tags${plural}`, onSelect: () => {}, submenu: tagItems(chosen) });
     }
-    if (!onDevice) {
-      items.push(
-        view.kind === "tag_list"
-          ? { label: `Remove from Tag List${plural}`, onSelect: () => editTagList({ remove: chosen }) }
-          : { label: `Add to Tag List${plural}`, onSelect: () => editTagList({ add: chosen }) },
-      );
+    items.push(
+      { label: "Cues", onSelect: () => {}, submenu: cueItems },
+      { label: `File${plural}`, onSelect: () => {}, submenu: fileItems },
+    );
+    const rows = base.filter((item) => selectedKeys.has(itemKey(item))).map((item) => item.row);
+    const warned = rows.filter((r) => issuesFor(r).active.length > 0);
+    const quiet = rows.filter((r) => issuesFor(r).dismissed.length > 0);
+    const count = (n: number) => (chosen.length > 1 ? ` (${n})` : "");
+    if (warned.length) {
+      items.push({ label: `Dismiss warnings${count(warned.length)}`, onSelect: () => setIssuesDismissed(warned, false) });
+    }
+    if (quiet.length) {
+      items.push({ label: `Bring back warnings${count(quiet.length)}`, onSelect: () => setIssuesDismissed(quiet, true) });
+    }
+    if (view.kind === "tag_list") {
+      items.push({ label: `Remove from Tag List${plural}`, danger: true, onSelect: () => editTagList({ remove: chosen }) });
     }
     if (editablePlaylist) {
       items.push({ label: `Remove from playlist${plural}`, danger: true, onSelect: () => removeSelected.current() });
@@ -2148,7 +2154,16 @@ export default function App() {
           onClose={() => setSmart(null)}
         />
       )}
-      {analysisSettings && <AnalysisSettingsDialog onClose={() => setAnalysisSettings(false)} />}
+      {analysisSettings && (
+        <AnalysisSettingsDialog
+          tracks={analysisSettings.length}
+          onClose={() => setAnalysisSettings(null)}
+          onAnalyze={async () => {
+            const n = await analyze(analysisSettings);
+            toast(n ? `Analysing ${n} track${n > 1 ? "s" : ""}` : "Their analysis is locked");
+          }}
+        />
+      )}
       {editMode && (
         <EditModeDialog
           trackId={editMode.id}

@@ -516,7 +516,6 @@ export function trackIssues(
       id: "title_junk",
       text: "Upload text in the title (Premiere, Free DL, Official…)",
     });
-  if (!track.genre?.trim()) issues.push({ id: "no_genre", text: "No genre" });
   if (
     [...(title + artist)].some(
       (c) => c.codePointAt(0)! > 0xffff || /[＀-￯]/.test(c),

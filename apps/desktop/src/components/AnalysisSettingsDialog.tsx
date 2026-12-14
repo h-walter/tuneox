@@ -14,7 +14,16 @@ const LABELS: [keyof Parts, string][] = [
   ["cues", "Generate cues (hot cues at the intro, drops, breaks and vocals)"],
 ];
 
-export function AnalysisSettingsDialog({ onClose }: { onClose: () => void }) {
+/** Analyze: choose what to work out, then analyse `tracks` tracks with it (also kept for new tracks). */
+export function AnalysisSettingsDialog({
+  tracks,
+  onClose,
+  onAnalyze,
+}: {
+  tracks: number;
+  onClose: () => void;
+  onAnalyze: () => void;
+}) {
   const [parts, setParts] = useState<Parts | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -26,14 +35,20 @@ export function AnalysisSettingsDialog({ onClose }: { onClose: () => void }) {
   }, []);
 
   const save = () =>
-    run("set_settings", { settings: { analysis: parts } }).then(onClose, (e) => setError(String(e)));
+    run("set_settings", { settings: { analysis: parts } }).then(
+      () => {
+        onClose();
+        onAnalyze();
+      },
+      (e) => setError(String(e)),
+    );
 
   return (
     <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="dialog export-dialog" role="dialog" aria-label="Analysis settings">
-        <h2>Analysis settings</h2>
+      <div className="dialog export-dialog" role="dialog" aria-label="Analyze">
+        <h2>Analyze {tracks === 1 ? "1 track" : `${tracks} tracks`}</h2>
         <p className="muted">
-          For new tracks and for Analyze, which redoes them (rekordbox-analysed tracks keep rekordbox's phrases and
+          What to work out. Kept for new tracks too. Analyzing redoes these (rekordbox-analysed tracks keep rekordbox's phrases and
           vocals; locked tracks are left alone).
         </p>
         {error && <p className="dialog-warning">{error}</p>}
@@ -55,7 +70,7 @@ export function AnalysisSettingsDialog({ onClose }: { onClose: () => void }) {
         <div className="dialog-buttons">
           <button onClick={onClose}>Cancel</button>
           <button className="primary" onClick={save} disabled={!parts}>
-            Save
+            Analyze
           </button>
         </div>
       </div>

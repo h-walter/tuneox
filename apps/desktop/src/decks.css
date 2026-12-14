@@ -1400,6 +1400,9 @@ body.dragging-track * {
   border-radius: 7px;
   background: #1c1d21;
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .context-menu button {
@@ -1439,18 +1442,12 @@ body.dragging-track * {
   color: #fff;
 }
 
+/* Placed by placeSubmenu (Overlays.tsx) when it opens. */
 .context-menu.submenu {
-  position: absolute;
-  top: -5px;
-  left: 100%;
+  position: fixed;
   display: none;
-  max-height: 60vh;
   overflow-y: auto;
-}
-
-.flip-submenus .context-menu.submenu {
-  right: 100%;
-  left: auto;
+  overscroll-behavior: contain;
 }
 
 .has-submenu:hover > .submenu {

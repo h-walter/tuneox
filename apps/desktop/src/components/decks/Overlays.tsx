@@ -36,6 +36,21 @@ export interface MenuItem {
   submenu?: MenuItem[];
 }
 
+/**
+ * Puts a submenu beside its row, inside the window: fixed, so a scrolling
+ * parent menu doesn't clip it; moved up when it would run off the bottom,
+ * and to the left when there's no room on the right. Long ones scroll.
+ */
+function placeSubmenu(row: HTMLElement) {
+  const sub = row.querySelector<HTMLElement>(":scope > .submenu");
+  if (!sub) return;
+  const r = row.getBoundingClientRect();
+  sub.style.maxHeight = `${window.innerHeight - 16}px`;
+  const { width, height } = sub.getBoundingClientRect();
+  sub.style.top = `${Math.max(8, Math.min(r.top - 5, window.innerHeight - 8 - height))}px`;
+  sub.style.left = `${r.right + width > window.innerWidth - 8 ? r.left - width : r.right}px`;
+}
+
 function MenuButtons({ items, onClose }: { items: MenuItem[]; onClose: () => void }) {
   return items.map((item, i) =>
     item.submenu ? (
@@ -44,6 +59,7 @@ function MenuButtons({ items, onClose }: { items: MenuItem[]; onClose: () => voi
         className="has-submenu"
         role="menuitem"
         aria-haspopup="menu"
+        onMouseEnter={(e) => placeSubmenu(e.currentTarget)}
         onMouseDown={(e) => e.stopPropagation()}
       >
         <span>{item.label}</span>
@@ -82,25 +98,27 @@ function MenuButtons({ items, onClose }: { items: MenuItem[]; onClose: () => voi
 export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; items: MenuItem[]; onClose: () => void }) {
   useEffect(() => {
     const close = () => onClose();
+    // Scrolling inside the menu scrolls it; anywhere else closes it.
+    const onWheel = (e: WheelEvent) => !(e.target as Element | null)?.closest?.(".context-menu") && onClose();
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("mousedown", close);
     window.addEventListener("blur", close);
     window.addEventListener("resize", close);
     window.addEventListener("keydown", onKey);
-    window.addEventListener("wheel", close, { passive: true });
+    window.addEventListener("wheel", onWheel, { passive: true });
     return () => {
       window.removeEventListener("mousedown", close);
       window.removeEventListener("blur", close);
       window.removeEventListener("resize", close);
       window.removeEventListener("keydown", onKey);
-      window.removeEventListener("wheel", close);
+      window.removeEventListener("wheel", onWheel);
     };
   }, [onClose]);
   const left = Math.min(x, window.innerWidth - 200);
-  const top = Math.min(y, window.innerHeight - 30 * items.length - 10);
+  const top = Math.max(8, Math.min(y, window.innerHeight - 30 * items.length - 10));
   return (
     <div
-      className={`context-menu${left > window.innerWidth - 420 ? " flip-submenus" : ""}`}
+      className="context-menu"
       role="menu"
       style={{ left, top }}
       onContextMenu={(e) => e.preventDefault()}
