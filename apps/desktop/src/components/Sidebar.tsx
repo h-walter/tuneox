@@ -6,6 +6,17 @@ import { clickSelection, PLAYLIST_COLORS } from "../model";
 import { LinkExport } from "./LinkExport";
 import { ContextMenu, Dialog, type MenuItem } from "./decks/Overlays";
 
+/** An export with the whole collection writes an "All tracks" playlist for the players. It holds
+ *  exactly the stick's tracks, so the stick's own All tracks row already shows it. */
+export function isStickAllTracks(
+  p: { parent_id: number | null; is_folder: boolean; name: string; track_ids: number[] },
+  tracks: { id: number }[],
+): boolean {
+  if (p.parent_id !== null || p.is_folder || p.name !== "All tracks" || p.track_ids.length !== tracks.length) return false;
+  const ids = new Set(p.track_ids);
+  return ids.size === tracks.length && tracks.every((t) => ids.has(t.id));
+}
+
 export type View =
   | { kind: "collection" }
   | { kind: "playlist"; id: number }
@@ -1163,7 +1174,7 @@ function UsbTree({
   const level = (parent: number | null, depth: number): React.ReactNode => (
     <ul>
       {library.playlists
-        .filter((p) => p.parent_id === parent)
+        .filter((p) => p.parent_id === parent && !isStickAllTracks(p, library.tracks))
         .map((p) => {
           const open = p.is_folder && !collapsed.has(p.id);
           const selected = view.kind === "device" && !view.history && view.playlist === p.id;
