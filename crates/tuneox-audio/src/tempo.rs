@@ -552,8 +552,8 @@ mod tests {
             })
             .collect();
         let per_thread = rows.len().div_ceil(8).max(1);
-        // (bpm matched, offset from the reference in beats, path)
-        let results: Vec<(bool, f64, String)> = std::thread::scope(|scope| {
+        // (bpm matched, offset from the reference in beats, beat in ms, path)
+        let results: Vec<(bool, f64, f64, String)> = std::thread::scope(|scope| {
             let handles: Vec<_> = rows
                 .chunks(per_thread)
                 .map(|chunk| {
@@ -584,7 +584,7 @@ mod tests {
                                 let period = 60e6 / bpm;
                                 let ours = tempo.grid.beats[0].time_us as f64;
                                 let off = ((ours - first) / period).rem_euclid(1.0);
-                                Some((matched, off, path.clone()))
+                                Some((matched, off, period / 1e3, path.clone()))
                             })
                             .collect::<Vec<_>>()
                     })
@@ -604,16 +604,16 @@ mod tests {
         let on = matched.iter().filter(|r| near(r.1, 0.0, 0.02)).count();
         let half = matched.iter().filter(|r| near(r.1, 0.5, 0.04)).count();
         for r in matched.iter().filter(|r| near(r.1, 0.5, 0.04)) {
-            eprintln!("half a beat off: {}", r.2);
+            eprintln!("half a beat off: {}", r.3);
         }
         let pct = |n: usize| 100.0 * n as f64 / matched.len().max(1) as f64;
         // On the 444-track rekordbox corpus: 86.3 % on the beat, 3.4 % half
-        // a beat off, 78.8 % within ~5 ms (83.8 %, 5.5 % and 73.1 % with the
-        // summed-band comb and band vote).
+        // a beat off, 82.0 % within 5 ms (83.8 %, 5.5 % and 73.1 % within
+        // 0.01 beat with the summed-band comb and band vote).
         assert!(pct(on) >= 80.0, "regressed: {:.1}% on the beat", pct(on));
-        // The checklist's bar: within 5 ms (0.01 beat is ~5 ms at 128 BPM).
-        let tight = matched.iter().filter(|r| near(r.1, 0.0, 0.01)).count();
-        eprintln!("within ~5 ms of the reference beat: {:.1}%", pct(tight));
+        // The checklist's bar: within 5 ms.
+        let tight = matched.iter().filter(|r| near(r.1, 0.0, 5.0 / r.2)).count();
+        eprintln!("within 5 ms of the reference beat: {:.1}%", pct(tight));
         eprintln!(
             "{} decoded, {} with the BPM matching: on the beat {:.1}%, half a beat off {:.1}%, other {:.1}%",
             results.len(),
