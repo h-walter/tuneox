@@ -45,7 +45,7 @@ import { TrackTable } from "./components/TrackTable";
 import { Explorer } from "./components/Explorer";
 import { TrackDetail } from "./components/TrackDetail";
 import { DualPlayer } from "./components/decks/DualPlayer";
-import { ExportDialog } from "./components/ExportDialog";
+import { ExportDialog, exportSummary } from "./components/ExportDialog";
 import { describeBusy, stickName, useBusy } from "./busy";
 import { AiPanel } from "./components/AiPanel";
 import { ReviewDialog } from "./components/ReviewDialog";
@@ -2088,9 +2088,10 @@ export default function App() {
           initialPath={view.kind === "device" ? view.path : null}
           trackCount={tracks.size}
           onClose={() => setExporting(false)}
+          onError={(e) => toast(`Export failed: ${e}`)}
           onDone={(path, report) => {
             setStickVersion((v) => v + 1);
-            toast(`Exported to ${stickName(path)} · ${report.tracks.toLocaleString()} tracks`);
+            toast(exportSummary(stickName(path), report));
             if (report.history_plays > 0 || report.cue_changes > 0) load(); // history, play counts, cues
           }}
         />
