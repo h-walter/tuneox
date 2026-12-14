@@ -651,6 +651,8 @@ registry![
     RenameDevicePlaylist,
     MoveDevicePlaylist,
     DeleteDevicePlaylist,
+    DeleteDeviceTracks,
+    ClearDevice,
     AddToDevicePlaylist,
     RemoveFromDevicePlaylist,
     UndoDeviceEdit,

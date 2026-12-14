@@ -317,27 +317,36 @@ pub(crate) fn remove_stale(root: &Path, before: &Manifest, now: &Manifest) -> us
             continue;
         }
         let path = on_stick(root, stored);
-        if !std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() == w.size)
-            || std::fs::remove_file(&path).is_err()
+        if std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() == w.size)
+            && remove_on_stick(root, stored)
         {
-            continue;
-        }
-        removed += 1;
-        if let (Some(dir), Some(name)) = (path.parent(), path.file_name()) {
-            let _ = std::fs::remove_file(dir.join(format!("._{}", name.to_string_lossy())));
-        }
-        // Up to, not including, /Contents or /PIONEER/USBANLZ; remove_dir
-        // only removes empty folders.
-        let top = [root.join("Contents"), root.join("PIONEER/USBANLZ")];
-        let mut dir = path.parent();
-        while let Some(d) = dir.filter(|d| top.iter().any(|t| d.starts_with(t) && d != t)) {
-            if std::fs::remove_dir(d).is_err() {
-                break;
-            }
-            dir = d.parent();
+            removed += 1;
         }
     }
     removed
+}
+
+/// Removes a file on the stick (`/Contents/…`), its macOS `._` twin, and
+/// any folders that leaves empty below /Contents or /PIONEER/USBANLZ.
+pub(crate) fn remove_on_stick(root: &Path, stored: &str) -> bool {
+    let path = on_stick(root, stored);
+    if std::fs::remove_file(&path).is_err() {
+        return false;
+    }
+    if let (Some(dir), Some(name)) = (path.parent(), path.file_name()) {
+        let _ = std::fs::remove_file(dir.join(format!("._{}", name.to_string_lossy())));
+    }
+    // Up to, not including, /Contents or /PIONEER/USBANLZ; remove_dir
+    // only removes empty folders.
+    let top = [root.join("Contents"), root.join("PIONEER/USBANLZ")];
+    let mut dir = path.parent();
+    while let Some(d) = dir.filter(|d| top.iter().any(|t| d.starts_with(t) && d != t)) {
+        if std::fs::remove_dir(d).is_err() {
+            break;
+        }
+        dir = d.parent();
+    }
+    true
 }
 
 /// After TuneOx edits a stick's playlists (now `after`): ones it

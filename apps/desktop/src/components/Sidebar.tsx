@@ -45,7 +45,10 @@ export interface DeviceEdits {
   rename: (path: string, id: number, name: string) => void;
   /** Into `parent` (null: top level) at `position` among its children (null: the end). */
   move: (path: string, id: number, parent: number | null, position: number | null) => void;
-  remove: (path: string, id: number) => void;
+  /** With `withTracks`, its tracks no other playlist has go too, audio included. */
+  remove: (path: string, id: number, withTracks: boolean) => void;
+  /** Every track and playlist on the stick, audio included. */
+  clear: (path: string) => void;
   /** Bring the stick's songs and playlists into the collection. */
   importAll: (path: string) => void;
   /** Copy the stick's device library (PIONEER folder) to a backup on this computer. */
@@ -59,7 +62,8 @@ export interface DeviceEdits {
 type DeviceAsk =
   | { kind: "create"; path: string; parent: number | null; folder: boolean }
   | { kind: "rename"; path: string; playlist: UsbPlaylist }
-  | { kind: "delete"; path: string; playlist: UsbPlaylist }
+  | { kind: "delete"; path: string; playlist: UsbPlaylist; withTracks: boolean }
+  | { kind: "clear"; path: string; name: string }
   | { kind: "restore"; path: string; name: string; backup: UsbBackup };
 
 interface Props {
@@ -663,7 +667,7 @@ export function Sidebar({
           }}
         />
       )}
-      {deviceAsk && deviceAsk.kind !== "delete" && deviceAsk.kind !== "restore" && (
+      {deviceAsk && (deviceAsk.kind === "create" || deviceAsk.kind === "rename") && (
         <Dialog
           title={
             deviceAsk.kind === "rename"
@@ -688,18 +692,32 @@ export function Sidebar({
       )}
       {deviceAsk?.kind === "delete" && (
         <Dialog
-          title={`Delete "${deviceAsk.playlist.name}" from the stick?`}
+          title={`Delete "${deviceAsk.playlist.name}"${deviceAsk.withTracks ? " and its tracks" : ""} from the stick?`}
           message={
-            deviceAsk.playlist.is_folder
-              ? "The folder is deleted with everything in it. The audio files stay on the stick."
-              : "The audio files stay on the stick."
+            (deviceAsk.playlist.is_folder ? "The folder is deleted with everything in it. " : "") +
+            (deviceAsk.withTracks
+              ? "Its tracks are deleted from the stick too, audio files included, except ones another playlist still has. This can't be undone."
+              : "The tracks and their audio stay on the stick, in All tracks.")
           }
           confirmLabel="Delete"
           danger
           onCancel={() => setDeviceAsk(null)}
           onSubmit={() => {
             setDeviceAsk(null);
-            deviceEdits.remove(deviceAsk.path, deviceAsk.playlist.id);
+            deviceEdits.remove(deviceAsk.path, deviceAsk.playlist.id, deviceAsk.withTracks);
+          }}
+        />
+      )}
+      {deviceAsk?.kind === "clear" && (
+        <Dialog
+          title={`Clear ${deviceAsk.name}?`}
+          message="Every track and playlist is deleted from the stick, audio files included. Play histories stay. This can't be undone."
+          confirmLabel="Clear stick"
+          danger
+          onCancel={() => setDeviceAsk(null)}
+          onSubmit={() => {
+            setDeviceAsk(null);
+            deviceEdits.clear(deviceAsk.path);
           }}
         />
       )}
@@ -778,8 +796,15 @@ function deviceMenuItems(d: Device, p: UsbPlaylist | null, ask: (a: DeviceAsk) =
   if (p) {
     items.push(
       { label: "Rename…", onSelect: () => ask({ kind: "rename", path: d.path, playlist: p }) },
-      { label: "Delete…", danger: true, onSelect: () => ask({ kind: "delete", path: d.path, playlist: p }) },
+      { label: "Delete…", danger: true, onSelect: () => ask({ kind: "delete", path: d.path, playlist: p, withTracks: false }) },
+      {
+        label: "Delete with its tracks…",
+        danger: true,
+        onSelect: () => ask({ kind: "delete", path: d.path, playlist: p, withTracks: true }),
+      },
     );
+  } else {
+    items.push({ label: "Clear stick…", danger: true, onSelect: () => ask({ kind: "clear", path: d.path, name: d.name }) });
   }
   if (d.onelibrary && !d.onelibrary_writable) {
     items.push({ label: "Newer players won't see edits (this build can't write OneLibrary)", disabled: true, onSelect: () => {} });
@@ -1097,6 +1122,23 @@ function UsbTree({
       if (!next.delete(id)) next.add(id);
       return next;
     });
+  const allTracks = (
+    <li>
+      <button
+        className={`tree-item${view.kind === "device" && !view.history && view.playlist === null ? " selected" : ""}`}
+        style={{ paddingLeft: 12 + 14 }}
+        title="Every track on the stick"
+        onContextMenu={(e) => onMenu(e, null)}
+        onClick={() => onSelect({ kind: "device", path, playlist: null })}
+      >
+        <span className="tree-icon" aria-hidden>
+          ♪
+        </span>
+        <span className="tree-name">All tracks</span>
+        <span className="tree-count">{library.tracks.length.toLocaleString()}</span>
+      </button>
+    </li>
+  );
   const level = (parent: number | null, depth: number): React.ReactNode => (
     <ul>
       {library.playlists
@@ -1133,6 +1175,7 @@ function UsbTree({
   const historyOpen = !collapsed.has(HISTORY_FOLDER);
   return (
     <>
+      <ul>{allTracks}</ul>
       {level(null, 1)}
       {library.histories.length > 0 && (
         <ul>

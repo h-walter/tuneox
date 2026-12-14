@@ -109,6 +109,11 @@ const QUANTIZE_LABELS: [QuantizeValue, string][] = [
 
 type Loading = { loaded: number; total: number } | null;
 
+/** "3 tracks (9 files)" for a stick delete's result. */
+function tracksDeleted(r: { tracks: number; files: number }): string {
+  return `${r.tracks} ${r.tracks === 1 ? "track" : "tracks"} (${r.files} ${r.files === 1 ? "file" : "files"})`;
+}
+
 export default function App() {
   const [tracks, setTracks] = useState<Map<number, TrackRow>>(new Map());
   const [loading, setLoading] = useState<Loading>({ loaded: 0, total: 0 });
@@ -542,10 +547,19 @@ export default function App() {
     rename: (path, id, name) => stickStep(path, `Renamed to "${name}"`, api.renameDevicePlaylist(path, id, name)),
     move: (path, id, parent, position) =>
       stickStep(path, "Moved playlist on the stick", api.moveDevicePlaylist(path, id, parent, position)),
-    remove: (path, id) => {
+    remove: (path, id, withTracks) => {
       const name = usb?.library.playlists.find((p) => p.id === id)?.name ?? "playlist";
-      stickStep(path, `Deleted "${name}" from the stick`, api.deleteDevicePlaylist(path, id));
+      if (withTracks) {
+        // Audio is deleted too, so there's no undo.
+        stickEdit(api.deleteDevicePlaylist(path, id, true)).then((r) => r && toast(`Deleted "${name}" and ${tracksDeleted(r)}`));
+      } else {
+        stickStep(path, `Deleted "${name}" from the stick`, api.deleteDevicePlaylist(path, id));
+      }
       setView((v) => (v.kind === "device" && v.path === path && !v.history && v.playlist === id ? { ...v, playlist: null } : v));
+    },
+    clear: (path) => {
+      stickEdit(api.clearDevice(path)).then((r) => r && toast(`Cleared the stick: ${tracksDeleted(r)}`));
+      setView((v) => (v.kind === "device" && v.path === path && !v.history ? { ...v, playlist: null } : v));
     },
     importAll: async (path) => {
       const name = path.split("/").pop();
@@ -860,6 +874,7 @@ export default function App() {
 
   // The trash: removing tracks from the collection, restoring, emptying.
   const [emptyAsk, setEmptyAsk] = useState<number[] | "all" | null>(null);
+  const [stickDeleteAsk, setStickDeleteAsk] = useState<number[] | null>(null);
   const afterTrashChange = async () => {
     setPlaylists(await api.playlists());
     if (openPlaylist !== null) setPlaylistIds(await api.playlistTrackIds(openPlaylist));
@@ -1509,6 +1524,9 @@ export default function App() {
       if (stickPlaylist) {
         items.push({ label: `Remove from playlist${plural}`, danger: true, onSelect: () => removeFromStick.current() });
       }
+      if (!view.history) {
+        items.push({ label: `Delete from stick${plural}…`, danger: true, onSelect: () => setStickDeleteAsk(chosen) });
+      }
       return items;
     }
     if (view.kind === "trash") {
@@ -1921,6 +1939,24 @@ export default function App() {
         <AiPanel hidden={!aiOpen} context={aiContext} onReview={() => setReviewing(true)} />
       </div>
       {menu && <ContextMenu x={menu.x} y={menu.y} items={trackMenuItems()} onClose={closeMenu} />}
+      {stickDeleteAsk && view.kind === "device" && (
+        <Dialog
+          title={`Delete ${stickDeleteAsk.length} ${stickDeleteAsk.length === 1 ? "track" : "tracks"} from the stick?`}
+          message="They leave every playlist on the stick, and their audio files are deleted from it. Your collection on this computer isn't touched. This can't be undone."
+          confirmLabel="Delete"
+          danger
+          onCancel={() => setStickDeleteAsk(null)}
+          onSubmit={() => {
+            const [path, ids] = [view.path, stickDeleteAsk];
+            setStickDeleteAsk(null);
+            stickEdit(api.deleteDeviceTracks(path, ids)).then((r) => {
+              if (!r) return;
+              toast(`Deleted ${tracksDeleted(r)} from the stick`);
+              setSelectedKeys(new Set());
+            });
+          }}
+        />
+      )}
       {emptyAsk && (
         <Dialog
           title={

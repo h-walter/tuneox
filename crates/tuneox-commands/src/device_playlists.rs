@@ -1,5 +1,5 @@
 //! Editing playlists directly on a USB stick: create, rename,
-//! move, delete, add and remove tracks. Each command reads the stick's
+//! move, delete, add and remove tracks; and deleting tracks from the stick. Each command reads the stick's
 //! `export.pdb`, changes it, copies any audio and analysis files newly
 //! needed, and writes the database back (atomically, last).
 //!
@@ -265,33 +265,179 @@ impl Command for MoveDevicePlaylist {
 pub struct DeleteDevicePlaylistInput {
     pub path: String,
     pub id: u32,
+    /// Also delete its tracks from the stick, audio included, except ones
+    /// another playlist still has. Can't be undone.
+    #[serde(default)]
+    pub with_tracks: bool,
 }
 
 pub struct DeleteDevicePlaylist;
 
 impl Command for DeleteDevicePlaylist {
     const NAME: &'static str = "delete_device_playlist";
-    const DESCRIPTION: &'static str = "Deletes a playlist, or a folder and everything in it, from a USB stick (TuneOx or rekordbox export). Tracks stay on the stick.";
+    const DESCRIPTION: &'static str = "Deletes a playlist, or a folder and everything in it, from a USB stick (TuneOx or rekordbox export). Tracks stay on the stick unless `with_tracks`: then the ones no other playlist has are deleted too, audio and analysis included.";
     const EFFECT: Effect = Effect::Edit;
     type Input = DeleteDevicePlaylistInput;
-    type Output = ();
+    type Output = DeletedTracks;
 
-    fn run(_: &mut Context, i: Self::Input) -> Result<()> {
-        edit(&i.path, |_, lib| {
-            find(lib, i.id)?;
-            let mut gone = HashSet::from([i.id]);
-            // Children can be listed before parents, so repeat until stable.
-            while let Some(p) = lib
+    fn run(_: &mut Context, i: Self::Input) -> Result<DeletedTracks> {
+        if !i.with_tracks {
+            edit(&i.path, |_, lib| drop_playlist(lib, i.id))?;
+            return Ok(DeletedTracks::default());
+        }
+        delete_tracks(&i.path, |lib| {
+            let had = drop_playlist(lib, i.id)?;
+            let still: HashSet<u32> = lib
                 .playlists
                 .iter()
-                .find(|p| gone.contains(&p.parent_id) && !gone.contains(&p.id))
-            {
-                gone.insert(p.id);
-            }
-            lib.playlists.retain(|p| !gone.contains(&p.id));
-            Ok(())
+                .flat_map(|p| p.track_ids.iter().copied())
+                .collect();
+            Ok(had.difference(&still).copied().collect())
         })
     }
+}
+
+/// Removes a playlist, or a folder and everything in it. Returns the
+/// tracks they had.
+fn drop_playlist(lib: &mut DeviceLibrary, id: u32) -> Result<HashSet<u32>> {
+    find(lib, id)?;
+    let mut gone = HashSet::from([id]);
+    // Children can be listed before parents, so repeat until stable.
+    while let Some(p) = lib
+        .playlists
+        .iter()
+        .find(|p| gone.contains(&p.parent_id) && !gone.contains(&p.id))
+    {
+        gone.insert(p.id);
+    }
+    let had = lib
+        .playlists
+        .iter()
+        .filter(|p| gone.contains(&p.id))
+        .flat_map(|p| p.track_ids.iter().copied())
+        .collect();
+    lib.playlists.retain(|p| !gone.contains(&p.id));
+    Ok(had)
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeleteDeviceTracksInput {
+    pub path: String,
+    /// Stick track IDs (`read_usb_library`).
+    pub track_ids: Vec<u32>,
+}
+
+#[derive(Debug, Default, Serialize, JsonSchema)]
+pub struct DeletedTracks {
+    /// Tracks deleted from the stick's library.
+    pub tracks: usize,
+    /// Audio and analysis files deleted.
+    pub files: usize,
+}
+
+pub struct DeleteDeviceTracks;
+
+impl Command for DeleteDeviceTracks {
+    const NAME: &'static str = "delete_device_tracks";
+    const DESCRIPTION: &'static str = "Deletes tracks from a USB stick: from its library and every playlist on it, and their audio and analysis files. Can't be undone (undo_device_edit has nothing to go back to afterwards).";
+    const EFFECT: Effect = Effect::Edit;
+    type Input = DeleteDeviceTracksInput;
+    type Output = DeletedTracks;
+
+    fn run(_: &mut Context, i: Self::Input) -> Result<DeletedTracks> {
+        delete_tracks(&i.path, |_| Ok(i.track_ids.into_iter().collect()))
+    }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ClearDeviceInput {
+    pub path: String,
+}
+
+pub struct ClearDevice;
+
+impl Command for ClearDevice {
+    const NAME: &'static str = "clear_device";
+    const DESCRIPTION: &'static str = "Deletes every track and playlist from a USB stick (TuneOx or rekordbox export), audio and analysis included, leaving an empty library players still read. Play histories stay. Can't be undone.";
+    const EFFECT: Effect = Effect::Edit;
+    type Input = ClearDeviceInput;
+    type Output = DeletedTracks;
+
+    fn run(_: &mut Context, i: Self::Input) -> Result<DeletedTracks> {
+        delete_tracks(&i.path, |lib| {
+            lib.playlists.clear();
+            Ok(lib.tracks.iter().map(|t| t.id).collect())
+        })
+    }
+}
+
+/// Deletes the tracks `pick` returns (it may change playlists too) from the
+/// stick's library, both formats, then their audio and analysis files where
+/// no track left uses them. The stick's undo steps go too: they'd bring
+/// back tracks without audio.
+fn delete_tracks(
+    path: &str,
+    pick: impl FnOnce(&mut DeviceLibrary) -> Result<HashSet<u32>>,
+) -> Result<DeletedTracks> {
+    let root = PathBuf::from(path);
+    let (gone, used) = edit(path, |_, lib| {
+        let ids = pick(lib)?;
+        let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut lib.tracks)
+            .into_iter()
+            .partition(|t| ids.contains(&t.id));
+        for p in &mut lib.playlists {
+            p.track_ids.retain(|id| !ids.contains(id));
+        }
+        let used: HashSet<String> = kept
+            .iter()
+            .flat_map(|t| [Some(&t.path), t.analysis_path.as_ref()])
+            .flatten()
+            .map(|p| p.to_lowercase())
+            .collect();
+        lib.tracks = kept;
+        Ok((gone, used))
+    })?;
+    let one = root.join(REKORDBOX_DIR).join("exportLibrary.db");
+    if one.is_file() && !gone.is_empty() {
+        let paths: Vec<String> = gone.iter().map(|t| t.path.clone()).collect();
+        match onelibrary::remove_tracks(&one, &paths) {
+            Ok(()) => remove_apple_double(&root, "/PIONEER/rekordbox/exportLibrary.db"),
+            Err(e) => eprintln!(
+                "{}: {e}; newer players still list the deleted tracks",
+                one.display()
+            ),
+        }
+    }
+    let _ = std::fs::remove_dir_all(root.join(UNDO_DIR));
+    let mut files = 0;
+    for t in &gone {
+        let anlz = t
+            .analysis_path
+            .as_deref()
+            .and_then(|a| a.strip_suffix(".DAT"));
+        // A file another track still uses stays.
+        let audio = Some(t.path.clone()).filter(|p| !used.contains(&p.to_lowercase()));
+        let analysis = anlz
+            .filter(|b| !used.contains(&format!("{b}.DAT").to_lowercase()))
+            .into_iter()
+            .flat_map(|b| ["DAT", "EXT", "2EX"].map(|ext| format!("{b}.{ext}")));
+        for stored in audio.into_iter().chain(analysis) {
+            // Only what an export puts there, never anything else on the stick.
+            let ours = stored.starts_with("/Contents/") || stored.starts_with("/PIONEER/USBANLZ/");
+            if ours
+                && !stored.contains("/../")
+                && crate::stick_manifest::remove_on_stick(&root, &stored)
+            {
+                files += 1;
+            }
+        }
+    }
+    Ok(DeletedTracks {
+        tracks: gone.len(),
+        files,
+    })
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -476,6 +622,63 @@ mod tests {
     use crate::export_usb::tests::setup;
     use crate::{ExportUsb, ExportUsbInput};
     use tuneox_pioneer::pdb;
+
+    #[test]
+    fn deletes_tracks_and_clears_a_stick() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (music, stick) = (tmp.path().join("music"), tmp.path().join("STICK"));
+        std::fs::create_dir_all(&music).unwrap();
+        std::fs::create_dir_all(&stick).unwrap();
+        let path = stick.display().to_string();
+        let mut ctx = setup(&music);
+        ExportUsb::run(
+            &mut ctx,
+            ExportUsbInput {
+                path: path.clone(),
+                playlist_ids: None,
+                replace_existing: false,
+                newer_players: None,
+                dry_run: false,
+            },
+        )
+        .unwrap();
+        let read = || pdb::read(stick.join("PIONEER/rekordbox/export.pdb")).unwrap();
+        let one = stick.join("PIONEER/rekordbox/exportLibrary.db");
+        let one_tracks = || {
+            one.is_file()
+                .then(|| onelibrary::read(&one).unwrap().tracks.len())
+        };
+        let on_stick = |p: &str| crate::export_usb::on_stick(&stick, p).is_file();
+        let before = read();
+        assert!(before.tracks.len() >= 2);
+        let t = before.tracks[0].clone();
+        assert!(on_stick(&t.path));
+
+        let out = DeleteDeviceTracks::run(
+            &mut ctx,
+            DeleteDeviceTracksInput {
+                path: path.clone(),
+                track_ids: vec![t.id],
+            },
+        )
+        .unwrap();
+        let after = read();
+        assert_eq!(out.tracks, 1);
+        assert_eq!(after.tracks.len(), before.tracks.len() - 1);
+        assert!(after.playlists.iter().all(|p| !p.track_ids.contains(&t.id)));
+        assert!(!on_stick(&t.path));
+        assert!(t.analysis_path.as_deref().is_none_or(|a| !on_stick(a)));
+        assert!(on_stick(&after.tracks[0].path));
+        if let Some(n) = one_tracks() {
+            assert_eq!(n, after.tracks.len());
+        }
+
+        ClearDevice::run(&mut ctx, ClearDeviceInput { path: path.clone() }).unwrap();
+        let cleared = read();
+        assert!(cleared.tracks.is_empty() && cleared.playlists.is_empty());
+        assert!(!on_stick(&after.tracks[0].path));
+        assert_eq!(one_tracks().unwrap_or(0), 0);
+    }
 
     #[test]
     fn edits_playlists_on_an_exported_stick() {
@@ -680,6 +883,7 @@ mod tests {
             DeleteDevicePlaylistInput {
                 path: path.clone(),
                 id: gigs,
+                with_tracks: false,
             },
         )
         .unwrap();

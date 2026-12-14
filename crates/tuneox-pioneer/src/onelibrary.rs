@@ -566,12 +566,39 @@ fn insert_list(conn: &Connection, table: &str, p: &PdbPlaylist, content: &[u32])
 /// player) are kept, renumbered if an edit now needs their ID, and ones only
 /// in the Device Library stay there.
 /// Tracks match by path; ones new to OneLibrary are added.
-pub fn sync_playlists(
-    path: impl AsRef<Path>,
-    before: &DeviceLibrary,
-    after: &DeviceLibrary,
-) -> Result<()> {
-    let path = path.as_ref();
+/// Removes the tracks with these stick paths (as the Device Library has
+/// them) from the stick's OneLibrary at `path`, with their playlist
+/// entries, cues and My Tags, in place.
+pub fn remove_tracks(path: impl AsRef<Path>, paths: &[String]) -> Result<()> {
+    edit_copy(path.as_ref(), |conn| {
+        let tx = conn.transaction()?;
+        for p in paths {
+            let ids = "(SELECT content_id FROM content WHERE lower(path) = lower(?1))";
+            for table in [
+                "playlist_content",
+                "history_content",
+                "cue",
+                "myTag_content",
+            ] {
+                tx.execute(
+                    &format!("DELETE FROM {table} WHERE content_id IN {ids}"),
+                    [p],
+                )?;
+            }
+            tx.execute("DELETE FROM content WHERE lower(path) = lower(?1)", [p])?;
+        }
+        tx.execute(
+            "UPDATE property SET numberOfContents = (SELECT count(*) FROM content)",
+            [],
+        )?;
+        tx.commit()?;
+        Ok(())
+    })
+}
+
+/// Edits a copy of the stick's OneLibrary at `path` (keyed, with a player's
+/// -wal folded in), then puts it back atomically.
+fn edit_copy(path: &Path, f: impl FnOnce(&mut Connection) -> Result<()>) -> Result<()> {
     let key = keys::onelibrary()?;
     let dir = tempfile::tempdir()?;
     let db = dir.path().join("exportLibrary.db");
@@ -592,7 +619,18 @@ pub fn sync_playlists(
         conn.pragma_update(None, "key", key)?;
         // Folds a player's -wal in and writes one self-contained file.
         conn.pragma_update(None, "journal_mode", "DELETE")?;
-        let one = read_conn(&conn)?;
+        f(&mut conn)?;
+    }
+    put(&db, path)
+}
+
+pub fn sync_playlists(
+    path: impl AsRef<Path>,
+    before: &DeviceLibrary,
+    after: &DeviceLibrary,
+) -> Result<()> {
+    edit_copy(path.as_ref(), |conn| {
+        let one = read_conn(conn)?;
         let tx = conn.transaction()?;
 
         let path_of = |lib: &DeviceLibrary| -> HashMap<u32, String> {
@@ -687,8 +725,8 @@ pub fn sync_playlists(
             )?;
         }
         tx.commit()?;
-    }
-    put(&db, path)
+        Ok(())
+    })
 }
 
 #[cfg(test)]
