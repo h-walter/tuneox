@@ -950,7 +950,9 @@ priority = "P1"
 commands = ["deck_set_master_tempo"]
 tests = ["master_tempo_keeps_the_pitch", "master_tempo_is_heard_on_the_playhead"]
 manual = ["A/B listen at ±8% against rekordbox: no audible artefacts on vocals"]
-notes = "MT button by the tempo readout, remembered per deck. Signalsmith Stretch (MIT) on the audio thread, read ahead by its latency so what you hear stays on the playhead (sync, quantize, waveforms). Two locked decks ≈ 1.7% CPU (release, M-series). Scrubbing and rates outside 0.25–4× play without it."
+notes = "MT button by the tempo readout, remembered per deck. Signalsmith Stretch (MIT) on the audio thread, read ahead by its latency so what you hear stays on the playhead (sync, quantize, waveforms). Two locked decks ≈ 1.7% CPU (release, M-series). Scrubbing and rates outside 0.25–4× play without it. 2026-12-15, real tracks: three vocal tracks (two sung, one rap), 30 s from just before each one's longest vocal section, through the offline engine at −8 %, 0 and +8 % with master tempo on and off. Locked: key within 3 cents of the original (vinyl: +133/−144 cents), speed ×1.083/×0.92; mel-spectrum difference from the time-matched original 1.5 dB against 2.7–3.7 dB for ffmpeg atempo on the same audio; onset sharpness 92–102 % of the original (slightly softer transients at +8 %)."
+
+verified = { "A/B listen at ±8% against rekordbox: no audible artefacts on vocals" = "2026-12-15 user: listened to the +8 % render beside rekordbox at +8 % with MT on: sounds good; Claude measurements in notes" }
 
 [[item]]
 id = "D05"
