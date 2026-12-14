@@ -612,7 +612,7 @@ mod tests {
     }
 
     #[test]
-    fn suggests_cues_where_the_bass_comes_and_goes_or_from_phrases() {
+    fn generates_cues_on_bar_lines_where_the_bass_comes_and_goes() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("track.wav");
         // 120 BPM: hats on every beat, the kick only in bars 9–16 and 25–32.
@@ -664,12 +664,12 @@ mod tests {
             {"start_us":40000000,"end_us":41000000},
             {"start_us":47500000,"end_us":60000000}]"#;
         ctx.library.set_vocals(1, Some(vocals)).unwrap();
-        // Six pads already set, away from the suggestions: two go on the
-        // last free pads (G, H), the rest become memory cues.
+        // Six pads already set, more than 2 bars from the suggestions: two
+        // go on the last free pads (G, H), the rest become memory cues.
         for pad in 0..6u8 {
             let cue = tuneox_core::Cue {
                 hot_cue: Some(pad),
-                start_us: 1_000_000 + 2_000_000 * pad as i64,
+                start_us: 22_000_000 + 1_000_000 * pad as i64,
                 end_us: None,
                 color: None,
                 comment: None,
@@ -699,7 +699,7 @@ mod tests {
             })
             .collect();
         let want = [
-            ("Start", 0.0),
+            ("Intro", 0.0),
             ("Vocal", 8.0),
             ("Drop", 16.0),
             ("Break", 32.0),
@@ -717,7 +717,7 @@ mod tests {
                 .map(|c| c.hot_cue)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(pad("Start"), [Some(6)]);
+        assert_eq!(pad("Intro"), [Some(6)]);
         assert_eq!(pad("Vocal"), [Some(7)]);
         assert_eq!(pad("Drop"), [None]);
         assert_eq!(pad("Break"), [None]);
@@ -762,7 +762,8 @@ mod tests {
                 .any(|c| c.comment.as_deref() == Some("Vocal chop"))
         );
         assert_eq!(cues.len(), 6 + 1 + 4);
-        // With phrases, a cue at each change of phrase.
+        // Phrases don't move cues off the bass changes: the one at 32 s is
+        // a Break whatever it's called.
         run(
             &mut ctx,
             "set_phrases",
@@ -772,17 +773,16 @@ mod tests {
         ] }),
         );
         let out = run(&mut ctx, "generate_cues", json!({ "track_id": 1 }));
-        assert_eq!(out["from"], "phrases");
+        assert_eq!(out["from"], "bass and phrases");
         let labels: Vec<_> = out["suggestions"]
             .as_array()
             .unwrap()
             .iter()
             .map(|s| s["label"].clone())
             .collect();
-        // Phrases at 0, 16 and 32 s; vocals come in at 8 and 48 s.
         assert_eq!(
             labels,
-            ["Intro", "Vocal", "Up", "Chorus", "Vocal"].map(|l| json!(l))
+            ["Intro", "Vocal", "Drop", "Break", "Drop + Vocal"].map(|l| json!(l))
         );
     }
 
