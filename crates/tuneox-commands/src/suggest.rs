@@ -142,8 +142,9 @@ impl Command for SuggestTracks {
 pub struct GenerateCuesInput {
     pub track_id: TrackId,
     /// Save the suggestions, named after them, on the free hot cue pads
-    /// A–H (what every player shows), then as memory cues (up to 10),
-    /// skipping places that already have a cue.
+    /// A–H (what every player shows), then as memory cues (up to 10).
+    /// Cues generated before are replaced; places with another cue are
+    /// skipped.
     #[serde(default)]
     pub apply: bool,
 }
@@ -166,6 +167,8 @@ pub struct GenerateCuesOutput {
     pub suggestions: Vec<CueSuggestion>,
     /// Cues saved with `apply`, hot and memory.
     pub added: usize,
+    /// Cues generated before that `apply` replaced.
+    pub removed: usize,
 }
 
 pub struct GenerateCues;
@@ -173,12 +176,33 @@ pub struct GenerateCues;
 /// A cue this close to another is the same cue.
 const SAME_US: i64 = 100_000;
 const MEMORY_CUES: usize = 10;
+
+/// Whether a cue's name is one generate_cues gives: a phrase, Start, Drop,
+/// Break or Vocal (or "… + Vocal").
+fn generated(name: &str) -> bool {
+    let name = name.strip_suffix(" + Vocal").unwrap_or(name);
+    matches!(
+        name,
+        "Intro"
+            | "Up"
+            | "Down"
+            | "Chorus"
+            | "Bridge"
+            | "Outro"
+            | "Start"
+            | "Drop"
+            | "Break"
+            | "Vocal"
+    ) || name
+        .strip_prefix("Verse ")
+        .is_some_and(|n| n.parse::<u8>().is_ok())
+}
 /// Hot cue pads A–H: the ones every player shows.
 const HOT_CUES: u8 = 8;
 
 impl Command for GenerateCues {
     const NAME: &'static str = "generate_cues";
-    const DESCRIPTION: &'static str = "Suggests cues for a track, rule-based and local: at each change of phrase (from rekordbox's phrase analysis or set_phrases), or without phrases, where the bass comes in or drops out on 8-bar boundaries of the beat grid (Start, Drop, Break), plus where the vocals come in (Vocal, from get_vocal_regions). Needs a beat grid. `apply` saves them, named after the suggestion, on the free hot cue pads A–H and then as memory cues, leaving existing cues alone.";
+    const DESCRIPTION: &'static str = "Generates cues for a track, rule-based and local: at each change of phrase (from rekordbox's phrase analysis or set_phrases), or without phrases, where the bass comes in or drops out on 8-bar boundaries of the beat grid (Start, Drop, Break), plus where the vocals come in (Vocal, from get_vocal_regions). Needs a beat grid. `apply` saves them, named after the suggestion, on the free hot cue pads A–H and then as memory cues, replacing cues it generated before (by name) and leaving others alone.";
     const EFFECT: Effect = Effect::Edit;
     type Input = GenerateCuesInput;
     type Output = GenerateCuesOutput;
@@ -299,9 +323,18 @@ pub(crate) fn generate_cues(
         }
     }
     suggestions.sort_by_key(|s| s.start_us);
-    let mut added = 0;
+    let (mut added, mut removed) = (0, 0);
     if input.apply {
-        let existing = library.cues(id)?;
+        // Cues generated before (named as generated ones are) make way;
+        // cues set by hand stay.
+        let (old, existing): (Vec<_>, Vec<_>) = library
+            .cues(id)?
+            .into_iter()
+            .partition(|c| c.comment.as_deref().is_some_and(generated));
+        if !old.is_empty() {
+            library.set_cues(id, &existing)?;
+        }
+        removed = old.len();
         let mut memory = existing.iter().filter(|c| c.hot_cue.is_none()).count();
         let mut free = (0..HOT_CUES).filter(|p| existing.iter().all(|c| c.hot_cue != Some(*p)));
         let new: Vec<&CueSuggestion> = suggestions
@@ -349,5 +382,6 @@ pub(crate) fn generate_cues(
         from: from.into(),
         suggestions,
         added,
+        removed,
     })
 }

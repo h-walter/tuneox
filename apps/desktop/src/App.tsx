@@ -1449,13 +1449,20 @@ export default function App() {
       items.push({
         label: "Generate cues",
         onSelect: async () => {
-          let added = 0;
+          let [added, removed] = [0, 0];
           for (const id of chosen) {
-            const r = await run<{ added: number }>("generate_cues", { track_id: id, apply: true }).catch((e) => (toast(e), null));
+            const r = await run<{ added: number; removed: number }>("generate_cues", { track_id: id, apply: true }).catch(
+              (e) => (toast(e), null),
+            );
             added += r?.added ?? 0;
+            removed += r?.removed ?? 0;
           }
-          toast(added ? `Added ${added} cue${added > 1 ? "s" : ""} at phrase changes, drops, breaks and vocals` : "No new cues to add");
-          if (added) tracksEdited(chosen);
+          toast(
+            added
+              ? `Generated ${added} cue${added > 1 ? "s" : ""} at phrase changes, drops, breaks and vocals${removed ? ` (replacing ${removed})` : ""}`
+              : "No cues to generate",
+          );
+          if (added || removed) tracksEdited(chosen);
         },
       });
     if (!onDevice)
