@@ -255,7 +255,7 @@ commands = ["library_summary", "list_playlists", "get_playlist", "list_tracks", 
 ui = ["list_playlists", "list_tracks"]
 tests = ["pages_through_tracks_and_finds_playlists"]
 notes = "Cmd/Ctrl+A in the track table (after clicking a track) selects every track in the list, playlist or collection. Scroll QA 2026-12-15: a temporary bench (not committed) scrolled the collection table from JS and timed every frame, on scratch libraries of 10,000 and 100,000 tracks (the 552-track rekordbox import repeated), window 1440x868 and 1728x1084. Steady scrolling (40 px a frame, ~2,400 px/s): median frame 17 ms, 99th percentile 18–19 ms at both sizes; the cleanest 100k run was 60.0 fps with the slowest frame 21 ms. Two earlier runs each had one ~600 ms freeze (once at 10k, once at 100k) that a third run didn't repeat. Jumping 2,000 px a frame (a new screenful every frame, far past real scrolling): 41–45 fps, 99th percentile 44 ms. Library size makes no difference (the table is virtualised). macOS Low Power Mode caps the webview at 30 fps, so measure on AC power."
-verified = { "Scroll a 10k and a 100k collection at 60 fps" = "2026-12-15 Claude: installed-style build on 10k and 100k scratch libraries, window in front, on AC power; see notes" }
+verified = { "Scroll a 10k and a 100k collection at 60 fps" = "2026-12-15 Claude: installed-style build on 10k and 100k scratch libraries, window in front, on AC power; see notes", "Click a track in a playlist, press Cmd+A: every track in the playlist is selected" = "2026-12-15 user, in the installed app" }
 manual = ["Scroll a 10k and a 100k collection at 60 fps", "Click a track in a playlist, press Cmd+A: every track in the playlist is selected"]
 
 [[item]]
