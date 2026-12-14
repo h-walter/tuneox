@@ -903,20 +903,24 @@ pub struct PlayerSetAutoCue;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PlayerSetAutoCueInput {
-    /// "off" (park at 0:00, the default), "first_beat", or "memory_cue" (the first memory cue, else the first beat).
+    /// "off" (park at 0:00, the default), "first_beat", "memory_cue" (the first memory cue, else the first beat), or "first_sound" (the first sound above `level_db`).
     pub mode: tuneox_audio::AutoCue,
+    /// "first_sound"'s threshold in dBFS, −78…0; the players offer −36 to −78 in 6 dB steps. Default −60.
+    #[serde(default)]
+    pub level_db: Option<f64>,
 }
 
 impl Command for PlayerSetAutoCue {
     const NAME: &'static str = "player_set_auto_cue";
-    const DESCRIPTION: &'static str = "rekordbox's Auto Cue, for both decks, from the next load: where a deck parks and sets its cue point when a track loads. \"off\": 0:00 (default); \"first_beat\": the beat grid's first beat; \"memory_cue\": the first memory cue (a memory loop is armed), else the first beat. rekordbox's silence-level variant isn't offered: the first beat is where the music starts on gridded tracks.";
+    const DESCRIPTION: &'static str = "rekordbox's Auto Cue, for both decks, from the next load: where a deck parks and sets its cue point when a track loads. \"off\": 0:00 (default); \"first_beat\": the beat grid's first beat; \"memory_cue\": the first memory cue (a memory loop is armed), else the first beat; \"first_sound\": the first sound louder than level_db (rekordbox's and the players' Auto Cue level), else 0:00.";
     const EFFECT: Effect = Effect::Playback;
     const PLAYER: bool = true;
     type Input = PlayerSetAutoCueInput;
     type Output = PlayerStatus;
 
     fn run(ctx: &mut Context, input: PlayerSetAutoCueInput) -> Result<PlayerStatus> {
-        Ok(ctx.engine()?.set_auto_cue(input.mode)?)
+        let level_db = input.level_db.unwrap_or(tuneox_audio::AUTO_CUE_LEVEL_DB);
+        Ok(ctx.engine()?.set_auto_cue(input.mode, level_db)?)
     }
 }
 

@@ -73,13 +73,14 @@ import {
   setSmartCue,
   setSyncPhase,
 } from "./decks/actions";
-import type { AutoCue } from "./decks/types";
+import { AUTO_CUE_LEVELS, type AutoCue } from "./decks/types";
 
-const AUTO_CUE_NEXT: Record<AutoCue, AutoCue> = { off: "first_beat", first_beat: "memory_cue", memory_cue: "off" };
+const AUTO_CUE_NEXT: Record<AutoCue, AutoCue> = { off: "first_beat", first_beat: "memory_cue", memory_cue: "first_sound", first_sound: "off" };
 const AUTO_CUE_LABEL: Record<AutoCue, string> = {
   off: "Auto Cue",
   first_beat: "Auto Cue: beat",
   memory_cue: "Auto Cue: memory",
+  first_sound: "Auto Cue: sound",
 };
 import { beginTrackDrag, setTrackDropHandler } from "./decks/drag";
 import { samplerStore } from "./decks/sampler";
@@ -1704,11 +1705,25 @@ export default function App() {
           </button>
           <button
             className={`tool-toggle${decks.autoCue !== "off" ? " on" : ""}`}
-            title="Auto Cue: where a deck parks when a track loads. Click to cycle: off (0:00) → first beat → first memory cue"
+            title="Auto Cue: where a deck parks when a track loads. Click to cycle: off (0:00) → first beat → first memory cue → first sound above the level"
             onClick={() => setAutoCue(AUTO_CUE_NEXT[decks.autoCue])}
           >
             {AUTO_CUE_LABEL[decks.autoCue]}
           </button>
+          {decks.autoCue === "first_sound" && (
+            <select
+              className="tool-toggle on"
+              title="Auto Cue level: the first sound louder than this is where a deck parks"
+              value={decks.autoCueLevel}
+              onChange={(e) => setAutoCue("first_sound", Number(e.target.value))}
+            >
+              {AUTO_CUE_LEVELS.map((db) => (
+                <option key={db} value={db}>
+                  {db} dB
+                </option>
+              ))}
+            </select>
+          )}
           <button
             className={`tool-toggle${decks.hotCueAutoLoad ? " on" : ""}`}
             aria-pressed={decks.hotCueAutoLoad}

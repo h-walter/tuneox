@@ -216,7 +216,7 @@ pub(crate) enum Control {
     },
     HotCueGate(bool),
     SmartCue(bool),
-    AutoCue(crate::AutoCue),
+    AutoCue(crate::AutoCue, f64),
     HotCueAutoLoad(bool),
     /// Quantize resolution in beats, all decks.
     QuantizeBeats(f64),
@@ -325,6 +325,7 @@ pub(crate) struct Snapshot {
     pub hot_cue_gate: bool,
     pub smart_cue: bool,
     pub auto_cue: crate::AutoCue,
+    pub auto_cue_level_db: f64,
     pub hot_cue_auto_load: bool,
     pub quantize_beats: f64,
     pub sync_bars: bool,
@@ -348,6 +349,7 @@ pub(crate) struct Core {
     /// the cue point there.
     smart_cue: bool,
     auto_cue: crate::AutoCue,
+    auto_cue_level_db: f64,
     hot_cue_auto_load: bool,
     /// Beat sync aligns the bar, not just the beat (a TuneOx extra).
     sync_bars: bool,
@@ -391,6 +393,7 @@ impl Core {
             hot_cue_gate: false,
             smart_cue: false,
             auto_cue: crate::AutoCue::Off,
+            auto_cue_level_db: crate::state::AUTO_CUE_LEVEL_DB,
             hot_cue_auto_load: true,
             sync_bars: false,
             device_rate: device_rate as f64,
@@ -569,7 +572,11 @@ impl Core {
                 if let Some(stems) = self.decks[deck].stems.take() {
                     self.discard(Garbage::Stems(stems));
                 }
-                self.decks[deck].after_load(self.auto_cue, self.hot_cue_auto_load);
+                self.decks[deck].after_load(
+                    self.auto_cue,
+                    self.auto_cue_level_db,
+                    self.hot_cue_auto_load,
+                );
                 if let Some(pcm) = pcm {
                     self.discard(Garbage::Track(pcm));
                 }
@@ -764,7 +771,10 @@ impl Core {
             Control::LoopRoll { deck, beats, press } => self.decks[deck].loop_roll(beats, press),
             Control::HotCueGate(on) => self.hot_cue_gate = on,
             Control::SmartCue(on) => self.smart_cue = on,
-            Control::AutoCue(mode) => self.auto_cue = mode,
+            Control::AutoCue(mode, level_db) => {
+                self.auto_cue = mode;
+                self.auto_cue_level_db = level_db;
+            }
             Control::HotCueAutoLoad(on) => self.hot_cue_auto_load = on,
             Control::QuantizeBeats(beats) => {
                 for deck in &mut self.decks {
@@ -1066,6 +1076,7 @@ impl Core {
             hot_cue_gate: self.hot_cue_gate,
             smart_cue: self.smart_cue,
             auto_cue: self.auto_cue,
+            auto_cue_level_db: self.auto_cue_level_db,
             hot_cue_auto_load: self.hot_cue_auto_load,
             quantize_beats: self.decks[0].quantize_beats,
             sync_bars: self.sync_bars,

@@ -81,9 +81,9 @@ pub use record::Recording;
 pub use sampler::{SAMPLER_SLOTS, SamplerMode, SamplerSlotState, SamplerState, SlotSettings};
 pub use sequencer::{SEQUENCER_STEPS, SequencerState, SequencerStep};
 pub use state::{
-    AutoCue, BendDirection, CensorState, ChannelState, DeckEvent, DeckState, EngineEvent,
-    HotCueState, LoopState, MemoryCueState, MixerState, OutputInfo, PlayerStatus, PreviewEvent,
-    PreviewState, SyncMode, SyncPhase,
+    AUTO_CUE_LEVEL_DB, AutoCue, BendDirection, CensorState, ChannelState, DeckEvent, DeckState,
+    EngineEvent, HotCueState, LoopState, MemoryCueState, MixerState, OutputInfo, PlayerStatus,
+    PreviewEvent, PreviewState, SyncMode, SyncPhase,
 };
 pub use tempo::Tempo;
 pub use vocal::{VocalFrames, detect_vocal_beats, runs as vocal_runs, vocal_beats};

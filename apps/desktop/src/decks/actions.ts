@@ -375,9 +375,9 @@ export function setSmartCue(on: boolean): void {
 }
 
 /** rekordbox's Auto Cue: where decks park on load (persisted; sent to the engine). */
-export function setAutoCue(mode: AutoCue): void {
-  settings.update({ autoCue: mode });
-  commands.autoCue(mode).catch(toast);
+export function setAutoCue(mode: AutoCue, level = settings.get().autoCueLevel): void {
+  settings.update({ autoCue: mode, autoCueLevel: level });
+  commands.autoCue(mode, level).catch(toast);
 }
 
 /** Whether loading fills the pads with the track's hot cues (persisted; sent to the engine). */
@@ -398,6 +398,7 @@ export function applyPlayerSettings(status: {
   sync_phase: SyncPhase;
   smart_cue: boolean;
   auto_cue?: AutoCue;
+  auto_cue_level_db?: number;
   hot_cue_auto_load?: boolean;
   decks: DeckState[];
 }): void {
@@ -409,7 +410,8 @@ export function applyPlayerSettings(status: {
   if (status.quantize_beats !== s.quantizeBeats) commands.quantizeValue(s.quantizeBeats).catch(toast);
   if (status.sync_phase !== s.syncPhase) commands.syncPhase(s.syncPhase).catch(toast);
   if (status.smart_cue !== s.smartCue) commands.smartCue(s.smartCue).catch(toast);
-  if ((status.auto_cue ?? "off") !== s.autoCue) commands.autoCue(s.autoCue).catch(toast);
+  if ((status.auto_cue ?? "off") !== s.autoCue || (status.auto_cue_level_db ?? -60) !== s.autoCueLevel)
+    commands.autoCue(s.autoCue, s.autoCueLevel).catch(toast);
   if ((status.hot_cue_auto_load ?? true) !== s.hotCueAutoLoad) commands.hotCueAutoLoad(s.hotCueAutoLoad).catch(toast);
 }
 

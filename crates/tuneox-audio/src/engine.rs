@@ -947,6 +947,7 @@ impl Engine {
             hot_cue_gate: snapshot.hot_cue_gate,
             smart_cue: snapshot.smart_cue,
             auto_cue: snapshot.auto_cue,
+            auto_cue_level_db: snapshot.auto_cue_level_db,
             hot_cue_auto_load: snapshot.hot_cue_auto_load,
             quantize_beats: snapshot.quantize_beats,
             sync_phase: if snapshot.sync_bars {
@@ -1713,9 +1714,15 @@ impl Engine {
 
     /// What beat sync aligns: the beat (rekordbox) or the bar, downbeat to
     /// downbeat (a TuneOx extra; bar sync moves a deck at most half a bar).
-    /// Where decks park on load (rekordbox's Auto Cue); next loads.
-    pub fn set_auto_cue(&self, mode: crate::AutoCue) -> Result<PlayerStatus> {
-        self.send(Control::AutoCue(mode))?;
+    /// Where decks park on load (rekordbox's Auto Cue), and the level
+    /// [`crate::AutoCue::FirstSound`] listens for in dBFS (−78…0); next loads.
+    pub fn set_auto_cue(&self, mode: crate::AutoCue, level_db: f64) -> Result<PlayerStatus> {
+        let level_db = if level_db.is_finite() {
+            level_db.clamp(-78.0, 0.0)
+        } else {
+            crate::state::AUTO_CUE_LEVEL_DB
+        };
+        self.send(Control::AutoCue(mode, level_db))?;
         Ok(self.status())
     }
 

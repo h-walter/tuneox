@@ -3433,14 +3433,17 @@ fn auto_cue_parks_on_load_and_hot_cues_can_wait_for_a_press() {
     );
 
     assert_eq!(
-        engine.set_auto_cue(AutoCue::FirstBeat).unwrap().auto_cue,
+        engine
+            .set_auto_cue(AutoCue::FirstBeat, -60.0)
+            .unwrap()
+            .auto_cue,
         AutoCue::FirstBeat
     );
     click_deck(&engine, 1, 120.0, 0.25, cues());
     let state = engine.deck(1).unwrap();
     assert_eq!((state.position_us, state.cue_us), (250_000, Some(250_000)));
 
-    engine.set_auto_cue(AutoCue::MemoryCue).unwrap();
+    engine.set_auto_cue(AutoCue::MemoryCue, -60.0).unwrap();
     click_deck(&engine, 1, 120.0, 0.25, cues());
     let state = engine.deck(1).unwrap();
     assert_eq!(
@@ -3471,6 +3474,90 @@ fn auto_cue_parks_on_load_and_hot_cues_can_wait_for_a_press() {
     );
     assert_eq!(state.position_us, 3_000_000, "recalling doesn't jump");
     assert_eq!(engine.hot_cue(1, 0, true).unwrap().position_us, 6_000_000);
+}
+
+/// C07: Auto Cue's first sound parks on the first frame at or above the
+/// level, and waits for the decoder when the sound isn't decoded yet.
+#[test]
+fn auto_cue_first_sound_parks_where_the_level_is_crossed() {
+    // 0.3 s of silence, a −50 dB hum to 0.5 s, then −6 dB.
+    let track = |rate: u32| -> Vec<f32> {
+        (0..rate as usize)
+            .flat_map(|i| {
+                let t = i as f64 / rate as f64;
+                let v = if t < 0.3 {
+                    0.0
+                } else if t < 0.5 {
+                    0.00316
+                } else {
+                    0.5
+                };
+                [v, v]
+            })
+            .collect()
+    };
+    let engine = Engine::offline(RATE);
+    let load = |samples: Vec<f32>| {
+        engine
+            .load(1, self::samples(RATE, samples, None, vec![]))
+            .unwrap();
+        render(&engine, 0.01);
+        let state = engine.deck(1).unwrap();
+        (state.position_us, state.cue_us)
+    };
+    engine.set_auto_cue(AutoCue::FirstSound, -60.0).unwrap();
+    assert_eq!(load(track(RATE)), (300_000, Some(300_000)));
+    assert_eq!(
+        engine
+            .set_auto_cue(AutoCue::FirstSound, -36.0)
+            .unwrap()
+            .auto_cue_level_db,
+        -36.0
+    );
+    assert_eq!(load(track(RATE)), (500_000, Some(500_000)));
+    assert_eq!(
+        load(vec![0.0; RATE as usize * 2]),
+        (0, None),
+        "a silent track stays at 0:00"
+    );
+
+    // Still decoding: the deck parks once the sound arrives, unless it was
+    // moved first.
+    let deck = |moved: bool| {
+        let pcm = std::sync::Arc::new(crate::pcm::TrackPcm::default());
+        pcm.begin(48_000, 48_000, Some(48_000));
+        let mut deck = crate::deck::Deck::default();
+        deck.load(crate::deck::LoadedTrack {
+            load_id: 1,
+            pcm: pcm.clone(),
+            grid: None,
+            hot_cues: [None; crate::deck::HOT_CUES],
+            memory_cues: [None; crate::deck::MEMORY_CUES],
+            gain_db: 0.0,
+        });
+        deck.after_load(AutoCue::FirstSound, -60.0, true);
+        let samples = track(48_000);
+        let mut writer = pcm.writer();
+        writer.write_interleaved(&samples[..2 * 4_800], 2);
+        writer.publish();
+        let (mut l, mut r) = (vec![0.0; 256], vec![0.0; 256]);
+        deck.render(&mut l, &mut r, 48_000.0);
+        assert_eq!(
+            (deck.pos, deck.cue),
+            (0.0, None),
+            "nothing loud decoded yet"
+        );
+        if moved {
+            deck.seek(0.05);
+        }
+        writer.write_interleaved(&samples[2 * 4_800..], 2);
+        writer.publish();
+        pcm.finish();
+        deck.render(&mut l, &mut r, 48_000.0);
+        (deck.pos, deck.cue)
+    };
+    assert_eq!(deck(false), (0.3, Some(0.3)));
+    assert_eq!(deck(true).1, None, "a deck moved meanwhile stays put");
 }
 
 /// D11: every file in `TUNEOX_CODEC_CORPUS` (a folder holding `source.wav`
