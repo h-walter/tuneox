@@ -642,8 +642,9 @@ feature = "Imported ANLZ waveforms displayed (BLUE/RGB/3Band)"
 rekordbox = "ANLZ PWV*"
 priority = "P1"
 commands = ["get_waveform"]
-tests = ["decodes_blue", "decodes_rgb", "decodes_three_band_and_gains"]
+tests = ["detail_is_tuneox_s_own_when_it_made_one", "decodes_blue", "decodes_rgb", "decodes_three_band_and_gains"]
 bun_tests = ["overview: 3Band paints blue at the bottom", "RGB detail widens 3-bit channels"]
+notes = "2026-12-14: the deck's scrolling (detail) waveform is TuneOx's own when it has one, as rekordbox's deck builds its own from the audio (research/rekordbox-decks.md §4.4); the ANLZ detail is what CDJs and MIX POINT LINK show. On Chapa (an MP3 from the user's stick) the ANLZ RGB detail drew the intro (-24 dB RMS) at 0–8 of 255, a blank gap with sound; TuneOx's own draws it at 41–58. Previews stay rekordbox's."
 
 [[item]]
 id = "A07"
