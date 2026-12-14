@@ -247,6 +247,11 @@ export interface UsbBackup {
   bytes: number;
 }
 
+export interface DeletedTracks {
+  tracks: number;
+  files: number;
+}
+
 export interface UsbLibrary {
   name: string;
   tracks: Track[];
@@ -439,7 +444,13 @@ export const api = {
     run<{ id: number }>("create_device_playlist", { path, name, parent_id: parentId, folder }),
   renameDevicePlaylist: (path: string, id: number, name: string) =>
     run<null>("rename_device_playlist", { path, id, name }),
-  deleteDevicePlaylist: (path: string, id: number) => run<null>("delete_device_playlist", { path, id }),
+  deleteDevicePlaylist: (path: string, id: number, withTracks = false) =>
+    run<DeletedTracks>("delete_device_playlist", { path, id, with_tracks: withTracks }),
+  /** Deletes tracks from the stick, audio included. Can't be undone. */
+  deleteDeviceTracks: (path: string, trackIds: number[]) =>
+    run<DeletedTracks>("delete_device_tracks", { path, track_ids: trackIds }),
+  /** Deletes every track and playlist from the stick. Can't be undone. */
+  clearDevice: (path: string) => run<DeletedTracks>("clear_device", { path }),
   /** Library track ids; copies audio and analysis to the stick as needed. */
   addToDevicePlaylist: (path: string, id: number, trackIds: number[]) =>
     run<{ added: number; audio_copied: number; missing: string[] }>("add_to_device_playlist", {

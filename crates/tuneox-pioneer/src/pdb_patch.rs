@@ -28,8 +28,8 @@ const PLAYLIST_ENTRIES: u32 = 8;
 const EXPORT_INFO: u32 = 19;
 
 /// Applies an edit to `export.pdb` bytes. `edit` gets the stick's library as
-/// TuneOx reads it and may change playlists and add tracks (new ids); changes
-/// to existing tracks are ignored. Returns the new file.
+/// TuneOx reads it and may change playlists, add tracks (new ids) and remove
+/// tracks; changes to existing tracks are ignored. Returns the new file.
 pub fn edit(data: &[u8], edit: impl FnOnce(&mut DeviceLibrary)) -> Result<Vec<u8>> {
     let before = pdb::parse(data)?;
     let mut lib = before.clone();
@@ -42,8 +42,22 @@ pub fn edit(data: &[u8], edit: impl FnOnce(&mut DeviceLibrary)) -> Result<Vec<u8
         .iter()
         .filter(|t| !known.contains(&t.id))
         .collect();
+    let kept: std::collections::HashSet<u32> = lib.tracks.iter().map(|t| t.id).collect();
+    let removed = before.tracks.iter().any(|t| !kept.contains(&t.id));
+    if removed {
+        // ponytail: play histories keep entries for removed tracks (players
+        // skip ids they can't find); drop them too if a player minds.
+        let rows = file.rows(TRACKS)?;
+        let rows = rows
+            .into_iter()
+            .filter(|r| le_u32(r, 0x48).is_none_or(|id| kept.contains(&id)))
+            .collect();
+        file.replace(TRACKS, rows)?;
+    }
     if !added.is_empty() {
         add_tracks(&mut file, &added)?;
+    }
+    if removed || !added.is_empty() {
         // Table 19 holds the track count players rely on.
         if let Some(mut info) = file.rows(EXPORT_INFO)?.into_iter().next() {
             info[4..8].copy_from_slice(&(lib.tracks.len() as u32).to_le_bytes());
