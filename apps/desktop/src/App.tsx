@@ -1452,7 +1452,7 @@ export default function App() {
             const r = await run<{ added: number }>("suggest_cues", { track_id: id, apply: true }).catch((e) => (toast(e), null));
             added += r?.added ?? 0;
           }
-          toast(added ? `Added ${added} memory cue${added > 1 ? "s" : ""} at phrase changes, drops and breaks` : "No new cues to suggest");
+          toast(added ? `Added ${added} cue${added > 1 ? "s" : ""} at phrase changes, drops and breaks` : "No new cues to suggest");
           if (added) tracksEdited(chosen);
         },
       });

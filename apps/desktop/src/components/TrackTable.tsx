@@ -246,6 +246,11 @@ export function TrackTable({
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (items.length === 0) return;
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a") {
+      e.preventDefault();
+      onSelect(selectedId ?? items[0].row.id, new Set(items.map(itemKey)));
+      return;
+    }
     const steps: Record<string, number> = {
       ArrowDown: 1,
       ArrowUp: -1,

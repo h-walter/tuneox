@@ -578,6 +578,27 @@ mod tests {
         );
         let engine = tuneox_audio::Engine::offline(48_000);
         let mut ctx = ctx.with_engine(engine.clone());
+        // Vocals from 8.9 s (nearest bar: 8 s), back after a short gap
+        // (not a new entrance), a blip (too short), and from 47.5 s (on the
+        // drop at 48 s).
+        let vocals = r#"[{"start_us":8900000,"end_us":14000000},
+            {"start_us":15000000,"end_us":20000000},
+            {"start_us":40000000,"end_us":41000000},
+            {"start_us":47500000,"end_us":60000000}]"#;
+        ctx.library.set_vocals(1, Some(vocals)).unwrap();
+        // Six pads already set, away from the suggestions: two go on the
+        // last free pads (G, H), the rest become memory cues.
+        for pad in 0..6u8 {
+            let cue = tuneox_core::Cue {
+                hot_cue: Some(pad),
+                start_us: 1_000_000 + 2_000_000 * pad as i64,
+                end_us: None,
+                color: None,
+                comment: None,
+                active_loop: false,
+            };
+            ctx.library.add_cue(1, &cue).unwrap();
+        }
         run(&mut ctx, "deck_load", json!({ "deck": 1, "track_id": 1 }));
         let out = run(
             &mut ctx,
@@ -586,7 +607,8 @@ mod tests {
         );
         assert_eq!(out["from"], "bass", "{out}");
         // The deck holding the track shows them at once.
-        assert_eq!(engine.deck(1).unwrap().memory_cues.len(), 4);
+        assert_eq!(engine.deck(1).unwrap().hot_cues.len(), 8);
+        assert_eq!(engine.deck(1).unwrap().memory_cues.len(), 3);
         let got: Vec<(String, f64)> = out["suggestions"]
             .as_array()
             .unwrap()
@@ -600,27 +622,35 @@ mod tests {
             .collect();
         let want = [
             ("Start", 0.0),
+            ("Vocal", 8.0),
             ("Drop", 16.0),
             ("Break", 32.0),
-            ("Drop", 48.0),
+            ("Drop + Vocal", 48.0),
         ];
         assert_eq!(got.len(), want.len(), "{out}");
         for ((label, at), (want_label, want_at)) in got.iter().zip(want) {
             assert!(label == want_label && (at - want_at).abs() < 0.6, "{out}");
         }
-        assert_eq!(out["added"], 4);
+        assert_eq!(out["added"], 5);
         let cues = ctx.library.cues(1).unwrap();
-        assert_eq!(
+        let pad = |label: &str| {
             cues.iter()
-                .filter(|c| c.comment.as_deref() == Some("Drop"))
-                .count(),
-            2
-        );
+                .filter(|c| c.comment.as_deref() == Some(label))
+                .map(|c| c.hot_cue)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(pad("Start"), [Some(6)]);
+        assert_eq!(pad("Vocal"), [Some(7)]);
+        assert_eq!(pad("Drop"), [None]);
+        assert_eq!(pad("Break"), [None]);
+        assert_eq!(pad("Drop + Vocal"), [None]);
         // Undo takes them off the deck too; redo puts them back.
         run(&mut ctx, "undo", json!({}));
+        assert_eq!(engine.deck(1).unwrap().hot_cues.len(), 6);
         assert_eq!(engine.deck(1).unwrap().memory_cues.len(), 0);
         run(&mut ctx, "redo", json!({}));
-        assert_eq!(engine.deck(1).unwrap().memory_cues.len(), 4);
+        assert_eq!(engine.deck(1).unwrap().hot_cues.len(), 8);
+        assert_eq!(engine.deck(1).unwrap().memory_cues.len(), 3);
         // Again: nothing new to add.
         assert_eq!(
             run(
@@ -647,7 +677,11 @@ mod tests {
             .iter()
             .map(|s| s["label"].clone())
             .collect();
-        assert_eq!(labels, [json!("Intro"), json!("Up"), json!("Chorus")]);
+        // Phrases at 0, 16 and 32 s; vocals come in at 8 and 48 s.
+        assert_eq!(
+            labels,
+            ["Intro", "Vocal", "Up", "Chorus", "Vocal"].map(|l| json!(l))
+        );
     }
 
     #[test]
