@@ -147,8 +147,7 @@ impl Command for GroupIntoPlaylists {
                 for id in old {
                     drop_playlist(lib, id)?;
                 }
-                let mut next = lib.playlists.iter().map(|p| p.id).max().unwrap_or(0) + 1;
-                let folder_id = next;
+                let folder_id = lib.playlists.iter().map(|p| p.id).max().unwrap_or(0) + 1;
                 lib.playlists.push(PdbPlaylist {
                     id: folder_id,
                     parent_id: 0,
@@ -160,9 +159,8 @@ impl Command for GroupIntoPlaylists {
                 place(lib, folder_id, 0, None)?;
                 let playlists = groups.len() as u32;
                 for (n, (name, track_ids)) in groups.into_iter().enumerate() {
-                    next += 1;
                     lib.playlists.push(PdbPlaylist {
-                        id: next,
+                        id: folder_id + 1 + n as u32,
                         parent_id: folder_id,
                         sort_order: n as u32,
                         name,
@@ -294,7 +292,8 @@ mod tests {
         import.commit().unwrap();
         let mut ctx = Context::new(library, None);
         for _ in 0..2 {
-            let out = run_json(&mut ctx, "group_into_playlists", json!({"field": "genre"})).unwrap();
+            let out =
+                run_json(&mut ctx, "group_into_playlists", json!({"field": "genre"})).unwrap();
             assert_eq!(out["playlists"], 2);
         }
         let all = ctx.library.playlists().unwrap();
