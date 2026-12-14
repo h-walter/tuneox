@@ -23,7 +23,7 @@ export class TileCache {
     return this.tiles.size;
   }
 
-  tile(key: string, index: number, wf: Waveform, columnsPerPixel: number, height: number, baselineAtBottom: boolean): HTMLCanvasElement {
+  tile(key: string, index: number, wf: Waveform, columnsPerPixel: number, height: number): HTMLCanvasElement {
     if (key !== this.key) {
       this.key = key;
       this.tiles.clear();
@@ -48,7 +48,7 @@ export class TileCache {
     if (!this.scratch || this.scratch.height !== height) this.scratch = new ImageData(TILE_WIDTH, height);
     paintDetailTile(
       wf,
-      { x0: index * TILE_WIDTH, width: TILE_WIDTH, height, columnsPerPixel, baselineAtBottom },
+      { x0: index * TILE_WIDTH, width: TILE_WIDTH, height, columnsPerPixel },
       new Uint32Array(this.scratch.data.buffer),
     );
     canvas.getContext("2d")!.putImageData(this.scratch, 0, 0);

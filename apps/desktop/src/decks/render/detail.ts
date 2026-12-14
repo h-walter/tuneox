@@ -1,6 +1,7 @@
-// The DUAL PLAYER's enlarged waveforms: deck A's half-waveform grows up from
-// its baseline, deck B's grows down from its own, facing each other around
-// one shared centre playhead (research/rekordbox-decks.md §1.2, §4.5).
+// The DUAL PLAYER's enlarged waveforms, one lane per deck, each mirrored
+// around its centre line as rekordbox 7 draws them (seen on screen; the
+// research notes' facing half-waveforms didn't match), around one shared
+// centre playhead (research/rekordbox-decks.md §1.2, §4.5).
 //
 // Layout, top to bottom: deck A's marker strip (hot cue flags, memory cue
 // triangles, bar counter), deck A's lane, a 2 px gap, deck B's lane, deck B's
@@ -164,12 +165,12 @@ export class DetailView {
       const last = Math.min(Math.floor((total - 1) / TILE_WIDTH), Math.floor((origin + g.width - 1) / TILE_WIDTH));
       const cache = this.tiles[i];
       for (let k = first; k <= last; k++) {
-        ctx.drawImage(cache.tile(key, k, wf, cpp, g.lane, up), k * TILE_WIDTH - origin, top);
+        ctx.drawImage(cache.tile(key, k, wf, cpp, g.lane), k * TILE_WIDTH - origin, top);
       }
       // Get the next tile ready in the direction of play.
       const ahead = last + 1;
       if (tileBudget > 0 && state.rate > 0 && ahead * TILE_WIDTH < total && !cache.has(key, ahead)) {
-        cache.tile(key, ahead, wf, cpp, g.lane, up);
+        cache.tile(key, ahead, wf, cpp, g.lane);
       }
     }
     if (lane.message) this.message(lane.message, top, g.lane);
