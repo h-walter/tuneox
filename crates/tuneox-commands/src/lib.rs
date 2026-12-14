@@ -19,7 +19,6 @@ mod change_sets;
 mod cue_edit;
 mod decks;
 mod device_playlists;
-mod group_playlists;
 mod devices;
 mod duplicates;
 mod dvs;
@@ -29,6 +28,7 @@ mod explorer;
 mod export_usb;
 mod file_tags;
 mod grid_edit;
+mod group_playlists;
 mod history;
 pub mod host;
 mod hot_cue_banks;
@@ -157,6 +157,9 @@ pub use grid_edit::{
     GridShiftBars, GridShiftInput, GridStretch, GridStretchInput, SetBeatGrid, SetBeatGridInput,
     SetBeatGridOutput,
 };
+pub use group_playlists::{
+    GroupField, GroupIntoPlaylists, GroupIntoPlaylistsInput, GroupIntoPlaylistsOutput,
+};
 pub use history::{
     GetHistory, GetHistoryInput, GetHistoryOutput, HistoryPlay, HistorySession, ImportUsbHistory,
     ImportUsbHistoryOutput, ListHistory, ListHistoryOutput,
@@ -196,7 +199,6 @@ pub use playlist_files::{
     ExportPlaylistFile, ExportPlaylistFileInput, ExportPlaylistFileOutput, ImportM3u,
     ImportM3uInput, ImportM3uOutput, PlaylistFileFormat,
 };
-pub use group_playlists::{GroupField, GroupIntoPlaylists, GroupIntoPlaylistsInput, GroupIntoPlaylistsOutput};
 pub use playlist_style::{GetPlaylistArtwork, SetPlaylistColor};
 pub use playlists::{
     AddToPlaylist, AddToPlaylistInput, CreatePlaylist, CreatePlaylistInput, CreateSmartPlaylist,
