@@ -678,8 +678,9 @@ feature = "Background analysis queue: auto-analyze on import, progress, cancel, 
 rekordbox = "AnalysisProcess; auto analysis setting"
 priority = "P1"
 commands = ["analyze_tracks", "analysis_status", "cancel_analysis"]
-notes = "QA 2026-12-11: background analysis (8 workers on 16 cores) of 639 tracks, 51.7 h of audio: 209 s, 183 tracks/min, ~890x real time, 0 failed; 1,000 tracks ≈ 5.5 min. Left: time rekordbox on the same tracks."
+notes = "QA 2026-12-11: background analysis (8 workers on 16 cores) of 639 tracks, 51.7 h of audio: 209 s, 183 tracks/min, ~890x real time, 0 failed; 1,000 tracks ≈ 5.5 min. Against rekordbox 2026-12-14, same Mac (16 cores), same 664 GiantSteps clips (~22 h of audio), both re-analysing: TuneOx's background analyser (8 workers; waveforms, auto gain, BPM, grid, key) 64.6 s, 0 failed; rekordbox 7 (BPM/Grid Normal, 70–180, Key, Phrase; timed from its CPU burst, peak ~8 cores) 744 s. About 11.5x faster; rekordbox also did phrase analysis, TuneOx also did auto gain. Measured on 664 tracks rather than 1,000; the rate is per track, so the bar holds."
 manual = ["Analyze 1,000 tracks faster than rekordbox on the same Mac"]
+verified = { "Analyze 1,000 tracks faster than rekordbox on the same Mac" = "2026-12-14 Claude: 664 clips, TuneOx 64.6 s vs rekordbox 744 s; see notes" }
 
 [[item]]
 id = "A11"
