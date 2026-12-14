@@ -66,6 +66,13 @@ pub struct ImportReport {
     pub stale_beat_grids: u64,
     /// Tracks whose audio file wasn't found on disk. They're still imported.
     pub missing_audio_files: u64,
+    /// Audio files copied into ~/Music/TuneOx/Collection, so the collection
+    /// doesn't depend on rekordbox's folders. rekordbox's files are left as
+    /// they are.
+    pub copied_into_tuneox: u64,
+    /// Tracks whose file couldn't be copied in (missing, or on a drive that
+    /// isn't plugged in). They point at the original until it's back.
+    pub not_copied: u64,
     /// Tracks whose analysis file wasn't found, so no beat grid was imported.
     pub missing_analysis_files: u64,
     pub unreadable_analysis_files: u64,
@@ -123,7 +130,7 @@ impl ImportReport {
 
 impl Command for ImportRekordbox {
     const NAME: &'static str = "import_rekordbox";
-    const DESCRIPTION: &'static str = "Imports tracks, playlists, cues and beat grids from a rekordbox 6/7 library. rekordbox's files are only read, never changed. Re-running it updates previously imported tracks instead of duplicating them; rekordbox's data wins, except cues and gain trims edited in TuneOx, which are kept. Use dry_run to preview.";
+    const DESCRIPTION: &'static str = "Imports tracks, playlists, cues and beat grids from a rekordbox 6/7 library. rekordbox's files are only read, never changed; the audio files are copied into ~/Music/TuneOx/Collection and the tracks point at the copies. Re-running it updates previously imported tracks instead of duplicating them; rekordbox's data wins, except cues and gain trims edited in TuneOx, which are kept. Use dry_run to preview.";
     const EFFECT: Effect = Effect::Edit;
     type Input = ImportRekordboxInput;
     type Output = ImportReport;
@@ -147,8 +154,18 @@ impl Command for ImportRekordbox {
         // Work on a copy so a running rekordbox is never locked out.
         let copy = snapshot(&master_path)?;
         let master = MasterDb::open_copy(copy.path().join("master.db"))?;
-        import(ctx, &master, &rekordbox_dir.join("share"), input.dry_run)
+        let report = import(ctx, &master, &rekordbox_dir.join("share"), input.dry_run)?;
+        copied_in(ctx, report)
     }
+}
+
+/// After an import, copies the imported files into the TuneOx folder.
+fn copied_in(ctx: &mut Context, mut report: ImportReport) -> Result<ImportReport> {
+    if !report.dry_run {
+        (report.copied_into_tuneox, report.not_copied) =
+            crate::add_files::copy_outside_tracks_in(ctx)?;
+    }
+    Ok(report)
 }
 
 pub struct ImportRekordboxXml;
@@ -165,7 +182,7 @@ pub struct ImportRekordboxXmlInput {
 
 impl Command for ImportRekordboxXml {
     const NAME: &'static str = "import_rekordbox_xml";
-    const DESCRIPTION: &'static str = "Imports a rekordbox XML collection (File > Export Collection in xml format, or one converted from Traktor or Serato): tracks with their tags, hot cues, memory cues and loops, beat grids from the tempo markers, and the playlist tree. Tracks already in TuneOx (by file path) are updated, not duplicated; cues edited in TuneOx are kept. Use dry_run to preview.";
+    const DESCRIPTION: &'static str = "Imports a rekordbox XML collection (File > Export Collection in xml format, or one converted from Traktor or Serato): tracks with their tags, hot cues, memory cues and loops, beat grids from the tempo markers, and the playlist tree. Each audio file is copied into ~/Music/TuneOx/Collection and the track points at the copy. Tracks already in TuneOx (by file path) are updated, not duplicated; cues edited in TuneOx are kept. Use dry_run to preview.";
     const EFFECT: Effect = Effect::Edit;
     type Input = ImportRekordboxXmlInput;
     type Output = ImportReport;
@@ -177,13 +194,14 @@ impl Command for ImportRekordboxXml {
             .map_err(|e| Error::InvalidInput(format!("{}: {e}", input.path.display())))?;
         let xml = tuneox_pioneer::xml::read(&text)
             .map_err(|e| Error::InvalidInput(format!("{}: {e}", input.path.display())))?;
-        import_library(
+        let report = import_library(
             ctx,
             xml.library,
             Analysis::Grids(xml.grids),
             input.dry_run,
             started,
-        )
+        )?;
+        copied_in(ctx, report)
     }
 }
 

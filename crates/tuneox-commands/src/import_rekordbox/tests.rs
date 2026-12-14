@@ -1034,3 +1034,47 @@ fn imports_the_other_rekordbox_7_tables() {
     assert_eq!(report.tag_list_tracks, 0);
     assert_eq!(ctx.library.tag_list().unwrap().len(), 2);
 }
+
+#[test]
+fn xml_import_copies_files_into_the_tuneox_folder() {
+    use serde_json::json;
+    let tmp = tempfile::tempdir().unwrap();
+    let song = tmp.path().join("one.mp3");
+    std::fs::write(&song, b"not really audio").unwrap();
+    let xml = tmp.path().join("collection.xml");
+    std::fs::write(
+        &xml,
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<DJ_PLAYLISTS Version="1.0.0"><COLLECTION Entries="1">
+  <TRACK TrackID="1" Name="One" Location="file://localhost{}"/>
+</COLLECTION></DJ_PLAYLISTS>"#,
+            song.display()
+        ),
+    )
+    .unwrap();
+    let music = tmp.path().join("TuneOx");
+    let mut ctx = Context::new(tuneox_library::Library::open_in_memory().unwrap(), None);
+    ctx.music_folder = Some(music.clone());
+
+    let report = crate::run_json(&mut ctx, "import_rekordbox_xml", json!({ "path": xml })).unwrap();
+    assert_eq!(report["copied_into_tuneox"], 1, "{report}");
+    let tracks = ctx.library.tracks(0, u32::MAX).unwrap();
+    assert_eq!(tracks.len(), 1);
+    assert_eq!(
+        tracks[0].info.path,
+        music
+            .join("Collection")
+            .join("one.mp3")
+            .display()
+            .to_string()
+    );
+    assert!(song.is_file(), "the original stays");
+
+    // Again: nothing new to copy, no duplicate, and the track keeps its copy.
+    let again = crate::run_json(&mut ctx, "import_rekordbox_xml", json!({ "path": xml })).unwrap();
+    assert_eq!(again["copied_into_tuneox"], 0, "{again}");
+    let tracks = ctx.library.tracks(0, u32::MAX).unwrap();
+    assert_eq!(tracks.len(), 1);
+    assert!(tracks[0].info.path.starts_with(&*music.to_string_lossy()));
+}
