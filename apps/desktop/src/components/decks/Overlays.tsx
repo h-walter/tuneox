@@ -1,6 +1,6 @@
 // App-level overlays: toasts, right-click menus and prompts.
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useToasts } from "../../decks/hooks";
 import { dismissToast } from "../../decks/toast";
 
@@ -191,4 +191,34 @@ export function Dialog({
       </form>
     </div>
   );
+}
+
+interface NameAsk {
+  title: string;
+  initial: string;
+  confirmLabel: string;
+  message?: string;
+}
+
+let showAsk: (ask: NameAsk & { done: (name: string | null) => void }) => void = () => {};
+
+/** Asks for a name in a dialog; null if cancelled. Use this, not
+ *  `window.prompt`, which does nothing in the Mac app's web view. */
+export function askName(ask: NameAsk): Promise<string | null> {
+  return new Promise((done) => showAsk({ ...ask, done }));
+}
+
+/** Where `askName` shows its dialog. Mount once, at the top of the app. */
+export function NamePrompt() {
+  const [ask, setAsk] = useState<Parameters<typeof showAsk>[0] | null>(null);
+  useEffect(() => {
+    showAsk = setAsk;
+  }, []);
+  if (!ask) return null;
+  const finish = (name: string | null) => {
+    setAsk(null);
+    ask.done(name);
+  };
+  const { done: _, ...props } = ask;
+  return <Dialog {...props} onSubmit={finish} onCancel={() => finish(null)} />;
 }
