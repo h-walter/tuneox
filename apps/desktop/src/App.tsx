@@ -1697,16 +1697,6 @@ export default function App() {
         <div className="brand">
           Tune<span>Ox</span>
         </div>
-        <input
-          ref={searchRef}
-          className="search"
-          type="search"
-          placeholder="Search title, artist, album, genre, label…"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => e.key === "Escape" && setQuery("")}
-          spellCheck={false}
-        />
         <div className="toolbar-status">
           {loading
             ? loading.total
@@ -2009,6 +1999,19 @@ export default function App() {
                     Imported {lastImport.tracks.found.toLocaleString()} tracks, {lastImport.playlists.found} playlists and{" "}
                     {lastImport.cues.toLocaleString()} cues in {(lastImport.elapsed_ms / 1000).toFixed(1)} s
                   </span>
+                )}
+                {/* Right above the list it filters, not up in the toolbar. */}
+                {view.kind !== "explorer" && (
+                  <input
+                    ref={searchRef}
+                    className="search"
+                    type="search"
+                    placeholder="Search title, artist, album, genre, label…"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    onKeyDown={(e) => e.key === "Escape" && setQuery("")}
+                    spellCheck={false}
+                  />
                 )}
               </div>
               {view.kind === "explorer" ? (

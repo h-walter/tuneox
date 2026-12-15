@@ -80,6 +80,7 @@ fn track(a: &HashMap<String, String>) -> Option<RbTrack> {
         genre: get("Genre").map(Into::into),
         label: get("Label").map(Into::into),
         remixer: get("Remixer").map(Into::into),
+        composer: get("Composer").map(Into::into),
         comment: get("Comments").map(Into::into),
         key: get("Tonality").and_then(MusicalKey::parse),
         bpm: num("AverageBpm").filter(|&b| b > 0.0),

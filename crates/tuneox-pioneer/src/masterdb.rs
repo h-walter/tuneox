@@ -540,6 +540,15 @@ impl MasterDb {
     }
 
     fn tracks(&self) -> Result<Vec<RbTrack>> {
+        // ponytail: older or partial databases may lack ComposerID; imported as none.
+        let composer = match self
+            .columns("djmdContent")
+            .iter()
+            .any(|c| c == "ComposerID")
+        {
+            true => "composer.Name",
+            false => "NULL",
+        };
         let mut stmt = self.conn.prepare(&format!(
             "SELECT c.ID, c.FolderPath, c.Title, artist.Name, album.Name, genre.Name,
                     label.Name, remixer.Name, c.Commnt, key.ScaleName, c.BPM, c.Length,
@@ -549,15 +558,22 @@ impl MasterDb {
                     (SELECT GainHigh FROM djmdMixerParam
                      WHERE ContentID = c.ID AND rb_local_deleted = 0 LIMIT 1),
                     (SELECT GainLow FROM djmdMixerParam
-                     WHERE ContentID = c.ID AND rb_local_deleted = 0 LIMIT 1)
+                     WHERE ContentID = c.ID AND rb_local_deleted = 0 LIMIT 1),
+                    {composer}
              FROM djmdContent c
              LEFT JOIN djmdArtist artist ON artist.ID = c.ArtistID
              LEFT JOIN djmdAlbum album ON album.ID = c.AlbumID
              LEFT JOIN djmdGenre genre ON genre.ID = c.GenreID
              LEFT JOIN djmdLabel label ON label.ID = c.LabelID
              LEFT JOIN djmdArtist remixer ON remixer.ID = c.RemixerID
+             {}
              LEFT JOIN djmdKey key ON key.ID = c.KeyID
              WHERE c.rb_local_deleted = 0{}",
+            if composer == "NULL" {
+                ""
+            } else {
+                "LEFT JOIN djmdArtist composer ON composer.ID = c.ComposerID"
+            },
             self.not_in_trash("c.ID", "djmdTrashContent")
         ))?;
         let rows = stmt.query_map([], |r| {
@@ -569,6 +585,7 @@ impl MasterDb {
                 genre: text(r, 5),
                 label: text(r, 6),
                 remixer: text(r, 7),
+                composer: text(r, 26),
                 comment: text(r, 8),
                 key: text(r, 9).and_then(|k| MusicalKey::parse(&k)),
                 bpm: int(r, 10).filter(|&b| b > 0).map(|b| b as f64 / 100.0),

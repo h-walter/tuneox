@@ -596,6 +596,7 @@ pub fn read_tags(path: &Path) -> Option<tuneox_core::TrackInfo> {
                 Some(T::Genre(s)) => info.genre = text(s),
                 Some(T::Label(s)) => info.label = text(s),
                 Some(T::Remixer(s)) => info.remixer = text(s),
+                Some(T::Composer(s)) => info.composer = text(s),
                 Some(T::Comment(s)) => info.comment = text(s),
                 Some(T::InitialKey(s)) => info.key = MusicalKey::parse(s.trim()),
                 Some(T::Bpm(bpm)) if *bpm > 0 => info.bpm = Some(*bpm as f64),

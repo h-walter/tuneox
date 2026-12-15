@@ -35,6 +35,8 @@ pub struct UpdateTracksInput {
     #[serde(default, deserialize_with = "present")]
     pub remixer: Option<Option<String>>,
     #[serde(default, deserialize_with = "present")]
+    pub composer: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
     pub comment: Option<Option<String>>,
     #[serde(default, deserialize_with = "present")]
     pub year: Option<Option<u16>>,
@@ -55,7 +57,7 @@ pub struct UpdateTracksOutput {
 
 impl Command for UpdateTracks {
     const NAME: &'static str = "update_tracks";
-    const DESCRIPTION: &'static str = "Edits tags (title, artist, album, genre, label, remixer, comment, year, track number, key, BPM) of one or more tracks in one go. Leave a field out to keep it, set it to null to clear it. Edited tags survive a rekordbox re-import; key and BPM do once the analysis is locked (set_analysis_lock). The audio files aren't changed.";
+    const DESCRIPTION: &'static str = "Edits tags (title, artist, album, genre, label, remixer, composer, comment, year, track number, key, BPM) of one or more tracks in one go. Leave a field out to keep it, set it to null to clear it. Edited tags survive a rekordbox re-import; key and BPM do once the analysis is locked (set_analysis_lock). The audio files aren't changed.";
     const EFFECT: Effect = Effect::Edit;
     type Input = UpdateTracksInput;
     type Output = UpdateTracksOutput;
@@ -68,6 +70,7 @@ impl Command for UpdateTracks {
             genre: input.genre,
             label: input.label,
             remixer: input.remixer,
+            composer: input.composer,
             comment: input.comment,
             year: input.year,
             track_number: input.track_number,

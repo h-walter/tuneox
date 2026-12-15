@@ -236,6 +236,8 @@ fn stick_tags(t: &PdbTrack) -> TrackEdit {
         genre: text(&t.genre),
         label: text(&t.label),
         remixer: text(&t.remixer),
+        // The stick reader doesn't read composers: keep the library's.
+        composer: None,
         comment: text(&t.comment),
         year: Some((t.year > 0).then_some(t.year)),
         track_number: Some((t.track_number > 0).then_some(t.track_number)),

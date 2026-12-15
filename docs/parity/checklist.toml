@@ -452,8 +452,8 @@ feature = "Related Tracks: rule sets by artist, BPM, colour, comment, composer, 
 rekordbox = "db::RelatedTrack*Search, browse::RelatedTracksSetting, djmdRelatedTracks"
 priority = "P1"
 commands = ["related_tracks", "save_related_tracks_rule"]
-tests = ["related_tracks_follow_the_rules"]
-notes = "Rule sets of key (same or compatible on the Camelot wheel), BPM within ±n%, artist, genre, label, colour, comment, year, format, rating, played together (a history) and a shared My Tag; all rules or any. Four built-in sets (Mixable, Same artist, Same label, Played together); saved sets in related-tracks.json next to the library. Shown under the selected track's details: drag to a deck or playlist, double-click to load. Not built: composer (TuneOx doesn't store it) and date added."
+tests = ["related_tracks_follow_the_rules", "composer_and_date_added_rules_match_what_the_library_stores", "imports_related_track_rules"]
+notes = "Rule sets of key (same or compatible on the Camelot wheel), BPM within ±n%, artist, genre, label, colour, comment, composer, remixer, year, date added (within n days), format, rating, played together (a history) and a shared My Tag; all rules or any. Four built-in sets (Mixable, Same artist, Same label, Played together); saved sets in related-tracks.json next to the library. Shown under the selected track's details: drag to a deck or playlist, double-click to load. The composer is stored from rekordbox imports (djmdContent.ComposerID), rekordbox XML, audio-file tags and Reload Tag, editable in Edit tags, shown in an optional Composer column and matched by search; rekordbox's Composer, Remixer and Date Added rules import. Stick imports keep the library's composer (the export.pdb composer column isn't read). The track search box now sits above the track list instead of in the toolbar; ⌘F still focuses it."
 
 [[item]]
 id = "B05"

@@ -536,6 +536,8 @@ function cell(column: Column, { row, position }: Item) {
       return span("muted", row.label, row.label ?? undefined);
     case "remixer":
       return span("muted", row.remixer, row.remixer ?? undefined);
+    case "composer":
+      return span("muted", row.composer, row.composer ?? undefined);
     case "comment":
       return span("muted", row.comment, row.comment ?? undefined);
     case "year":
