@@ -3,7 +3,7 @@
 // TuneOx's extras (EQ knobs, channel faders, master volume) live behind the
 // "Mixer" toggle.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { applyEngineMixer, mixerSet } from "../../decks/actions";
 import { meterFill } from "../../decks/meter";
 import { commands, type BeatFxInput, type LinkStatus, type Recording } from "../../decks/commands";
@@ -326,6 +326,17 @@ function RecordButton() {
     commands.recordStatus().then(setRecording, () => {});
   }, []);
   const going = recording !== null;
+  // ponytail: minutes left at 48 kHz 24-bit stereo; a higher device rate fills a little sooner.
+  const minutesLeft = recording?.free_bytes != null ? recording.free_bytes / (48000 * 6 * 60) : null;
+  const low = minutesLeft !== null && minutesLeft < 10;
+  const warned = useRef(false);
+  useEffect(() => {
+    if (!going) warned.current = false;
+    else if (low && !warned.current) {
+      warned.current = true;
+      toast(`Disk almost full: about ${Math.max(0, Math.floor(minutesLeft!))} min of recording left`);
+    }
+  }, [going, low, minutesLeft]);
   useEffect(() => {
     if (!going) return;
     const timer = setInterval(() => commands.recordStatus().then(setRecording, () => {}), 500);
@@ -372,18 +383,18 @@ function RecordButton() {
       />
     )}
     <DeckButton
-      className="rec"
+      className={`rec${low ? " low-disk" : ""}`}
       active={recording !== null}
       title={
         recording
-          ? `Recording the master to ${recording.path} · click to stop`
+          ? `Recording the master to ${recording.path}${minutesLeft !== null ? ` · about ${Math.floor(minutesLeft)} min of disk left` : ""} · click to stop`
           : last
             ? `Record the master (last: ${last.path}, ${clock(last.seconds)})`
             : "Record the master · right-click for auto split, normalize and import"
       }
       onClick={toggle}
     >
-      {recording ? `● ${clock(recording.seconds)}` : "REC"}
+      {recording ? `● ${clock(recording.seconds)}${low ? ` · ${Math.max(0, Math.floor(minutesLeft!))} min left` : ""}` : "REC"}
     </DeckButton>
     </span>
   );

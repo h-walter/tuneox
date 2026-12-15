@@ -303,6 +303,7 @@ export interface AddFilesReport {
 export interface TrackIssueData {
   quality: { track_id: number; quality: "low" | "medium" | "full" | "unclear"; cutoff_hz?: number }[];
   dismissed: { track_id: number; issue: string }[];
+  stale_grids: number[];
 }
 
 export const api = {

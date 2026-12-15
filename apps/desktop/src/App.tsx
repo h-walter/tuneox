@@ -304,6 +304,7 @@ export default function App() {
       clearTimeout(timer);
       timer = setTimeout(async () => {
         load();
+        loadIssues().catch(() => {}); // a fresh grid clears stale_grid
         refreshStaged().catch(() => {});
         setView((v) => ({ ...v }));
         if (command === "stage_changes") {
@@ -334,7 +335,7 @@ export default function App() {
       clearTimeout(timer);
       unlisten.then((stop) => stop());
     };
-  }, [load, refreshStaged]);
+  }, [load, loadIssues, refreshStaged]);
 
   // Playlist, history and My Tag contents come from the core; everything else is local.
   useEffect(() => {
