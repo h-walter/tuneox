@@ -311,7 +311,7 @@ pub(crate) fn on_stick(root: &Path, stored: &str) -> PathBuf {
     root.join(stored.trim_start_matches('/'))
 }
 
-fn track_info(root: &Path, t: &PdbTrack) -> TrackInfo {
+pub(crate) fn track_info(root: &Path, t: &PdbTrack) -> TrackInfo {
     let path = on_stick(root, &t.path).display().to_string();
     TrackInfo {
         file_type: FileType::from_extension(&path),
@@ -378,6 +378,7 @@ impl Command for ImportUsbTracks {
             .unwrap_or_default();
         let import = ctx.library.import("usb", &name)?;
         let mut ids = Vec::with_capacity(input.track_ids.len());
+        let mut tracks = Vec::with_capacity(input.track_ids.len());
         for id in input.track_ids {
             let t = lib
                 .tracks
@@ -405,8 +406,10 @@ impl Command for ImportUsbTracks {
                 import.replace_cues(track, &cues)?;
             }
             ids.push(track);
+            tracks.push((t, track));
         }
         import.commit()?;
+        crate::stick_edits::take_player_changes(ctx, root, &tracks)?;
         Ok(ImportUsbTracksOutput { track_ids: ids })
     }
 }

@@ -163,7 +163,7 @@ fn pvbr(mp3_samples: Option<u32>) -> Vec<u8> {
 }
 
 /// `PQTZ`: bar position, BPM × 100 and time in ms per beat.
-fn pqtz(grid: &BeatGrid) -> Vec<u8> {
+pub(super) fn pqtz(grid: &BeatGrid) -> Vec<u8> {
     let mut h = vec![0; 4];
     h.extend(0x80000u32.to_be_bytes());
     h.extend((grid.beats.len() as u32).to_be_bytes());

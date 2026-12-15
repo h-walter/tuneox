@@ -65,6 +65,7 @@ import { previewSkip, previewToggle } from "./decks/preview";
 import { onUndone, pushUndo, undoLast } from "./undo";
 import { forgetThumbnail, refreshThumbnailMarks } from "./decks/thumbnails";
 import { onTracksEdited, trackData, tracksEdited } from "./decks/trackData";
+import { onStickSaved, rememberStickTracks, saveStickEdits } from "./stickEdits";
 import { forgetArtwork, PlaylistArtwork } from "./components/Artwork";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
@@ -205,6 +206,7 @@ export default function App() {
   useEffect(
     () =>
       onTracksEdited(async (ids) => {
+        saveStickEdits(ids);
         ids.forEach((id) => trackData.refresh(id));
         refreshThumbnailMarks(ids);
         setDetailVersion((v) => v + 1);
@@ -822,12 +824,15 @@ export default function App() {
         playlists: library.playlists.map((p) => ({ ...p, track_ids: p.track_ids.flatMap((id) => toLibrary.get(id) ?? []) })),
         histories: library.histories.map((h) => ({ ...h, track_ids: h.track_ids.flatMap((id) => toLibrary.get(id) ?? []) })),
       };
+      rememberStickTracks(ids);
       if (current) setUsb({ path: devicePath, library: mapped });
     })().catch((e) => current && setError(`Couldn't read the USB stick: ${e}`));
     return () => {
       current = false;
     };
   }, [devicePath, stickVersion]);
+
+  useEffect(() => onStickSaved(() => setStickVersion((v) => v + 1)), []);
 
   const usbRows = useMemo(() => new Map((usb?.library.tracks ?? []).map((t) => [t.id, toRow(t)])), [usb]);
 
@@ -1003,7 +1008,7 @@ export default function App() {
       const fresh = await Promise.all(ids.map((id) => api.track(id)));
       setTracks((current) => {
         const next = new Map(current);
-        for (const d of fresh) next.set(d.track.id, toRow(d.track));
+        for (const d of fresh) if (next.has(d.track.id)) next.set(d.track.id, toRow(d.track));
         return next;
       });
       tracksEdited(ids);
@@ -1026,6 +1031,12 @@ export default function App() {
   // ⌘I edits the selected tracks.
   const editSelected = useRef(() => {});
   editSelected.current = () => {
+    if (view.kind === "device") {
+      // The stick's rows lack what only the library has, like the lock.
+      const ids = new Set(base.filter((item) => selectedKeys.has(itemKey(item))).map((item) => item.row.id));
+      attempt(Promise.all([...ids].map((id) => api.track(id)))).then((r) => r?.length && setEditing(r.map((d) => toRow(d.track))));
+      return;
+    }
     const rows = selectedRows();
     if (rows.length > 0) setEditing(rows);
   };
@@ -1049,6 +1060,9 @@ export default function App() {
   const [analyzing, setAnalyzing] = useState(0);
   const analysisSeq = useRef(0);
   const polling = useRef(false);
+  // Stick tracks Analyze was asked for: the result goes on the stick. Not
+  // what loading one on a deck fills in by itself.
+  const analyzedForStick = useRef(new Set<number>());
   const pollAnalysis = useCallback(async () => {
     if (polling.current) return;
     polling.current = true;
@@ -1060,6 +1074,7 @@ export default function App() {
           forgetThumbnail(id);
           trackData.forget(id);
         }
+        saveStickEdits(s.finished.filter((id) => analyzedForStick.current.delete(id)));
         if (s.finished.length) {
           setDetailVersion((v) => v + 1);
           // Analysis can set BPM and auto gain: refresh those rows.
@@ -1677,15 +1692,10 @@ export default function App() {
       { label: "New playlist…", onSelect: () => setAsk({ kind: "new", trackIds: chosen }) },
       ...targets,
     ];
-    // The collection's own items; a stick track has the rest too (its
-    // analysis, cues and tags live in TuneOx's library, not on the stick).
-    if (!onDevice) {
-      items.push(
-        { label: `Edit info${plural}…`, onSelect: () => editSelected.current() },
-        ...(chosen.length === 1
-          ? [{ label: "Edit mode…", onSelect: () => setEditMode({ id: chosen[0], title: tracks.get(chosen[0])?.title ?? "" }) }]
-          : []),
-      );
+    // A stick track's edits are saved on the stick (stickEdits.ts).
+    items.push({ label: `Edit info${plural}…`, onSelect: () => editSelected.current() });
+    if (!onDevice && chosen.length === 1) {
+      items.push({ label: "Edit mode…", onSelect: () => setEditMode({ id: chosen[0], title: tracks.get(chosen[0])?.title ?? "" }) });
     }
     items.push({ label: `Analyze${plural}…`, onSelect: () => setAnalysisSettings(chosen) });
     if (!onDevice) items.push({ label: `Add to${plural}`, onSelect: () => {}, submenu: addItems });
@@ -2101,7 +2111,7 @@ export default function App() {
             <TrackDetail
               trackId={selectedId}
               version={detailVersion}
-              onEdit={onDevice ? undefined : () => editSelected.current()}
+              onEdit={() => editSelected.current()}
               rowOf={onDevice ? undefined : (id) => tracks.get(id)}
             />
           </>
@@ -2148,7 +2158,7 @@ export default function App() {
         />
       )}
       {editing && (
-        <EditTracks tracks={editing} onCancel={() => setEditing(null)} onSave={(changes) => saveEdits(editing, changes)} />
+        <EditTracks tracks={editing} onStick={onDevice} onCancel={() => setEditing(null)} onSave={(changes) => saveEdits(editing, changes)} />
       )}
       {addMenu && (
         <ContextMenu
@@ -2301,6 +2311,7 @@ export default function App() {
           tracks={analysisSettings.length}
           onClose={() => setAnalysisSettings(null)}
           onAnalyze={async () => {
+            if (onDevice) analysisSettings.forEach((id) => analyzedForStick.current.add(id));
             const n = await analyze(analysisSettings);
             toast(n ? `Analysing ${n} track${n > 1 ? "s" : ""}` : "Their analysis is locked");
           }}

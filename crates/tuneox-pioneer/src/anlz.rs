@@ -80,7 +80,7 @@ impl AnlzFile {
     /// `path`, as a copy for a USB stick needs: players match analysis to
     /// audio by this path. Other sections are kept byte for byte.
     pub fn with_path(&self, path: &str) -> Vec<u8> {
-        self.rewrite(path, None)
+        self.rewrite(path, None, None)
     }
 
     /// Like [`with_path`](Self::with_path), with the cue lists replaced by
@@ -89,10 +89,32 @@ impl AnlzFile {
     /// and every memory cue in `PCOB`; an `.EXT` gets the hot cues after C
     /// in `PCOB` and all of them in `PCO2`.
     pub fn with_path_and_cues(&self, path: &str, cues: &[AnlzCue]) -> Vec<u8> {
-        self.rewrite(path, Some(cues))
+        self.rewrite(path, Some(cues), None)
     }
 
-    fn rewrite(&self, path: &str, cues: Option<&[AnlzCue]>) -> Vec<u8> {
+    /// Like [`with_path_and_cues`](Self::with_path_and_cues), with the beat
+    /// grid replaced too: `PQTZ` in a `.DAT`, and in an `.EXT` the sections
+    /// that describe the old grid go (`PQT2`, and `PSSI` unless `grid` has
+    /// the beats its phrases count in).
+    pub fn with_path_cues_and_grid(
+        &self,
+        path: &str,
+        cues: &[AnlzCue],
+        grid: &BeatGrid,
+        same_beats: bool,
+    ) -> Vec<u8> {
+        self.rewrite(path, Some(cues), Some((grid, same_beats)))
+    }
+
+    fn rewrite(
+        &self,
+        path: &str,
+        cues: Option<&[AnlzCue]>,
+        grid: Option<(&BeatGrid, bool)>,
+    ) -> Vec<u8> {
+        // A `.DAT` without a grid gets one after its seek index, where
+        // rekordbox puts it; an `.EXT` has no seek index.
+        let no_grid = self.section(b"PQTZ").is_none();
         let header_len = be_u32(&self.data, 4).unwrap_or(0) as usize;
         let mut out = self.data[..header_len].to_vec();
         let ext = self.section(b"PCO2").is_some();
@@ -136,9 +158,15 @@ impl AnlzFile {
                     let body: Vec<u8> = list.into_iter().flat_map(pcp2).collect();
                     out.extend(section_bytes(b"PCO2", &header, &body));
                 }
+                b"PQTZ" if let Some((grid, _)) = grid => out.extend(build::pqtz(grid)),
+                b"PQT2" if grid.is_some() => {}
+                b"PSSI" if grid.is_some_and(|(_, same_beats)| !same_beats) => {}
                 _ => {
                     out.extend(s.header);
                     out.extend(s.body);
+                    if let Some((grid, _)) = grid.filter(|_| no_grid && &s.fourcc == b"PVBR") {
+                        out.extend(build::pqtz(grid));
+                    }
                 }
             }
         }

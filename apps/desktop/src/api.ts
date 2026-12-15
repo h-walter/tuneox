@@ -358,6 +358,9 @@ export const api = {
   setAudioDevice: (choice: OutputChoice) => run<OutputChoice>("set_audio_device", choice),
   updateTracks: (ids: number[], changes: object) =>
     run<{ updated: number }>("update_tracks", { ids, ...changes }),
+  /** Writes stick tracks' cues, grid and tags to their stick, where they differ. */
+  saveToStick: (ids: number[]) =>
+    run<{ analysis: number; tags: number; sticks: string[] }>("save_to_stick", { track_ids: ids }),
   analyzeTracks: (ids?: number[]) => run<{ count: number }>("analyze_tracks", ids ? { ids } : {}),
   analysisStatus: (since: number) => run<AnalysisStatus>("analysis_status", { since }),
   cancelAnalysis: () => run<{ count: number }>("cancel_analysis"),

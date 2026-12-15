@@ -53,6 +53,7 @@ mod sequencer;
 pub(crate) mod stems;
 mod stick_backup;
 mod stick_cues;
+mod stick_edits;
 mod stick_home;
 mod stick_manifest;
 mod suggest;
@@ -230,6 +231,7 @@ pub use split::{
 pub use stems::{DeckStemSet, SeparateStems, SetStemCue, SetStemCueInput, StemCue, StemsStatus};
 pub use stick_backup::{BackupUsb, ListUsbBackups, RestoreUsb};
 pub use stick_cues::{ImportUsbCues, ImportUsbCuesOutput};
+pub use stick_edits::{SaveToStick, SaveToStickInput, SaveToStickOutput};
 pub use stick_home::{Home, ImportUsbChanges, ImportUsbLibrary, ImportUsbLibraryOutput};
 pub use suggest::{
     CueSuggestion, GenerateCues, GenerateCuesInput, GenerateCuesOutput, SuggestTracks,
@@ -663,6 +665,7 @@ registry![
     AddToDevicePlaylist,
     RemoveFromDevicePlaylist,
     UndoDeviceEdit,
+    SaveToStick,
     ImportUsbHistory,
     ListHistory,
     GetHistory,
