@@ -869,6 +869,9 @@ export interface MyTagEdits {
   /** To `position` among the columns (`column` null for a column) or in `column`. */
   move: (id: number, column: number | null, position: number) => void;
   remove: (id: number) => void;
+  /** rekordbox's "Add My Tag to the Comments": tags kept at the front of comments. */
+  inComment: boolean;
+  setInComment: (on: boolean) => void;
 }
 
 type TagAsk =
@@ -972,6 +975,10 @@ function MyTagTree({
         {
           label: "New column…",
           onSelect: () => setAsk({ kind: "create", column: null }),
+        },
+        {
+          label: `${edits.inComment ? "✓ " : ""}Add My Tags to comments`,
+          onSelect: () => edits.setInComment(!edits.inComment),
         },
       ];
     const column = tag.parent_id === null;
