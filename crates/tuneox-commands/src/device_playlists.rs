@@ -464,6 +464,9 @@ pub struct AddToDevicePlaylistInput {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct AddToDevicePlaylistOutput {
     pub added: usize,
+    /// Tracks left out because they're in the stick's All tracks already.
+    #[serde(default)]
+    pub already_there: usize,
     /// Audio files copied this time.
     pub audio_copied: usize,
     /// Tracks left out because their audio file is missing.
@@ -481,11 +484,21 @@ impl Command for AddToDevicePlaylist {
 
     fn run(ctx: &mut Context, i: Self::Input) -> Result<Self::Output> {
         edit(&i.path, |root, lib| {
-            if find(lib, i.id)?.is_folder {
+            let target = find(lib, i.id)?;
+            if target.is_folder {
                 return Err(Error::InvalidInput("can't add tracks to a folder".into()));
             }
+            // The stick's All tracks (the whole collection) lists each track
+            // once: dropping tracks it has again mustn't add them twice.
+            let all_tracks = {
+                let listed: HashSet<u32> = target.track_ids.iter().copied().collect();
+                target.parent_id == 0
+                    && target.name == "All tracks"
+                    && listed == lib.tracks.iter().map(|t| t.id).collect()
+            };
             let mut out = AddToDevicePlaylistOutput {
                 added: 0,
+                already_there: 0,
                 audio_copied: 0,
                 missing: vec![],
             };
@@ -539,12 +552,23 @@ impl Command for AddToDevicePlaylist {
                 lib.tracks.push(pdb_track(stick_id, &track, dest, analysis));
                 ids.push(stick_id);
             }
-            out.added = ids.len();
             let p = find(lib, i.id)?;
+            if all_tracks {
+                let mut seen: HashSet<u32> = p.track_ids.iter().copied().collect();
+                let before = ids.len();
+                ids.retain(|id| seen.insert(*id));
+                out.already_there = before - ids.len();
+            }
+            out.added = ids.len();
             let at = i
                 .position
                 .map_or(p.track_ids.len(), |n| n.min(p.track_ids.len()));
             p.track_ids.splice(at..at, ids);
+            if all_tracks {
+                // Also mends one a repeat drop already doubled up.
+                let mut seen = HashSet::new();
+                p.track_ids.retain(|id| seen.insert(*id));
+            }
             Ok(out)
         })
     }
@@ -687,6 +711,74 @@ mod tests {
         assert!(cleared.tracks.is_empty() && cleared.playlists.is_empty());
         assert!(!on_stick(&after.tracks[0].path));
         assert_eq!(one_tracks().unwrap_or(0), 0);
+    }
+
+    #[test]
+    fn all_tracks_lists_each_track_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (music, stick) = (tmp.path().join("music"), tmp.path().join("STICK"));
+        std::fs::create_dir_all(&music).unwrap();
+        std::fs::create_dir_all(&stick).unwrap();
+        let path = stick.display().to_string();
+        let mut ctx = setup(&music);
+        let export = ExportUsbInput {
+            path: path.clone(),
+            playlist_ids: None,
+            all_tracks: true,
+            replace_existing: false,
+            newer_players: None,
+            dry_run: false,
+        };
+        ExportUsb::run(&mut ctx, export).unwrap();
+        let read = || pdb::read(stick.join("PIONEER/rekordbox/export.pdb")).unwrap();
+        let all = |lib: &pdb::DeviceLibrary| {
+            lib.playlists
+                .iter()
+                .find(|p| p.name == "All tracks")
+                .unwrap()
+                .clone()
+        };
+        let before = read();
+        let id = all(&before).id;
+        // A repeat drop on an older build doubled one up: it gets mended.
+        let mut doubled = before.clone();
+        let first = doubled.tracks[0].id;
+        doubled
+            .playlists
+            .iter_mut()
+            .find(|p| p.id == id)
+            .unwrap()
+            .track_ids
+            .push(first);
+        std::fs::write(
+            stick.join("PIONEER/rekordbox/export.pdb"),
+            tuneox_pioneer::pdb_write::write_export(&doubled),
+        )
+        .unwrap();
+
+        let lib_ids: Vec<_> = ctx
+            .library
+            .tracks(0, 1000)
+            .unwrap()
+            .iter()
+            .map(|t| t.id)
+            .collect();
+        let out = AddToDevicePlaylist::run(
+            &mut ctx,
+            AddToDevicePlaylistInput {
+                path: path.clone(),
+                id,
+                track_ids: lib_ids.clone(),
+                position: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(out.added, 0);
+        assert_eq!(out.already_there + out.missing.len(), lib_ids.len());
+        assert!(out.already_there >= 2);
+        let after = read();
+        assert_eq!(all(&after).track_ids, all(&before).track_ids);
+        assert_eq!(after.tracks.len(), before.tracks.len());
     }
 
     #[test]

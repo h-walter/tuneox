@@ -13,7 +13,8 @@ export function isStickAllTracks(
   p: { parent_id: number | null; is_folder: boolean; name: string; track_ids: number[] },
   tracks: { id: number }[],
 ): boolean {
-  if (p.parent_id !== null || p.is_folder || p.name !== "All tracks" || p.track_ids.length !== tracks.length) return false;
+  if (p.parent_id !== null || p.is_folder || p.name !== "All tracks") return false;
+  // A set: one an older build doubled up still counts.
   const ids = new Set(p.track_ids);
   return ids.size === tracks.length && tracks.every((t) => ids.has(t.id));
 }
