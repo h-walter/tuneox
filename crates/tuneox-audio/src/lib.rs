@@ -80,7 +80,9 @@ pub use mixer::{AUTO_GAIN_MAX_DB, AUTO_GAIN_MIN_DB, EQ_KILL_DB, EQ_MAX_DB};
 pub use output::{MixerMode, OutputChoice, OutputDevice, OutputRouting, output_devices};
 pub use quality::{Bandwidth, bandwidth};
 pub use record::Recording;
-pub use sampler::{SAMPLER_SLOTS, SamplerMode, SamplerSlotState, SamplerState, SlotSettings};
+pub use sampler::{
+    SAMPLER_SLOTS, SamplerMode, SamplerSlotState, SamplerState, SlotEdit, SlotSettings,
+};
 pub use sequencer::{SEQUENCER_STEPS, SequencerState, SequencerStep};
 pub use state::{
     AUTO_CUE_LEVEL_DB, AutoCue, BendDirection, CensorState, ChannelState, DeckEvent, DeckState,

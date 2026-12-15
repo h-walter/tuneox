@@ -5,7 +5,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Map;
-use tuneox_audio::{Engine, SamplerMode, SamplerRequest, SamplerState, Source};
+use tuneox_audio::{Engine, SamplerMode, SamplerRequest, SamplerState, SlotEdit, Source};
 use tuneox_core::{PlaylistId, TrackId};
 
 use crate::{Command, Context, Effect, Error, NoInput, Result};
@@ -25,6 +25,22 @@ struct SavedSlot {
     mode: SamplerMode,
     gain: f32,
     sync: bool,
+    #[serde(default)]
+    quantize: bool,
+    #[serde(default)]
+    key_lock: bool,
+}
+
+impl SavedSlot {
+    fn edit(&self) -> SlotEdit {
+        SlotEdit {
+            mode: Some(self.mode),
+            gain: Some(self.gain),
+            sync: Some(self.sync),
+            quantize: Some(self.quantize),
+            key_lock: Some(self.key_lock),
+        }
+    }
 }
 
 fn save(ctx: &Context, state: &SamplerState) -> Result<()> {
@@ -40,6 +56,8 @@ fn save(ctx: &Context, state: &SamplerState) -> Result<()> {
                     mode: s.settings.mode,
                     gain: s.settings.gain,
                     sync: s.settings.sync,
+                    quantize: s.settings.quantize,
+                    key_lock: s.settings.key_lock,
                 })
             })
             .collect(),
@@ -73,12 +91,11 @@ pub(crate) fn restore(ctx: &Context, engine: &Engine) {
         .unwrap_or_default();
     for s in &saved.slots {
         if load(ctx, engine, s.slot, s.track_id).is_ok() {
-            let _ =
-                engine.sampler_set(Some(s.slot), Some(s.mode), Some(s.gain), Some(s.sync), None);
+            let _ = engine.sampler_set(Some(s.slot), s.edit(), None);
         }
     }
     if saved.volume.is_some() {
-        let _ = engine.sampler_set(None, None, None, None, saved.volume);
+        let _ = engine.sampler_set(None, SlotEdit::default(), saved.volume);
     }
 }
 
@@ -177,6 +194,12 @@ pub struct SamplerSetInput {
     /// Play at the master tempo (by speed; needs the track's BPM).
     #[serde(default)]
     pub sync: Option<bool>,
+    /// Start on the master deck's next beat (at the quantize value).
+    #[serde(default)]
+    pub quantize: Option<bool>,
+    /// Keep the pitch when sync changes the tempo.
+    #[serde(default)]
+    pub key_lock: Option<bool>,
     /// The whole sampler's volume, 0–1.
     #[serde(default)]
     pub volume: Option<f32>,
@@ -186,20 +209,21 @@ pub struct SamplerSet;
 
 impl Command for SamplerSet {
     const NAME: &'static str = "sampler_set";
-    const DESCRIPTION: &'static str = "Sets a sampler slot's mode (one_shot or loop), gain (0–1) and sync (to the master tempo, by speed), and/or the sampler volume (0–1). Settings left out don't change. Saved.";
+    const DESCRIPTION: &'static str = "Sets a sampler slot's mode (one_shot or loop), gain (0–1), sync (to the master tempo, by speed), quantize (start on the master deck's next beat) and key lock (keep the pitch when synced), and/or the sampler volume (0–1). Settings left out don't change. Saved.";
     const EFFECT: Effect = Effect::Playback;
     const PLAYER: bool = true;
     type Input = SamplerSetInput;
     type Output = SamplerState;
 
     fn run(ctx: &mut Context, input: SamplerSetInput) -> Result<SamplerState> {
-        let state = ctx.engine()?.sampler_set(
-            input.slot,
-            input.mode,
-            input.gain,
-            input.sync,
-            input.volume,
-        )?;
+        let edit = SlotEdit {
+            mode: input.mode,
+            gain: input.gain,
+            sync: input.sync,
+            quantize: input.quantize,
+            key_lock: input.key_lock,
+        };
+        let state = ctx.engine()?.sampler_set(input.slot, edit, input.volume)?;
         save(ctx, &state)?;
         Ok(state)
     }
@@ -218,5 +242,85 @@ impl Command for SamplerStatus {
 
     fn run(ctx: &mut Context, _: NoInput) -> Result<SamplerState> {
         Ok(ctx.engine()?.sampler())
+    }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SamplerImportRekordboxInput {
+    /// rekordbox's SamplerSettings1.xml; default the one in its settings
+    /// folder.
+    #[serde(default)]
+    pub path: Option<String>,
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SamplerImportRekordboxOutput {
+    /// Pads loaded from rekordbox's first bank.
+    pub loaded: usize,
+    /// Samples rekordbox has on a pad that aren't in the library.
+    pub not_in_library: Vec<String>,
+    /// Pads in rekordbox's banks 2–4, which TuneOx's 16 slots don't hold.
+    pub other_banks: usize,
+    pub sampler: SamplerState,
+}
+
+pub struct SamplerImportRekordbox;
+
+impl Command for SamplerImportRekordbox {
+    const NAME: &'static str = "sampler_import_rekordbox";
+    const DESCRIPTION: &'static str = "Loads rekordbox's sampler pads (its first bank of 16, from SamplerSettings1.xml) into TuneOx's slots 1–16, with their loop, sync, key lock (rekordbox's master tempo), gain and rekordbox's quantize switch. Samples must be in the library (import from rekordbox first). Slots rekordbox leaves empty keep what they have. Saved.";
+    const EFFECT: Effect = Effect::Playback;
+    const PLAYER: bool = true;
+    type Input = SamplerImportRekordboxInput;
+    type Output = SamplerImportRekordboxOutput;
+
+    fn run(
+        ctx: &mut Context,
+        input: SamplerImportRekordboxInput,
+    ) -> Result<SamplerImportRekordboxOutput> {
+        let path = match input.path {
+            Some(p) => std::path::PathBuf::from(p),
+            None => dirs::config_dir()
+                .map(|d| d.join("Pioneer/rekordbox6/SamplerSettings1.xml"))
+                .ok_or_else(|| Error::InvalidInput("no rekordbox settings folder here".into()))?,
+        };
+        let xml = std::fs::read_to_string(&path)
+            .map_err(|e| Error::InvalidInput(format!("{}: {e}", path.display())))?;
+        let rb = tuneox_pioneer::sampler::read(&xml).map_err(Error::InvalidInput)?;
+        ctx.engine()?;
+        let engine = ctx.running_engine().expect("started");
+        let mut out = SamplerImportRekordboxOutput {
+            loaded: 0,
+            not_in_library: vec![],
+            other_banks: rb.pads.iter().filter(|p| p.idx >= 16).count(),
+            sampler: engine.sampler(),
+        };
+        for pad in rb.pads.iter().filter(|p| p.idx < 16) {
+            let Some(id) = ctx.library.track_by_path(&pad.path)? else {
+                out.not_in_library.push(pad.path.clone());
+                continue;
+            };
+            let slot = pad.idx as u8 + 1;
+            load(ctx, engine, slot, id)?;
+            // ponytail: rekordbox's gain is read as 50 = full; its real scale
+            // isn't known (every pad seen was at 50).
+            let edit = SlotEdit {
+                mode: Some(if pad.looped {
+                    SamplerMode::Loop
+                } else {
+                    SamplerMode::OneShot
+                }),
+                gain: Some((pad.gain / 50.0).clamp(0.0, 1.0)),
+                sync: Some(pad.sync),
+                quantize: Some(rb.quantize),
+                key_lock: Some(pad.key_lock),
+            };
+            engine.sampler_set(Some(slot), edit, None)?;
+            out.loaded += 1;
+        }
+        out.sampler = engine.sampler();
+        save(ctx, &out.sampler)?;
+        Ok(out)
     }
 }

@@ -14,6 +14,10 @@ export interface SamplerSlot {
   mode: SamplerMode;
   gain: number;
   sync: boolean;
+  /** Starts on the master deck's next beat. */
+  quantize: boolean;
+  /** Keeps its pitch when synced. */
+  key_lock: boolean;
   playing: boolean;
 }
 
@@ -27,6 +31,8 @@ export interface SamplerInput {
   mode?: SamplerMode;
   gain?: number;
   sync?: boolean;
+  quantize?: boolean;
+  key_lock?: boolean;
   volume?: number;
 }
 
@@ -54,6 +60,13 @@ export const samplerStore = {
   loadPlaylist: (playlistId: number) => call("sampler_load", { slot: 1, playlist_id: playlistId }),
   play: (slot: number, play: boolean) => call("sampler_play", { slot, action: play ? "play" : "stop" }),
   set: (input: SamplerInput) => call("sampler_set", input),
+  /** rekordbox's first bank of pads into pads 1–16. */
+  importRekordbox: () =>
+    run<{ loaded: number; not_in_library: string[]; other_banks: number; sampler: SamplerState }>("sampler_import_rekordbox").then((r) => {
+      set(r.sampler);
+      const missing = r.not_in_library.length ? `; ${r.not_in_library.length} not in the library (import from rekordbox first)` : "";
+      toast(`Loaded ${r.loaded} of rekordbox's pads${missing}`);
+    }, toast),
 };
 
 /** A slot's name: its file's name without the extension. */

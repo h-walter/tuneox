@@ -215,8 +215,8 @@ pub use quality::{
 pub use record::{RecordStart, RecordStartInput, RecordStatus, RecordStop};
 pub use related::{RelatedTracks, SaveRelatedTracksRule};
 pub use sampler::{
-    SamplerAction, SamplerLoad, SamplerLoadInput, SamplerPlay, SamplerPlayInput, SamplerSet,
-    SamplerSetInput, SamplerStatus,
+    SamplerAction, SamplerImportRekordbox, SamplerLoad, SamplerLoadInput, SamplerPlay,
+    SamplerPlayInput, SamplerSet, SamplerSetInput, SamplerStatus,
 };
 pub use saves::{Save, SaveFailure, Saver};
 pub use sequencer::{
@@ -618,6 +618,7 @@ registry![
     SamplerPlay,
     SamplerSet,
     SamplerStatus,
+    SamplerImportRekordbox,
     SequencerSet,
     SequencerStatus,
     SequencerSave,

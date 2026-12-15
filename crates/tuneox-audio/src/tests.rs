@@ -3040,7 +3040,7 @@ fn last_sound(out: &[f32]) -> f64 {
 
 #[test]
 fn sampler_slots_play_one_shot_loop_gain_and_sync() {
-    use crate::SamplerMode;
+    use crate::{SamplerMode, SlotEdit};
     let engine = Engine::offline(RATE);
     let state = engine
         .sampler_load(1, Some(sample(0.25, Some(60.0))))
@@ -3061,7 +3061,14 @@ fn sampler_slots_play_one_shot_loop_gain_and_sync() {
 
     // Loop: still going a second later, until stopped.
     engine
-        .sampler_set(Some(1), Some(SamplerMode::Loop), None, None, None)
+        .sampler_set(
+            Some(1),
+            SlotEdit {
+                mode: Some(SamplerMode::Loop),
+                ..Default::default()
+            },
+            None,
+        )
         .unwrap();
     engine.sampler_play(1, true).unwrap();
     let out = render(&engine, 1.0);
@@ -3072,12 +3079,27 @@ fn sampler_slots_play_one_shot_loop_gain_and_sync() {
 
     // Gain 0 is silent; the sampler volume scales every slot.
     engine
-        .sampler_set(Some(1), Some(SamplerMode::OneShot), Some(0.0), None, None)
+        .sampler_set(
+            Some(1),
+            SlotEdit {
+                mode: Some(SamplerMode::OneShot),
+                gain: Some(0.0),
+                ..Default::default()
+            },
+            None,
+        )
         .unwrap();
     engine.sampler_play(1, true).unwrap();
     assert_eq!(last_sound(&render(&engine, 0.3)), 0.0);
     engine
-        .sampler_set(Some(1), None, Some(1.0), None, Some(0.5))
+        .sampler_set(
+            Some(1),
+            SlotEdit {
+                gain: Some(1.0),
+                ..Default::default()
+            },
+            Some(0.5),
+        )
         .unwrap();
     engine.sampler_play(1, true).unwrap();
     let peak = left(&render(&engine, 0.2))
@@ -3095,7 +3117,14 @@ fn sampler_slots_play_one_shot_loop_gain_and_sync() {
         })
         .unwrap();
     engine
-        .sampler_set(Some(1), None, None, Some(true), Some(1.0))
+        .sampler_set(
+            Some(1),
+            SlotEdit {
+                sync: Some(true),
+                ..Default::default()
+            },
+            Some(1.0),
+        )
         .unwrap();
     render(&engine, 0.3);
     engine.sampler_play(1, true).unwrap();
@@ -3108,6 +3137,98 @@ fn sampler_slots_play_one_shot_loop_gain_and_sync() {
 
     // Emptied.
     assert!(engine.sampler_load(1, None).unwrap().slots.is_empty());
+}
+
+#[test]
+fn sampler_pads_start_on_the_beat_and_keep_their_key() {
+    use crate::SlotEdit;
+    let engine = Engine::offline(RATE);
+    engine
+        .sampler_load(1, Some(sample(1.0, Some(60.0))))
+        .unwrap();
+    let first = |out: &[f32]| {
+        left(out)
+            .iter()
+            .position(|x| x.abs() > 1e-3)
+            .unwrap_or(usize::MAX) as f64
+            / RATE as f64
+    };
+    // Rising crossings a second over the middle of the sound.
+    let hz = |out: &[f32]| {
+        let l = left(out);
+        let (a, b) = (RATE as usize / 20, RATE as usize / 20 * 3);
+        l[a..b]
+            .windows(2)
+            .filter(|w| w[0] <= 0.0 && w[1] > 0.0)
+            .count() as f64
+            * 10.0
+    };
+    let quantized = SlotEdit {
+        quantize: Some(true),
+        ..Default::default()
+    };
+
+    // No deck playing: quantize can't wait for a beat, so it starts at once.
+    engine.sampler_set(Some(1), quantized, None).unwrap();
+    engine.sampler_play(1, true).unwrap();
+    assert!(first(&render(&engine, 0.1)) < 0.001);
+    engine.sampler_play(1, false).unwrap();
+    render(&engine, 0.1);
+
+    // A 120 BPM deck (silenced) 0.3 s in: the pad waits for its next beat at 0.5 s.
+    click_deck(&engine, 2, 120.0, 0.0, vec![]);
+    engine
+        .set_mixer(MixerSettingsUpdate {
+            deck: Some(2),
+            volume: Some(0.0),
+            ..Default::default()
+        })
+        .unwrap();
+    engine.play(2).unwrap();
+    render(&engine, 0.3);
+    let at = engine.deck(2).unwrap().position_us as f64 / 1e6;
+    engine.sampler_play(1, true).unwrap();
+    assert!(engine.sampler().slots[0].playing, "lit while it waits");
+    let wait = first(&render(&engine, 0.5));
+    assert!(
+        (wait - (0.5 - at)).abs() < 0.003,
+        "started {wait} s later, deck was at {at}"
+    );
+    engine.sampler_play(1, false).unwrap();
+    render(&engine, 0.1);
+
+    // Sync doubles the 60 BPM sample's speed: the 440 Hz tone goes up an
+    // octave, unless key lock keeps it.
+    engine
+        .sampler_set(
+            Some(1),
+            SlotEdit {
+                quantize: Some(false),
+                sync: Some(true),
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+    engine.sampler_play(1, true).unwrap();
+    let vinyl = hz(&render(&engine, 0.3));
+    assert!((vinyl - 880.0).abs() < 20.0, "{vinyl}");
+    engine
+        .sampler_set(
+            Some(1),
+            SlotEdit {
+                key_lock: Some(true),
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+    engine.sampler_play(1, true).unwrap();
+    let out = render(&engine, 0.8);
+    let locked = hz(&out);
+    assert!((locked - 440.0).abs() < 20.0, "{locked}");
+    let end = last_sound(&out);
+    assert!((end - 0.5).abs() < 0.03, "still twice as fast: {end}");
 }
 
 // Automix ----------------------------------------------------------------------
