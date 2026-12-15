@@ -38,6 +38,7 @@ import { EditTracks, type TrackChanges } from "./components/EditTracks";
 import {
   Sidebar,
   historyName,
+  isStickAllTracks,
   type DeviceEdits,
   type MyTagEdits,
   type PlaylistEdits,
@@ -1224,6 +1225,11 @@ export default function App() {
     if (target?.trackDrop === "playlist") addTracks(Number(target.playlistId), ids, true);
     else if (target?.trackDrop === "device-playlist") addToStick(target.devicePath!, Number(target.playlistId), ids);
     else if (editablePlaylist && openPlaylist !== null) addTracks(openPlaylist, ids, true);
+    else if (view.kind === "device" && !view.history && usb?.path === view.path) {
+      // Dropped on a stick's open track list: its playlist, or its All tracks.
+      const id = view.playlist ?? usb.library.playlists.find((p) => isStickAllTracks(p, usb.library.tracks))?.id;
+      if (id !== undefined) addToStick(view.path, id, ids);
+    }
   };
   const addMusic = useCallback(
     async (paths: string[], target?: DOMStringMap) => {

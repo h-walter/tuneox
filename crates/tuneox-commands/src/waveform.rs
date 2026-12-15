@@ -76,6 +76,20 @@ pub(crate) fn load_waveform(
     {
         return Ok(waveform);
     }
+    // TuneOx's own analysis keeps no RGB overview: make it from the details.
+    if dir.is_none()
+        && (style, resolution) == (WaveformStyle::Rgb, WaveformResolution::Preview)
+        && let Some(rgb) =
+            library.generated_waveform(track_id, style, WaveformResolution::Detail)?
+        && let Some(bands) = library.generated_waveform(
+            track_id,
+            WaveformStyle::ThreeBand,
+            WaveformResolution::Detail,
+        )?
+        && let Some(waveform) = anlz::rgb_preview(&rgb, &bands)
+    {
+        return Ok(waveform);
+    }
     let Some(dir) = dir else {
         return Err(match library.track(track_id)? {
             None => Error::NotFound(format!("track {track_id}")),
@@ -473,6 +487,32 @@ mod tests {
         assert_eq!(out["columns"], 3);
         let out = get(&mut ctx, 1, "three_band", "preview").unwrap();
         assert!(out["band_gains"]["low"].is_number(), "{out}");
+    }
+
+    #[test]
+    fn rgb_overview_comes_from_tuneox_s_own_details() {
+        // Without one, RGB and BLUE overviews fell back to 3-band for tracks
+        // TuneOx analysed itself (track 2 has no rekordbox analysis).
+        let dir = tempfile::tempdir().unwrap();
+        let mut ctx = context(dir.path());
+        let wave = |style, record: &[u8]| {
+            tuneox_core::Waveform::new(style, Some(150.0), record.repeat(1500)).unwrap()
+        };
+        let rgb = wave(tuneox_core::WaveformStyle::Rgb, &[255, 0, 0, 200]);
+        let bands = wave(tuneox_core::WaveformStyle::ThreeBand, &[200, 40, 10]);
+        ctx.library
+            .save_analysis(2, None, None, &[rgb, bands], None, None, None, false)
+            .unwrap();
+        let out = get(&mut ctx, 2, "rgb", "preview").unwrap();
+        assert_eq!(
+            (out["columns"].as_u64(), out["bytes_per_column"].as_u64()),
+            (Some(1200), Some(6))
+        );
+        let data = STANDARD
+            .decode(out["data_base64"].as_str().unwrap())
+            .unwrap();
+        let (low, mid, high) = (data[3], data[4], data[5]);
+        assert!(low > mid && mid >= high && low > 0, "{low} {mid} {high}");
     }
 
     #[test]
