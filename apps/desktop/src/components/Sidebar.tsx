@@ -494,7 +494,6 @@ export function Sidebar({
             title={x.tip}
             onClick={() => setSource(x.id)}
           >
-            {x.id === "devices" && devices.length > 0 && <span className="rail-dot" aria-label="A stick is plugged in" />}
             {x.icon}
             <span>{x.label}</span>
           </button>

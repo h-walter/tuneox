@@ -254,16 +254,6 @@ button {
   line-height: 14px;
 }
 
-.rail-dot {
-  position: absolute;
-  top: 6px;
-  right: 9px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--hot);
-}
-
 .panel-heading {
   display: flex;
   align-items: center;

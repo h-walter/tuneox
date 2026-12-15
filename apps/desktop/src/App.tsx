@@ -622,9 +622,11 @@ export default function App() {
   };
   const addToStick = useCallback(
     async (path: string, id: number, trackIds: number[]) => {
-      // Shown in the playlist at once; the copy carries on behind it.
+      // Shown in the playlist at once; the copy carries on behind it. Not
+      // the stick's All tracks: with ids its track list doesn't have yet it
+      // would stop being recognised and show as a second playlist.
       setUsb((u) =>
-        u?.path === path
+        u?.path === path && !u.library.playlists.some((p) => p.id === id && isStickAllTracks(p, u.library.tracks))
           ? {
               ...u,
               library: {
@@ -2181,8 +2183,20 @@ export default function App() {
       )}
       {dropping && (
         <div className="drop-overlay">
-          <div>Drop to add to your collection</div>
-          <p>Files and folders; their tags fill in the track info.</p>
+          <div>
+            Drop to add to{" "}
+            {view.kind === "device" && !view.history
+              ? view.playlist === null
+                ? `${deviceName} › All tracks`
+                : title
+              : editablePlaylist
+                ? title
+                : "your collection"}
+          </div>
+          <p>
+            Files and folders; their tags fill in the track info.
+            {(view.kind === "device" && !view.history) || editablePlaylist ? " They go into your collection too." : ""}
+          </p>
         </div>
       )}
       {ask?.kind === "new" && (
