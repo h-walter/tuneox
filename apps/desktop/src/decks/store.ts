@@ -23,6 +23,8 @@ export interface DeckView {
   atCue: boolean;
 }
 
+const cuesKey = (s: DeckState) => JSON.stringify([s.hot_cues, s.memory_cues]);
+
 function viewKey(state: DeckState): string {
   const atCue = isAtCue(state);
   // Everything except where a moving playhead has got to. A variable grid's
@@ -59,6 +61,8 @@ export class DeckStore {
   hotCueGate = false;
   output: OutputInfo | null = null;
   running = false;
+  /** Told when a loaded track's cues change, whoever changed them. */
+  onCuesChanged: (trackId: number) => void = () => {};
 
   /** The current state of a deck, including optimistic patches. Read every frame. */
   deck(deck: DeckId): DeckState {
@@ -77,8 +81,18 @@ export class DeckStore {
     const i = state.deck - 1;
     if (!(i in this.auth)) return;
     if (state.at_ms < this.auth[i].at_ms) return;
+    const before = this.auth[i];
     this.auth[i] = state;
     this.recompute(i);
+    if (
+      state.track_id != null &&
+      state.track_id === before.track_id &&
+      !state.loading &&
+      !before.loading &&
+      cuesKey(state) !== cuesKey(before)
+    ) {
+      this.onCuesChanged(state.track_id);
+    }
   }
 
   applyStatus(status: PlayerStatus): void {

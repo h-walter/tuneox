@@ -596,6 +596,79 @@ pub fn remove_tracks(path: impl AsRef<Path>, paths: &[String]) -> Result<()> {
     })
 }
 
+/// Carries changed tags, BPM and analysis paths (before, after) over to the
+/// stick's OneLibrary at `path`, in place. Tracks match by path; only the
+/// fields that differ are written, and tracks it doesn't have are skipped.
+pub fn update_tracks(path: impl AsRef<Path>, changed: &[(PdbTrack, PdbTrack)]) -> Result<()> {
+    use rusqlite::types::Value;
+    edit_copy(path.as_ref(), |conn| {
+        let tx = conn.transaction()?;
+        for (old, t) in changed {
+            let mut set: Vec<(&str, Value)> = Vec::new();
+            for (column, table, was, now) in [
+                ("artist_id_artist", "artist", &old.artist, &t.artist),
+                ("artist_id_remixer", "artist", &old.remixer, &t.remixer),
+                ("album_id", "album", &old.album, &t.album),
+                ("genre_id", "genre", &old.genre, &t.genre),
+                ("label_id", "label", &old.label, &t.label),
+                ("key_id", "key", &old.key, &t.key),
+            ] {
+                if was != now {
+                    set.push((column, name_id(&tx, table, now.as_deref())?.into()));
+                }
+            }
+            for (column, was, now) in [
+                ("title", Some(&old.title), Some(&t.title)),
+                ("djComment", old.comment.as_ref(), t.comment.as_ref()),
+                (
+                    "analysisDataFilePath",
+                    old.analysis_path.as_ref(),
+                    t.analysis_path.as_ref(),
+                ),
+            ] {
+                if was != now {
+                    set.push((column, now.cloned().unwrap_or_default().into()));
+                }
+            }
+            let centi = |b: Option<f64>| b.map_or(0, |b| (b * 100.0).round() as i64);
+            for (column, was, now) in [
+                ("bpmx100", centi(old.bpm), centi(t.bpm)),
+                ("trackNo", old.track_number as i64, t.track_number as i64),
+                ("releaseYear", old.year as i64, t.year as i64),
+                ("rating", old.rating as i64, t.rating as i64),
+                ("color_id", old.color as i64, t.color as i64),
+                // See `insert_track`.
+                (
+                    "analysedBits",
+                    if old.analysis_path.is_some() { 41 } else { 0 },
+                    if t.analysis_path.is_some() { 41 } else { 0 },
+                ),
+            ] {
+                if was != now {
+                    set.push((column, now.into()));
+                }
+            }
+            if set.is_empty() {
+                continue;
+            }
+            let columns: Vec<String> = set.iter().map(|(c, _)| format!("{c} = ?")).collect();
+            let values = set
+                .into_iter()
+                .map(|(_, v)| v)
+                .chain([Value::from(t.path.clone())]);
+            tx.execute(
+                &format!(
+                    "UPDATE content SET {} WHERE lower(path) = lower(?)",
+                    columns.join(", ")
+                ),
+                rusqlite::params_from_iter(values),
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    })
+}
+
 /// Edits a copy of the stick's OneLibrary at `path` (keyed, with a player's
 /// -wal folded in), then puts it back atomically.
 fn edit_copy(path: &Path, f: impl FnOnce(&mut Connection) -> Result<()>) -> Result<()> {

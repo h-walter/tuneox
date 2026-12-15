@@ -46,10 +46,12 @@ export function describeBusy(busy: Busy): string {
           ? `Copying to ${stick ?? "a stick"}`
           : busy.command === "import_usb_changes"
           ? `Bringing ${stick ?? "a stick"}'s changes home`
+          : busy.command === "save_to_stick"
+          ? "Saving your edits to the stick"
           : busy.command === "consolidate_tracks"
           ? "Copying tracks to this Mac"
           : busy.command;
   const step = busy.total > 0 ? ` · ${busy.stage} ${busy.done.toLocaleString()} of ${busy.total.toLocaleString()}` : "";
-  const wait = busy.path && busy.command !== "import_usb_changes" ? " · don't eject it yet" : "";
+  const wait = (busy.path && busy.command !== "import_usb_changes") || busy.command === "save_to_stick" ? " · don't eject it yet" : "";
   return `${what}${step}${wait}`;
 }

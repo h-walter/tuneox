@@ -43,8 +43,9 @@ pub(crate) struct Contexts {
 }
 
 /// Commands that run on [`Contexts::background`].
-const BACKGROUND: [&str; 5] = [
+const BACKGROUND: [&str; 6] = [
     "export_usb",
+    "save_to_stick",
     "add_to_device_playlist",
     "sync_usb_sticks",
     "import_usb_changes",

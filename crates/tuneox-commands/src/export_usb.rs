@@ -618,6 +618,7 @@ fn export(ctx: &mut Context, input: ExportUsbInput) -> Result<ExportUsbOutput> {
                             &root,
                             &dest,
                             &cues,
+                            ctx.library.beat_grid(id)?.as_ref(),
                             before.as_ref(),
                             &mut written,
                         )?,
@@ -981,7 +982,8 @@ pub(crate) fn copy_if_changed(from: &Path, to: &Path) -> Result<Option<u64>> {
 }
 
 /// Copies a track's analysis files to the stick with their audio path
-/// rewritten and the library's `cues` in place of rekordbox's, returning the `.DAT` path as stored on the stick. `None` when
+/// rewritten and the library's `cues` (and `grid`, where it was edited) in
+/// place of rekordbox's, returning the `.DAT` path as stored on the stick. `None` when
 /// the track has no readable `.DAT`. Files the last export (`before`) wrote
 /// with the same bytes are left alone; each file's record goes in `written`.
 pub(crate) fn copy_analysis(
@@ -989,6 +991,7 @@ pub(crate) fn copy_analysis(
     root: &Path,
     audio: &str,
     cues: &[Cue],
+    grid: Option<&tuneox_core::BeatGrid>,
     before: Option<&stick_manifest::Manifest>,
     written: &mut Vec<(String, stick_manifest::Written)>,
 ) -> Result<Option<String>> {
@@ -1003,12 +1006,14 @@ pub(crate) fn copy_analysis(
     let Ok(file) = AnlzFile::parse(bytes) else {
         return Ok(None);
     };
+    let there = file.beat_grid().ok().flatten();
+    let grid = crate::stick_edits::changed_grid(grid, there.as_ref());
     let mut put = |ext: &str, f: &AnlzFile| -> Result<()> {
         let stored = format!("{stored_dir}/ANLZ0000.{ext}");
         let bytes = if ext == "2EX" {
             f.with_path(audio)
         } else {
-            f.with_path_and_cues(audio, &cues)
+            crate::stick_edits::rewritten(f, audio, &cues, grid)
         };
         let w = stick_manifest::write_small(root, &stored, &bytes, before)?;
         written.push((stored, w));

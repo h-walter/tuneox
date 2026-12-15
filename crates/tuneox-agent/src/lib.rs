@@ -46,6 +46,7 @@ const ALWAYS_ASK: &[&str] = &[
     "remove_from_device_playlist",
     "group_into_playlists",
     "undo_device_edit",
+    "save_to_stick",
     "empty_trash",
 ];
 

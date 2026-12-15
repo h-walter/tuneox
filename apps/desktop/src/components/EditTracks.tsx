@@ -27,10 +27,13 @@ export type TrackChanges = Partial<Record<Field, string | number | null>> & { an
 
 export function EditTracks({
   tracks,
+  onStick,
   onSave,
   onCancel,
 }: {
   tracks: TrackRow[];
+  /** Tracks on a USB stick, whose library has no composer TuneOx writes. */
+  onStick?: boolean;
   onSave: (changes: TrackChanges) => void;
   onCancel: () => void;
 }) {
@@ -80,8 +83,9 @@ export function EditTracks({
       <form className="dialog edit-tracks" onMouseDown={(e) => e.stopPropagation()} onSubmit={submit}>
         <h2>{many ? `Edit ${tracks.length} tracks` : `Edit "${tracks[0].title}"`}</h2>
         {many && <p>Only the fields you change are set on every track.</p>}
+        {onStick && <p>Saved on the stick. The next sync brings it to your collection.</p>}
         <div className="edit-grid">
-          {FIELDS.map(([field, label], i) => (
+          {FIELDS.filter(([field]) => !(onStick && field === "composer")).map(([field, label], i) => (
             <label key={field} className={field === "comment" ? "wide" : undefined}>
               <span>{label}</span>
               <input

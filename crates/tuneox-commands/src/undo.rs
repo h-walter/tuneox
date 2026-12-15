@@ -30,6 +30,8 @@ pub(crate) const UNRECORDED: &[&str] = &[
     // every visit and stick change, and undoing it would pull them out from
     // under the open stick.
     crate::ImportUsbTracks::NAME,
+    // Copies library edits out to the stick; the library isn't changed.
+    crate::SaveToStick::NAME,
 ];
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]

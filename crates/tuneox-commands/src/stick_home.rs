@@ -33,8 +33,9 @@ pub struct Home {
     pub tags_updated: usize,
     /// Tracks whose audio file had no artwork and now has the stick's.
     pub artwork_added: usize,
-    /// Cue changes made on players: tracks whose cues the player's
-    /// replaced, plus player cues added as memory cues (`import_usb_cues`).
+    /// Cue and beat grid changes made on the stick: tracks whose cues or
+    /// grid the stick's replaced, plus its cues added as memory cues
+    /// (`import_usb_cues`).
     pub cues_updated: usize,
     /// Collection tracks whose analysis files were only on this stick, now
     /// copied to this Mac.
@@ -222,12 +223,12 @@ fn bring_home_mapped(
     // Cues set on a player: what export recorded in cues.json tells which
     // side changed.
     let cues = crate::stick_cues::import(ctx, root)?;
-    home.cues_updated = (cues.replaced + cues.added) as usize;
+    home.cues_updated = (cues.replaced + cues.added + cues.grids) as usize;
     Ok((home, library_of))
 }
 
 /// All of the stick's tags, as an edit.
-fn stick_tags(t: &PdbTrack) -> TrackEdit {
+pub(crate) fn stick_tags(t: &PdbTrack) -> TrackEdit {
     let text = |s: &Option<String>| Some(s.clone().filter(|s| !s.trim().is_empty()));
     TrackEdit {
         title: Some(t.title.clone()).filter(|s| !s.trim().is_empty()),

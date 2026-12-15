@@ -9,19 +9,20 @@
 //! XDJ-AZ and other newer players), the same playlist change is made there
 //! (`onelibrary::sync_playlists`), so both kinds of player see it.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tuneox_core::TrackId;
-use tuneox_pioneer::pdb::{DeviceLibrary, PdbPlaylist};
+use tuneox_pioneer::pdb::{DeviceLibrary, PdbPlaylist, PdbTrack};
 use tuneox_pioneer::{onelibrary, pdb, pdb_patch};
 
 use crate::export_usb::{
     REKORDBOX_DIR, copy_analysis, copy_if_changed, on_stick, own_analysis, pdb_track,
     remove_apple_double, stick_path, write_atomic,
 };
+use crate::stick_edits::carry_tags;
 use crate::{Command, Context, Effect, Error, Result};
 
 /// Reads the stick's library, lets `f` change it, patches `export.pdb` in
@@ -530,11 +531,13 @@ impl Command for AddToDevicePlaylist {
                 out.audio_copied +=
                     copy_if_changed(source, &on_stick(root, &dest))?.is_some() as usize;
                 let cues = ctx.library.cues(*id)?;
+                let grid = ctx.library.beat_grid(*id)?;
                 let analysis = ctx
                     .library
                     .analysis_dir(*id)?
                     .and_then(|dir| {
-                        copy_analysis(Path::new(&dir), root, &dest, &cues, None, &mut Vec::new())
+                        let (dir, grid) = (Path::new(&dir), grid.as_ref());
+                        copy_analysis(dir, root, &dest, &cues, grid, None, &mut Vec::new())
                             .transpose()
                     })
                     .transpose()?;
@@ -617,7 +620,7 @@ pub struct UndoDeviceEdit;
 
 impl Command for UndoDeviceEdit {
     const NAME: &'static str = "undo_device_edit";
-    const DESCRIPTION: &'static str = "Undoes the last playlist edit on a USB stick by putting its previous export.pdb (and exportLibrary.db) back (up to 20 steps). Audio copied to the stick stays.";
+    const DESCRIPTION: &'static str = "Undoes the last playlist edit on a USB stick by putting its previous export.pdb (and exportLibrary.db) back (up to 20 steps). Tags saved since stay. Audio copied to the stick stays.";
     const EFFECT: Effect = Effect::Edit;
     type Input = crate::DeviceInput;
     type Output = UndoDeviceEditOutput;
@@ -628,7 +631,27 @@ impl Command for UndoDeviceEdit {
             return Ok(UndoDeviceEditOutput { undone: false });
         };
         let file = root.join(REKORDBOX_DIR).join("export.pdb");
-        let restored = std::fs::read(&last)?;
+        // Tags saved since (save_to_stick) aren't what's being undone.
+        let bad = |e: pdb::Error| Error::InvalidInput(format!("{}: {e}", file.display()));
+        let now: HashMap<String, PdbTrack> = pdb::read(&file)
+            .map_err(bad)?
+            .tracks
+            .into_iter()
+            .map(|t| (t.path.clone(), t))
+            .collect();
+        let mut saved = Vec::new();
+        let restored = pdb_patch::edit(&std::fs::read(&last)?, |lib| {
+            for t in &mut lib.tracks {
+                if let Some(now) = now.get(&t.path) {
+                    let was = t.clone();
+                    carry_tags(t, now);
+                    if *t != was {
+                        saved.push((was, t.clone()));
+                    }
+                }
+            }
+        })
+        .map_err(bad)?;
         write_atomic(&file, &restored)?;
         crate::stick_manifest::note_playlists(&root, &restored);
         let one = last.with_extension("db");
@@ -640,6 +663,11 @@ impl Command for UndoDeviceEdit {
                     std::fs::remove_file(target.with_file_name(format!("exportLibrary.db{side}")));
             }
             std::fs::remove_file(one)?;
+            if !saved.is_empty()
+                && let Err(e) = onelibrary::update_tracks(&target, &saved)
+            {
+                eprintln!("{}: {e}; newer players show older tags", target.display());
+            }
             remove_apple_double(&root, "/PIONEER/rekordbox/exportLibrary.db");
         }
         std::fs::remove_file(last)?;

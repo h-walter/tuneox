@@ -10,6 +10,7 @@
 //! (`cues_at`); not yet confirmed on hardware. If they're elsewhere, only
 //! `cues_at` changes.
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use schemars::JsonSchema;
@@ -17,7 +18,8 @@ use serde::{Deserialize, Serialize};
 use tuneox_core::{Cue, TrackId};
 
 use crate::devices::{DeviceInput, cues_at};
-use crate::export_usb::{on_stick, write_atomic};
+use crate::export_usb::{analysis_dir, on_stick, write_atomic};
+use crate::stick_edits::{grid_at, grid_hash};
 use crate::{Command, Context, Effect, Result};
 
 pub(crate) const RECORD: &str = "PIONEER/TuneOx/cues.json";
@@ -29,6 +31,11 @@ struct Written {
     track_id: TrackId,
     stick: Vec<Cue>,
     library: Vec<Cue>,
+    /// Hashes of the beat grid on each side; absent in older records.
+    #[serde(default)]
+    stick_grid: Option<u64>,
+    #[serde(default)]
+    library_grid: Option<u64>,
 }
 
 /// Records what an export left on the stick: (library track, stored `.DAT`).
@@ -38,6 +45,8 @@ pub(crate) fn record(ctx: &Context, root: &Path, written: &[(TrackId, String)]) 
         out.push(Written {
             stick: cues_at(&on_stick(root, analysis)),
             library: ctx.library.cues(*track_id)?,
+            stick_grid: grid_at(&on_stick(root, analysis)).map(|g| grid_hash(&g)),
+            library_grid: ctx.library.beat_grid(*track_id)?.map(|g| grid_hash(&g)),
             analysis: analysis.clone(),
             track_id: *track_id,
         });
@@ -52,18 +61,45 @@ pub struct ImportUsbCuesOutput {
     pub replaced: u32,
     /// Player cues added as memory cues to tracks also changed in TuneOx.
     pub added: u32,
+    /// Tracks whose beat grid was replaced by the one edited on the stick.
+    pub grids: u32,
 }
 
-/// Brings cue changes made on players home.
+/// Brings cue and beat grid changes made on the stick home.
 pub(crate) fn import(ctx: &mut Context, root: &Path) -> Result<ImportUsbCuesOutput> {
     let mut out = ImportUsbCuesOutput::default();
     let Ok(bytes) = std::fs::read(root.join(RECORD)) else {
         return Ok(out);
     };
     let written: Vec<Written> = serde_json::from_slice(&bytes).unwrap_or_default();
+    // Grids TuneOx changed on the stick, for records from before exports
+    // noted grids.
+    let saved: HashSet<String> = crate::stick_edits::saved(root)
+        .into_iter()
+        .filter(|(_, s)| s.grid_changed)
+        .map(|(audio, _)| format!("{}/ANLZ0000.DAT", analysis_dir(&audio)))
+        .collect();
     for w in written {
-        let now = cues_at(&on_stick(root, &w.analysis));
-        if now == w.stick || ctx.library.track(w.track_id)?.is_none() {
+        let dat = on_stick(root, &w.analysis);
+        let Some(track) = ctx.library.track(w.track_id)? else {
+            continue;
+        };
+        if let Some(grid) = grid_at(&dat).filter(|_| !track.info.analysis_locked) {
+            let (now, ours) = (
+                Some(grid_hash(&grid)),
+                ctx.library.beat_grid(w.track_id)?.map(|g| grid_hash(&g)),
+            );
+            let only_there = match w.stick_grid {
+                Some(_) => now != w.stick_grid && ours == w.library_grid,
+                None => saved.contains(&w.analysis),
+            };
+            if only_there && now != ours {
+                ctx.library.edit_beat_grid(w.track_id, Some(&grid))?;
+                out.grids += 1;
+            }
+        }
+        let now = cues_at(&dat);
+        if now == w.stick {
             continue;
         }
         let ours = ctx.library.cues(w.track_id)?;
@@ -103,7 +139,7 @@ pub struct ImportUsbCues;
 
 impl Command for ImportUsbCues {
     const NAME: &'static str = "import_usb_cues";
-    const DESCRIPTION: &'static str = "Brings cue changes made on players home from a USB stick TuneOx exported to. Per track: if only the player changed its cues, they replace the library's; if both changed, the player's new cues are added as memory cues. Safe to run every time a stick is plugged in; the stick isn't changed.";
+    const DESCRIPTION: &'static str = "Brings cue and beat grid changes made on players (or saved with save_to_stick) home from a USB stick TuneOx exported to. Per track: if only the player changed its cues, they replace the library's; if both changed, the player's new cues are added as memory cues. Safe to run every time a stick is plugged in; the stick isn't changed.";
     const EFFECT: Effect = Effect::Edit;
     type Input = DeviceInput;
     type Output = ImportUsbCuesOutput;

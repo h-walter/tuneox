@@ -12,8 +12,8 @@ use std::collections::HashMap;
 
 use crate::pdb::{self, DeviceLibrary, PdbTrack, Result};
 use crate::pdb_write::{
-    MAX_INDEXED, Table, TrackRefs, album_row, artist_row, export_info, id_name, key_row, paginate,
-    playlist_rows, today, track_row, write_data_page, write_index_page,
+    MAX_INDEXED, Table, TrackRefs, album_row, artist_row, dstring, export_info, id_name, key_row,
+    paginate, playlist_rows, today, track_row, write_data_page, write_index_page,
 };
 
 const PAGE: usize = 4096;
@@ -28,8 +28,9 @@ const PLAYLIST_ENTRIES: u32 = 8;
 const EXPORT_INFO: u32 = 19;
 
 /// Applies an edit to `export.pdb` bytes. `edit` gets the stick's library as
-/// TuneOx reads it and may change playlists, add tracks (new ids) and remove
-/// tracks; changes to existing tracks are ignored. Returns the new file.
+/// TuneOx reads it and may change playlists, add tracks (new ids), remove
+/// tracks and change their tags, BPM and analysis path; other changes to
+/// existing tracks are ignored. Returns the new file.
 pub fn edit(data: &[u8], edit: impl FnOnce(&mut DeviceLibrary)) -> Result<Vec<u8>> {
     let before = pdb::parse(data)?;
     let mut lib = before.clone();
@@ -54,8 +55,14 @@ pub fn edit(data: &[u8], edit: impl FnOnce(&mut DeviceLibrary)) -> Result<Vec<u8
             .collect();
         file.replace(TRACKS, rows)?;
     }
-    if !added.is_empty() {
-        add_tracks(&mut file, &added)?;
+    let was: HashMap<u32, &PdbTrack> = before.tracks.iter().map(|t| (t.id, t)).collect();
+    let changed: Vec<(&PdbTrack, &PdbTrack)> = lib
+        .tracks
+        .iter()
+        .filter_map(|t| Some((*was.get(&t.id)?, t)).filter(|(a, b)| a != b))
+        .collect();
+    if !added.is_empty() || !changed.is_empty() {
+        put_tracks(&mut file, &added, &changed)?;
     }
     if removed || !added.is_empty() {
         // Table 19 holds the track count players rely on.
@@ -74,9 +81,14 @@ pub fn edit(data: &[u8], edit: impl FnOnce(&mut DeviceLibrary)) -> Result<Vec<u8
     Ok(file.data)
 }
 
-/// Appends track rows, adding any genre, artist, album, label or key names
-/// the stick doesn't have yet. Existing names keep their ids.
-fn add_tracks(file: &mut File, tracks: &[&PdbTrack]) -> Result<()> {
+/// Appends rows for `tracks` and rewrites those of `changed` (before,
+/// after), adding any genre, artist, album, label or key names the stick
+/// doesn't have yet. Existing names keep their ids.
+fn put_tracks(
+    file: &mut File,
+    tracks: &[&PdbTrack],
+    changed: &[(&PdbTrack, &PdbTrack)],
+) -> Result<()> {
     let mut genres = Names::read(file, GENRES, pdb::id_name_row)?;
     let mut labels = Names::read(file, LABELS, pdb::id_name_row)?;
     let mut keys = Names::read(file, KEYS, pdb::key_row)?;
@@ -90,17 +102,63 @@ fn add_tracks(file: &mut File, tracks: &[&PdbTrack]) -> Result<()> {
             album_next = album_next.max(id + 1);
         }
     }
+    let mut album_id = |name: Option<&str>, artist: u32| match name.filter(|a| !a.is_empty()) {
+        None => 0,
+        Some(name) => *albums.entry((name.to_string(), artist)).or_insert_with(|| {
+            album_rows.push(album_row(album_next, artist, name));
+            album_next += 1;
+            album_next - 1
+        }),
+    };
     let mut track_rows = file.rows(TRACKS)?;
+    for (old, t) in changed {
+        let Some(row) = track_rows
+            .iter_mut()
+            .find(|r| le_u32(r, 0x48) == Some(t.id))
+        else {
+            continue;
+        };
+        // A name that didn't change keeps its id.
+        let at = |at: usize| le_u32(row, at).unwrap_or(0);
+        let artist = if old.artist == t.artist {
+            at(0x44)
+        } else {
+            artists.id(t.artist.as_deref(), artist_row)
+        };
+        let refs = TrackRefs {
+            artist,
+            album: if old.album == t.album && old.artist == t.artist {
+                at(0x40)
+            } else {
+                album_id(t.album.as_deref(), artist)
+            },
+            genre: if old.genre == t.genre {
+                at(0x3c)
+            } else {
+                genres.id(t.genre.as_deref(), id_name)
+            },
+            label: if old.label == t.label {
+                at(0x28)
+            } else {
+                labels.id(t.label.as_deref(), id_name)
+            },
+            remixer: if old.remixer == t.remixer {
+                at(0x2c)
+            } else {
+                artists.id(t.remixer.as_deref(), artist_row)
+            },
+            key: if old.key == t.key {
+                at(0x20)
+            } else {
+                keys.id(t.key.as_deref(), key_row)
+            },
+            artwork: at(0x1c),
+        };
+        *row = changed_row(row, old, t, &refs).ok_or(pdb::Error::Format("bad track row"))?;
+    }
     for t in tracks {
         let artist = artists.id(t.artist.as_deref(), artist_row);
-        let album = match t.album.as_deref().filter(|a| !a.is_empty()) {
-            None => 0,
-            Some(name) => *albums.entry((name.to_string(), artist)).or_insert_with(|| {
-                album_rows.push(album_row(album_next, artist, name));
-                album_next += 1;
-                album_next - 1
-            }),
-        };
+        let album = album_id(t.album.as_deref(), artist);
         let refs = TrackRefs {
             artist,
             album,
@@ -126,6 +184,55 @@ fn add_tracks(file: &mut File, tracks: &[&PdbTrack]) -> Result<()> {
     }
     file.replace(ALBUMS, album_rows)?;
     file.replace(TRACKS, track_rows)
+}
+
+/// `row` with `t`'s tags in place of `old`'s. Everything TuneOx doesn't
+/// model (ISRC, composer, dates, unknown fields) keeps its bytes.
+fn changed_row(row: &[u8], old: &PdbTrack, t: &PdbTrack, ids: &TrackRefs) -> Option<Vec<u8>> {
+    const STRINGS: usize = 0x5e;
+    let mut r = row.get(..STRINGS + 2 * 21)?.to_vec();
+    for (at, v) in [
+        (0x20, ids.key),
+        (0x28, ids.label),
+        (0x2c, ids.remixer),
+        (0x34, t.track_number),
+        (0x38, t.bpm.map_or(0, |b| (b * 100.0).round() as u32)),
+        (0x3c, ids.genre),
+        (0x40, ids.album),
+        (0x44, ids.artist),
+    ] {
+        r[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    }
+    r[0x50..0x52].copy_from_slice(&t.year.to_le_bytes());
+    r[0x58] = t.color;
+    r[0x59] = t.rating;
+    for i in 0..21 {
+        let slot = STRINGS + 2 * i;
+        let from = u16::from_le_bytes([row[slot], row[slot + 1]]) as usize;
+        let kind = *row.get(from)?;
+        // A short string's length is in its first byte, a long one's after it.
+        let len = if kind & 1 == 1 {
+            (kind >> 1) as usize
+        } else {
+            u16::from_le_bytes([*row.get(from + 1)?, *row.get(from + 2)?]) as usize
+        };
+        let new = match i {
+            2 | 3 if old.analysis_path.is_none() && t.analysis_path.is_some() => Some("2"),
+            14 if old.analysis_path != t.analysis_path => {
+                Some(t.analysis_path.as_deref().unwrap_or(""))
+            }
+            16 if old.comment != t.comment => Some(t.comment.as_deref().unwrap_or("")),
+            17 if old.title != t.title => Some(t.title.as_str()),
+            _ => None,
+        };
+        let at = u16::try_from(r.len()).ok()?;
+        r[slot..slot + 2].copy_from_slice(&at.to_le_bytes());
+        match new {
+            Some(s) => r.extend(dstring(s)),
+            None => r.extend(row.get(from..from + len.max(1))?),
+        }
+    }
+    Some(r)
 }
 
 /// A name table's rows, with new names appended under fresh ids.
@@ -410,6 +517,36 @@ mod tests {
         let info = &after.rows(EXPORT_INFO).unwrap()[0];
         assert_eq!(u32::from_le_bytes(info[4..8].try_into().unwrap()), 42);
         assert_eq!(lib.playlists[0].track_ids, [1, 2, 3, 41, 42]);
+    }
+
+    #[test]
+    fn a_changed_tag_keeps_the_rest_of_the_row_and_every_other_row() {
+        // Fields TuneOx doesn't model: an ISRC and an unknown number.
+        let mut data = File::new(stick()).unwrap();
+        let mut rows = data.rows(TRACKS).unwrap();
+        let isrc = rows[4].len() as u16;
+        rows[4].extend(dstring("GBAYE0601498"));
+        rows[4][0x5e..0x60].copy_from_slice(&isrc.to_le_bytes());
+        rows[4][0x24..0x28].copy_from_slice(&77u32.to_le_bytes());
+        data.replace(TRACKS, rows.clone()).unwrap();
+        let out = edit(&data.data, |lib| {
+            let t = &mut lib.tracks[4];
+            t.title = "Für Elise".into();
+            t.genre = Some("Electro".into());
+        })
+        .unwrap();
+        let lib = pdb::parse(&out).unwrap();
+        let mut want = pdb::parse(&data.data).unwrap();
+        want.tracks[4].title = "Für Elise".into();
+        want.tracks[4].genre = Some("Electro".into());
+        assert_eq!(lib.tracks, want.tracks);
+        let after = File::new(out).unwrap().rows(TRACKS).unwrap();
+        for i in (0..40).filter(|&i| i != 4) {
+            assert_eq!(after[i], rows[i], "row {i}");
+        }
+        assert_eq!(le_u32(&after[4], 0x24), Some(77));
+        let at = u16::from_le_bytes([after[4][0x5e], after[4][0x5f]]) as usize;
+        assert!(after[4][at..].starts_with(&dstring("GBAYE0601498")));
     }
 
     #[test]
