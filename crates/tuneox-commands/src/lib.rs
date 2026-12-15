@@ -144,8 +144,8 @@ pub use edit_tracks::{UpdateTracks, UpdateTracksInput, UpdateTracksOutput};
 pub use events::{SubscribeEvents, SubscribeEventsInput, SubscribeEventsOutput};
 pub use explorer::{ListDirectory, PreviewFile};
 pub use export_usb::{
-    ExportUsb, ExportUsbInput, ExportUsbOutput, SyncUsbSticks, SyncUsbSticksInput,
-    SyncUsbSticksOutput, SyncedStick,
+    CancelExport, CancelExportOutput, ExportUsb, ExportUsbInput, ExportUsbOutput, SyncUsbSticks,
+    SyncUsbSticksInput, SyncUsbSticksOutput, SyncedStick,
 };
 pub use file_tags::{
     Field, FileChange, FileFailure, ReadFileTags, ReadFileTagsInput, ReadFileTagsOutput,
@@ -596,6 +596,7 @@ registry![
     ImportUsbTracks,
     CopyUsbTracks,
     ExportUsb,
+    CancelExport,
     SyncUsbSticks,
     ImportUsbChanges,
     ImportUsbLibrary,

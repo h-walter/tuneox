@@ -1717,6 +1717,15 @@ export default function App() {
         {busy && (
           <div className="toolbar-busy" title="TuneOx carries on while this runs. Loading tracks from that stick is slow until it's done.">
             <span className="spinner" aria-hidden /> {describeBusy(busy)}
+            {["export_usb", "sync_usb_sticks", "add_to_device_playlist"].includes(busy.command) && (
+              <button
+                className="link-button"
+                data-tip="Stop before the next track: the stick keeps its last library, and what's copied isn't copied again"
+                onClick={() => run("cancel_export", {}).catch(toast)}
+              >
+                Cancel
+              </button>
+            )}
           </div>
         )}
         <button
