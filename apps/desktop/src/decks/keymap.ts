@@ -41,7 +41,14 @@ export interface Modifiers {
 }
 
 const BEAT_LOOPS: Record<string, number> = { Digit4: 1, Digit5: 2, Digit6: 4, Digit7: 8, Digit8: 16, Digit9: 32 };
-const HOT_CUES: Record<string, number> = { Digit1: 0, Digit2: 1, Digit3: 2 };
+/** Hot cues D–P have no EXPORT key; these stand in for them until one is assigned. */
+const SPARE_HOT_CUES = "DEFGHIJKLMNOP".split("").map((letter) => `HotCue${letter}`);
+const HOT_CUES: Record<string, number> = {
+  Digit1: 0,
+  Digit2: 1,
+  Digit3: 2,
+  ...Object.fromEntries(SPARE_HOT_CUES.map((code, i) => [code, i + 3])),
+};
 const MEMORY_CUES = ["KeyA", "KeyS", "KeyD", "KeyF", "KeyG", "KeyH", "KeyJ", "KeyK", "KeyL", "Semicolon"];
 
 function action(code: string): [KeyAction, boolean] | null {
@@ -136,6 +143,7 @@ export const KEY_FUNCTIONS: [string, string][] = [
   ["Digit1", "Hot cue A"],
   ["Digit2", "Hot cue B"],
   ["Digit3", "Hot cue C"],
+  ...SPARE_HOT_CUES.map((code): [string, string] => [code, `Hot cue ${code.slice(6)}`]),
   ["KeyI", "Loop in"],
   ["KeyO", "Loop out"],
   ["KeyR", "Reloop / exit"],
@@ -160,7 +168,7 @@ export const KEY_FUNCTIONS: [string, string][] = [
 
 /** A key code as printed on the key. */
 export function keyLabel(code: string): string {
-  if (!code) return "—";
+  if (!code || code.startsWith("HotCue")) return "—";
   const named: Record<string, string> = {
     Space: "Space", ArrowLeft: "←", ArrowRight: "→", ArrowUp: "↑", ArrowDown: "↓", Slash: "/", Semicolon: ";",
     Equal: "=", Minus: "-", Comma: ",", Period: ".", Quote: "'", BracketLeft: "[", BracketRight: "]", Backslash: "\\",
@@ -170,8 +178,8 @@ export function keyLabel(code: string): string {
 }
 
 /**
- * The deck action for a key, or null. ⌘1–3 (Ctrl on other systems; ⇧ for
- * deck B) clear hot cues A–C; other ⌘/Ctrl/⌥ combinations are left to the
+ * The deck action for a key, or null. ⌘ with a hot cue's key (Ctrl on other
+ * systems; ⇧ for deck B) clears that hot cue; other ⌘/Ctrl/⌥ combinations are left to the
  * app (⌘F etc.). `keys` are the user's own assignments (resolveKey).
  */
 export function bindKey(code: string, mods: Modifiers, keys: KeyRemap = {}): KeyBinding | null {

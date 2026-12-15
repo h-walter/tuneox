@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { assignKey, bindKey, type Modifiers } from "./keymap";
+import { assignKey, bindKey, KEY_FUNCTIONS, keyLabel, type Modifiers } from "./keymap";
 
 const plain: Modifiers = { shiftKey: false, metaKey: false, ctrlKey: false, altKey: false };
 const shift: Modifiers = { ...plain, shiftKey: true };
@@ -88,4 +88,15 @@ describe("remapped keys", () => {
     const keys = assignKey({}, "Digit1", "KeyZ");
     expect(bindKey("KeyZ", { ...plain, metaKey: true }, keys)?.action).toEqual({ kind: "hotCueDelete", slot: 0 });
   });
+});
+
+test("hot cues D–P have no key until one is assigned", () => {
+  expect(bindKey("KeyE", plain)).toBeNull();
+  const keys = assignKey({}, "HotCueD", "KeyE");
+  expect(bindKey("KeyE", plain, keys)?.action).toEqual({ kind: "hotCue", slot: 3 });
+  expect(bindKey("KeyE", { ...plain, shiftKey: true }, keys)?.deck).toBe(2);
+  expect(bindKey("KeyE", { ...plain, metaKey: true }, keys)?.action).toEqual({ kind: "hotCueDelete", slot: 3 });
+  expect(keyLabel("HotCueP")).toBe("—");
+  expect(KEY_FUNCTIONS.find(([fn]) => fn === "HotCueP")?.[1]).toBe("Hot cue P");
+  expect(assignKey(keys, "HotCueD", "HotCueD")).toEqual({});
 });

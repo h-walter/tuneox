@@ -20,6 +20,7 @@ import {
 } from "../model";
 import { Artwork } from "./Artwork";
 import { PreviewCell } from "./PreviewCell";
+import { previewPlay, previewSkip, previewStopTrack } from "../decks/preview";
 import { ContextMenu } from "./decks/Overlays";
 import { settings } from "../decks/settings";
 import { useSettings } from "../decks/hooks";
@@ -495,7 +496,15 @@ function cell(column: Column, { row, position }: Item) {
       return span("muted mono", position);
     case "artwork":
       return (
-        <span key={column.id} className="td">
+        // rekordbox: hovering the artwork previews from the start, leaving
+        // stops, each click skips 30 s.
+        <span
+          key={column.id}
+          className="td"
+          onMouseEnter={() => previewPlay(row.id, 0, (row.duration_secs ?? 0) * 1e6)}
+          onMouseLeave={() => previewStopTrack(row.id)}
+          onClick={() => previewSkip(row.id, (row.duration_secs ?? 0) * 1e6)}
+        >
           <Artwork trackId={row.id} className="row-art" />
         </span>
       );
