@@ -3185,10 +3185,15 @@ fn automix_plays_a_queue_through_with_beat_synced_crossfades() {
     };
     let state = engine
         .automix_start(
-            vec![track(1, 120.0), track(2, 126.0), track(3, 120.0)],
+            vec![track(1, 120.0), track(2, 126.0), track(3, 120.0)]
+                .into_iter()
+                .map(|t| (t, Default::default()))
+                .collect(),
             AutomixSettings {
                 fade_secs: 2.0,
                 sync: true,
+                tempo_return: false,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -3239,6 +3244,104 @@ fn automix_plays_a_queue_through_with_beat_synced_crossfades() {
     );
     let last = log.last().unwrap();
     assert!(!last.1 && !last.2 && !last.4.on, "{last:?}");
+}
+
+#[test]
+fn automix_skips_silence_and_eases_back_to_the_tracks_own_tempo() {
+    use crate::{AutomixSettings, MixMarks, Transition};
+    let track = |id: i64, bpm: f64, secs: f64| {
+        let beats = (secs * bpm / 60.0) as usize;
+        LoadRequest {
+            track_id: Some(id),
+            ..samples(
+                RATE,
+                click_track(RATE, bpm, 0.0, secs),
+                Some(grid(0.0, bpm, beats)),
+                vec![],
+            )
+        }
+    };
+    // (seconds, deck 2 playing, deck 2 position, deck 2 tempo %)
+    let run = |marks: MixMarks, transition: Transition, secs: f64| {
+        let engine = Engine::offline(RATE);
+        let incoming = MixMarks {
+            start_us: Some(1_000_000),
+            ..Default::default()
+        };
+        engine
+            .automix_start(
+                vec![
+                    (track(1, 120.0, 6.0), marks),
+                    (track(2, 126.0, 30.0), incoming),
+                ],
+                AutomixSettings {
+                    fade_secs: 1.0,
+                    transition,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let mut log = Vec::new();
+        for step in 1..=(secs / 0.05) as usize {
+            render(&engine, 0.05);
+            let d2 = engine.deck(2).unwrap();
+            log.push((
+                step as f64 * 0.05,
+                d2.playing,
+                d2.position_us,
+                d2.tempo_percent,
+            ));
+        }
+        log
+    };
+
+    // Track 1 goes quiet at 4 s: deck 2 comes in a second before that,
+    // from its own first sound at 1 s, not from 0:00.
+    let silence = MixMarks {
+        end_us: Some(4_000_000),
+        ..Default::default()
+    };
+    let log = run(silence, Transition::End, 25.0);
+    let start = log.iter().find(|l| l.1).unwrap();
+    assert!(
+        (start.0 - 3.0).abs() < 0.1,
+        "fade before the last sound: {start:?}"
+    );
+    // (Beat sync then lines its beats up with track 1's: within a beat.)
+    assert!(
+        (start.2 - 1_000_000).abs() < 476_191,
+        "starts at its first sound: {start:?}"
+    );
+    // Synced down to 120 (−4.76 %), then back to its own 126 over 16 s.
+    let at = |s: f64| log.iter().find(|l| (l.0 - s).abs() < 0.026).unwrap().3;
+    let synced = (120.0 / 126.0 - 1.0) * 100.0;
+    assert!(
+        (at(4.1) - synced).abs() < 0.3,
+        "synced at first: {}",
+        at(4.1)
+    );
+    assert!(
+        (at(12.0) - synced / 2.0).abs() < 0.5,
+        "halfway back: {}",
+        at(12.0)
+    );
+    assert!(at(24.0).abs() < 0.01, "its own tempo: {}", at(24.0));
+
+    // At the Outro phrase (2 s in) instead of near the end.
+    let outro = MixMarks {
+        outro_us: Some(2_000_000),
+        ..Default::default()
+    };
+    let log = run(outro, Transition::Outro, 3.0);
+    let start = log.iter().find(|l| l.1).unwrap();
+    assert!((start.0 - 2.0).abs() < 0.1, "at the outro: {start:?}");
+    // Without an Outro mark it falls back to the end (5 s).
+    let log = run(MixMarks::default(), Transition::Outro, 6.0);
+    let start = log.iter().find(|l| l.1).unwrap();
+    assert!(
+        (start.0 - 5.0).abs() < 0.1,
+        "falls back to the end: {start:?}"
+    );
 }
 
 #[test]

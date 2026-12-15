@@ -54,7 +54,9 @@ mod tests;
 pub use analyze::{
     Analysis, BassLevels, COLUMNS_PER_SECOND, analyze_file, bass_levels, vocal_frames,
 };
-pub use automix::{AutomixSettings, AutomixState, MixLink};
+pub use automix::{
+    AutomixSettings, AutomixState, MixLink, MixMarks, TEMPO_RETURN_SECS, Transition,
+};
 pub use core::BeatFxUpdate;
 pub use deck::{
     CENSORS, MAX_BPM, MAX_LOOP_BEATS, MAX_SAVED_MEMORY_CUES, MIN_BPM, MIN_LOOP_BEATS, PITCH_BEND,
