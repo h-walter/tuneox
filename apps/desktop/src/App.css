@@ -1923,3 +1923,14 @@ body.dragging-track .tree-drop-new.drop-hover {
 .explorer-files tbody tr:hover {
   background: var(--border);
 }
+
+/* My Tags: several tags picked (⌘-click), matched all or any */
+.tag-match {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 12px 6px 26px;
+  color: var(--muted);
+  font-size: 12px;
+}
