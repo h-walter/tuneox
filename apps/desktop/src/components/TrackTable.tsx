@@ -26,11 +26,20 @@ import { useSettings } from "../decks/hooks";
 
 const LAYOUT_KEY = "tuneox.columns";
 
-function savedLayout(): ColumnLayout {
+/**
+ * Each kind of view (collection, playlists, history, My Tags, a stick…)
+ * keeps its own columns, as rekordbox does; one never set starts from the
+ * layout every view shared before.
+ */
+export function layoutKey(view: string): string {
+  return `${LAYOUT_KEY}.${view.split(":")[0]}`;
+}
+
+function savedLayout(key: string): ColumnLayout {
   try {
     return {
       ...DEFAULT_LAYOUT,
-      ...JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? "{}"),
+      ...JSON.parse(localStorage.getItem(key) ?? localStorage.getItem(LAYOUT_KEY) ?? "{}"),
     };
   } catch {
     return DEFAULT_LAYOUT;
@@ -105,10 +114,12 @@ export function TrackTable({
     return () => observer.disconnect();
   }, []);
 
-  const [layout, setLayoutState] = useState(savedLayout);
+  const key = layoutKey(filter.view);
+  const [layout, setLayoutState] = useState(() => savedLayout(key));
+  useEffect(() => setLayoutState(savedLayout(key)), [key]);
   const setLayout = (next: ColumnLayout) => {
     setLayoutState(next);
-    localStorage.setItem(LAYOUT_KEY, JSON.stringify(next));
+    localStorage.setItem(key, JSON.stringify(next));
   };
   const [headMenu, setHeadMenu] = useState<{ x: number; y: number } | null>(
     null,
@@ -151,7 +162,7 @@ export function TrackTable({
       setTimeout(() => (dragged.current = false));
       if (resize) {
         setLayoutState(
-          (l) => (localStorage.setItem(LAYOUT_KEY, JSON.stringify(l)), l),
+          (l) => (localStorage.setItem(key, JSON.stringify(l)), l),
         );
         return;
       }

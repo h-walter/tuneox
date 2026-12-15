@@ -521,6 +521,15 @@ impl Library {
             .optional()?)
     }
 
+    /// Tracks whose beat grid is stale (see `Import::mark_grid_stale`).
+    pub fn stale_grids(&self) -> Result<Vec<TrackId>> {
+        Ok(self
+            .conn
+            .prepare("SELECT track_id FROM beat_grid WHERE stale")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Whether the track's beat grid is stale (see `Import::mark_grid_stale`).
     pub fn grid_stale(&self, track: TrackId) -> Result<bool> {
         Ok(self

@@ -91,7 +91,7 @@ feature = "Missing/removed analysis on re-import marks the grid stale instead of
 rekordbox = "rekordbox re-analysis replaces the grid"
 priority = "P1"
 tests = ["reimport_without_analysis_marks_grid_stale"]
-notes = "Schema 8: beat_grid.stale. On re-import, a track whose rekordbox analysis is now missing, unreadable or empty keeps its old grid, flagged stale, counted in stale_beat_grids and warned about; get_beat_grid returns stale. A fresh rekordbox grid or TuneOx's own analysis replaces it and clears the flag. Grids TuneOx made itself are never flagged. Not yet shown in the UI."
+notes = "Schema 8: beat_grid.stale. On re-import, a track whose rekordbox analysis is now missing, unreadable or empty keeps its old grid, flagged stale, counted in stale_beat_grids and warned about; get_beat_grid returns stale. A fresh rekordbox grid or TuneOx's own analysis replaces it and clears the flag. Grids TuneOx made itself are never flagged. In the app (2026-12-15): list_track_issues returns stale_grids and the track list warns 'Old beat grid' (issue stale_grid, dismissable) until an analysis or fresh import replaces the grid; warnings reload after every library change. Tried by the user on a scratch library with three grids marked stale."
 
 [[item]]
 id = "I09"
@@ -472,7 +472,7 @@ feature = "Customizable columns (show/hide, order, width) persisted"
 rekordbox = "Column View; djmdSort / djmdCategory / djmdMenuItems"
 priority = "P2"
 grep = [{ path = "apps/desktop/src", pattern = "ColumnLayout" }]
-notes = "Right-click the table header to show or hide columns (Label, Remixer, Comment, Year, Plays, Bitrate and Format added, hidden by default); drag a header to move it, its right edge to resize it. Saved in the app's local storage, the same for every view. rekordbox keeps a layout per view; not built."
+notes = "Right-click the table header to show or hide columns (Label, Remixer, Comment, Year, Plays, Bitrate and Format added, hidden by default); drag a header to move it, its right edge to resize it. Saved in the app's local storage per kind of view, as rekordbox does (2026-12-15): collection, playlists, history, My Tags, Tag List and sticks each keep their own columns (tuneox.columns.<kind>), starting from the old shared layout. Tried by the user."
 
 [[item]]
 id = "B07"
@@ -1383,7 +1383,7 @@ priority = "P2"
 commands = ["record_start", "record_stop"]
 ui = ["record_start", "record_stop"]
 tests = ["records_the_master_to_wav_and_aiff_files"]
-notes = "record_start {path?} records the master after the master volume and limiter (what the meters show) to 24-bit stereo WAV, or AIFF for .aif/.aiff, at the device rate; default the next free 'Recording N.wav' in ~/Music/TuneOx/Recordings. The audio thread queues blocks in a 10 s lock-free ring and a writer thread drains it, so a slow disk never stalls the audio; frames lost to a ring overflow are counted. A write error (disk full) stops writing, the file is finished so what's in it plays, and record_stop reports why; a file stops at 4 GB (about 4 h). Quitting while recording finishes the file. record_status gives the length so far. In the app: REC by the master meters, showing the time. Not yet: a free-space warning before the disk fills."
+notes = "record_start {path?} records the master after the master volume and limiter (what the meters show) to 24-bit stereo WAV, or AIFF for .aif/.aiff, at the device rate; default the next free 'Recording N.wav' in ~/Music/TuneOx/Recordings. The audio thread queues blocks in a 10 s lock-free ring and a writer thread drains it, so a slow disk never stalls the audio; frames lost to a ring overflow are counted. A write error (disk full) stops writing, the file is finished so what's in it plays, and record_stop reports why; a file stops at 4 GB (about 4 h). Quitting while recording finishes the file. record_status gives the length so far. In the app: REC by the master meters, showing the time. Free space (2026-12-15): record_status gives free_bytes on the recording's disk; REC shows the minutes left in its tooltip and, under 10 minutes (at 48 kHz 24-bit), turns amber with 'N min left' and a one-time warning. Tried by the user recording onto a 40 MB disk image."
 manual = ["Press REC, play a mix for a minute, press it again: the file in Music/TuneOx/Recordings plays back as heard"]
 
 [[item]]

@@ -480,9 +480,15 @@ export function isLowQuality(
 export function trackIssues(
   track: Track,
   cutoffHz: number | null | undefined,
+  staleGrid = false,
 ): Issue[] {
   const issues: Issue[] = [];
   const title = track.title ?? "";
+  if (staleGrid)
+    issues.push({
+      id: "stale_grid",
+      text: "Old beat grid: rekordbox's analysis went missing on the last import. Check the grid or analyze the track again.",
+    });
   if (isLowQuality(cutoffHz))
     issues.push({
       id: "low_quality",

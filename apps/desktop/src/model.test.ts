@@ -118,3 +118,9 @@ test("several My Tags: tracks with all of them, or with any", () => {
   expect(combineTagTracks([], true)).toEqual([]);
   expect(viewTags({ id: 2, more: [7] })).toEqual([2, 7]);
 });
+
+test("a stale beat grid is a warning", () => {
+  const row = { title: "Dreaming", artist: "Aiden Francis" } as TrackRow;
+  expect(trackIssues(row, undefined, true).map((i) => i.id)).toContain("stale_grid");
+  expect(trackIssues(row, undefined).map((i) => i.id)).not.toContain("stale_grid");
+});

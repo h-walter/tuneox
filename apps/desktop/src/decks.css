@@ -1630,3 +1630,8 @@ body.dragging-track * {
 .bank-bar button {
   font-size: 11px;
 }
+
+/* REC with under 10 minutes of disk left */
+.rec.low-disk {
+  color: var(--warn, #f5a623);
+}

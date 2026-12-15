@@ -215,11 +215,14 @@ pub struct ListTrackIssuesOutput {
     pub quality: Vec<TrackQuality>,
     /// Warnings the user dismissed, by issue id.
     pub dismissed: Vec<DismissedIssue>,
+    /// Tracks whose beat grid is stale: rekordbox's analysis went missing on
+    /// a re-import and the old grid was kept (issue id stale_grid).
+    pub stale_grids: Vec<TrackId>,
 }
 
 impl Command for ListTrackIssues {
     const NAME: &'static str = "list_track_issues";
-    const DESCRIPTION: &'static str = "What the track list warns about that isn't in the tracks' own fields: each measured track's audio quality (from check_audio_quality) and the warnings the user dismissed. Issue ids: low_quality, no_artist, artist_in_title, title_junk, no_genre, odd_characters.";
+    const DESCRIPTION: &'static str = "What the track list warns about that isn't in the tracks' own fields: each measured track's audio quality (from check_audio_quality) and the warnings the user dismissed. Issue ids: low_quality, stale_grid, no_artist, artist_in_title, title_junk, no_genre, odd_characters.";
     const EFFECT: Effect = Effect::Read;
     type Input = ListTrackIssuesInput;
     type Output = ListTrackIssuesOutput;
@@ -242,6 +245,7 @@ impl Command for ListTrackIssues {
                 .into_iter()
                 .map(|(track_id, issue)| DismissedIssue { track_id, issue })
                 .collect(),
+            stale_grids: ctx.library.stale_grids()?,
         })
     }
 }

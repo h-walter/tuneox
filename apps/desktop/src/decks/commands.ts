@@ -71,6 +71,7 @@ export const commands = {
   recordStart: () => run<Recording>("record_start", {}),
   recordStop: () => run<Recording>("record_stop"),
   recordStatus: () => run<Recording | null>("record_status"),
+
   linkEnable: (on: boolean) => run<LinkStatus>("link_enable", { on }),
   linkStatus: () => run<LinkStatus>("link_status"),
   dvsEnable: (input: DvsEnableInput) => run<DvsCalibration>("dvs_enable", input),
@@ -207,6 +208,8 @@ export interface DvsCalibration {
 }
 
 export interface Recording {
+  /** Space left on its disk (record_status only). */
+  free_bytes?: number | null;
   path: string;
   seconds: number;
   dropped_frames: number;

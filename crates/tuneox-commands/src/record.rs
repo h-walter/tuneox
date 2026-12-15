@@ -1,9 +1,9 @@
 //! Recording the master (`record_start` / `record_stop`).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tuneox_audio::Recording;
 
 use crate::{Command, Context, Effect, Error, NoInput, Result};
@@ -65,13 +65,52 @@ pub struct RecordStatus;
 
 impl Command for RecordStatus {
     const NAME: &'static str = "record_status";
-    const DESCRIPTION: &'static str = "The recording in progress (path, seconds so far), or null.";
+    const DESCRIPTION: &'static str =
+        "The recording in progress (path, seconds so far, free_bytes left on its disk), or null.";
     const EFFECT: Effect = Effect::Read;
     const PLAYER: bool = true;
     type Input = NoInput;
-    type Output = Option<Recording>;
+    type Output = Option<RecordingStatus>;
 
-    fn run(ctx: &mut Context, _: NoInput) -> Result<Option<Recording>> {
-        Ok(ctx.running_engine().and_then(|e| e.recording()))
+    fn run(ctx: &mut Context, _: NoInput) -> Result<Option<RecordingStatus>> {
+        Ok(ctx
+            .running_engine()
+            .and_then(|e| e.recording())
+            .map(|recording| RecordingStatus {
+                free_bytes: Path::new(&recording.path).parent().and_then(free_bytes),
+                recording,
+            }))
+    }
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct RecordingStatus {
+    #[serde(flatten)]
+    pub recording: Recording,
+    /// Space left on the recording's disk, so the app can warn before it fills.
+    pub free_bytes: Option<u64>,
+}
+
+/// Bytes free to this user on the disk holding `dir`.
+fn free_bytes(dir: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
+    let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: a valid C string and a buffer statvfs fills on success.
+    if unsafe { libc::statvfs(path.as_ptr(), stat.as_mut_ptr()) } != 0 {
+        return None;
+    }
+    let stat = unsafe { stat.assume_init() };
+    #[allow(clippy::unnecessary_cast)] // the field types differ between OSes
+    Some(stat.f_bavail as u64 * stat.f_frsize as u64)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn free_space_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(super::free_bytes(dir.path()).unwrap() > 0);
+        assert_eq!(super::free_bytes(&dir.path().join("nope")), None);
     }
 }
