@@ -44,7 +44,10 @@ function send(deck: DeckId, request: Promise<DeckState>, patch?: Partial<DeckSta
 // ── Loading ─────────────────────────────────────────────────────────────────
 
 export function loadTrack(deck: DeckId, trackId: number): void {
-  send(deck, commands.load(deck, trackId), {
+  // Loading can start background analysis (a stick track's own waveforms).
+  const load = commands.load(deck, trackId);
+  load.then(() => window.dispatchEvent(new Event("tuneox-deck-loaded")), () => {});
+  send(deck, load, {
     track_id: trackId,
     loading: true,
     error: null,
