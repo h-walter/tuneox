@@ -672,6 +672,7 @@ export type AgentEvent =
   | { kind: "tool_done"; name: string; ok: boolean; result: string }
   | { kind: "staged"; change_set: unknown }
   | { kind: "refused" }
+  | { kind: "show_tracks"; title: string; track_ids: number[] }
   | { kind: "confirm"; name: string; input: unknown }
   | { kind: "cost"; cost: AgentCost };
 

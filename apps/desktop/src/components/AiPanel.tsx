@@ -4,11 +4,11 @@
 import { useEffect, useRef, useState } from "react";
 import { agent, onAgent, type AgentCost, type AgentEvent } from "../api";
 
-type Item =
+export type Item =
   | { role: "user"; text: string }
   | { role: "assistant"; text: string }
   | { role: "tool"; name: string; input: unknown; ok?: boolean; result?: string }
-  | { role: "note"; text: string; review?: boolean };
+  | { role: "note"; text: string; review?: boolean; show?: { title: string; ids: number[] } };
 
 const MODELS: [string, string][] = [
   ["claude-opus-5-5", "Opus 5.5"],
@@ -27,11 +27,14 @@ export function AiPanel({
   hidden,
   context,
   onReview,
+  onShowTracks,
 }: {
   hidden: boolean;
   /** What the user is looking at, sent with each message. */
   context: () => string;
   onReview: () => void;
+  /** Lists tracks the assistant found in the track list. */
+  onShowTracks: (title: string, ids: number[]) => void;
 }) {
   const [hasKey, setHasKey] = useState<boolean | null>(null);
   const [keyInput, setKeyInput] = useState("");
@@ -44,10 +47,17 @@ export function AiPanel({
   const [cost, setCost] = useState<AgentCost | null>(null);
   const [error, setError] = useState<string | null>(null);
   const end = useRef<HTMLDivElement>(null);
+  const showRef = useRef(onShowTracks);
+  showRef.current = onShowTracks;
 
   useEffect(() => {
     agent<{ has_key: boolean }>("status").then((s) => setHasKey(s.has_key), () => setHasKey(false));
-    const unlisten = onAgent((e) => setItems((items) => apply(items, e, setConfirm, setCost)));
+    // The chat from before (kept beside the library), until New chat.
+    agent<{ messages: Message[] }>("history").then((h) => setItems((items) => (items.length ? items : chatItems(h.messages))), () => {});
+    const unlisten = onAgent((e) => {
+      if (e.kind === "show_tracks") showRef.current(e.title, e.track_ids);
+      setItems((items) => apply(items, e, setConfirm, setCost));
+    });
     return () => {
       unlisten.then((stop) => stop());
     };
@@ -162,7 +172,7 @@ export function AiPanel({
               </div>
             )}
             {items.map((item, i) => (
-              <ItemView key={i} item={item} onReview={onReview} />
+              <ItemView key={i} item={item} onReview={onReview} onShow={onShowTracks} />
             ))}
             {confirm && (
               <div className="ai-confirm">
@@ -252,7 +262,19 @@ function apply(
     case "staged":
       return [...items, { role: "note", text: "Changes are waiting for your review.", review: true }];
     case "refused":
-      return [...items, { role: "note", text: "Claude declined this request." }];
+      return [
+        ...items,
+        { role: "note", text: "Claude declined this request, and so did the fallback model. Try asking another way." },
+      ];
+    case "show_tracks":
+      return [
+        ...items,
+        {
+          role: "note",
+          text: `Listed ${e.track_ids.length} track${e.track_ids.length === 1 ? "" : "s"}: ${e.title}.`,
+          show: { title: e.title, ids: e.track_ids },
+        },
+      ];
     case "confirm":
       setConfirm({ name: e.name, input: e.input });
       return items;
@@ -262,7 +284,15 @@ function apply(
   }
 }
 
-function ItemView({ item, onReview }: { item: Item; onReview: () => void }) {
+function ItemView({
+  item,
+  onReview,
+  onShow,
+}: {
+  item: Item;
+  onReview: () => void;
+  onShow: (title: string, ids: number[]) => void;
+}) {
   switch (item.role) {
     case "user":
       return <div className="ai-user">{item.text}</div>;
@@ -287,7 +317,53 @@ function ItemView({ item, onReview }: { item: Item; onReview: () => void }) {
               Review
             </button>
           )}
+          {item.show && (
+            <button className="link-button review-button" onClick={() => onShow(item.show!.title, item.show!.ids)}>
+              Show
+            </button>
+          )}
         </div>
       );
   }
+}
+
+/** A message as the Messages API keeps it (the core's saved chat). */
+export interface Message {
+  role: "user" | "assistant";
+  content: string | { type: string; [key: string]: unknown }[];
+}
+
+/** The chat log rebuilt from saved messages: what was said, the tools used and their results. */
+export function chatItems(messages: Message[]): Item[] {
+  const items: Item[] = [];
+  const calls = new Map<string, number>();
+  for (const m of messages) {
+    if (typeof m.content === "string") {
+      // Each message went with "[what the user was looking at]" first.
+      if (m.role === "user") items.push({ role: "user", text: m.content.replace(/^\[[\s\S]*?\]\n\n/, "") });
+      continue;
+    }
+    for (const b of m.content) {
+      if (b.type === "text" && typeof b.text === "string" && b.text)
+        items.push({ role: m.role === "user" ? "user" : "assistant", text: b.text });
+      else if (b.type === "tool_use") {
+        calls.set(String(b.id), items.length);
+        items.push({ role: "tool", name: String(b.name), input: b.input });
+        if (b.name === "show_tracks") {
+          const input = b.input as { title?: string; track_ids?: number[] };
+          const ids = input.track_ids ?? [];
+          items.push({
+            role: "note",
+            text: `Listed ${ids.length} track${ids.length === 1 ? "" : "s"}: ${input.title ?? ""}.`,
+            show: { title: input.title ?? "From the assistant", ids },
+          });
+        }
+      } else if (b.type === "tool_result") {
+        const i = calls.get(String(b.tool_use_id));
+        const call = i === undefined ? undefined : items[i];
+        if (call?.role === "tool") items[i!] = { ...call, ok: !b.is_error, result: String(b.content).slice(0, 2000) };
+      }
+    }
+  }
+  return items;
 }

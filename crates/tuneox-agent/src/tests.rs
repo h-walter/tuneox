@@ -148,3 +148,65 @@ fn apply_without_asking_runs_edits() {
     let ran: Vec<&str> = rec.0.iter().map(|(n, _)| n.as_str()).collect();
     assert_eq!(ran, ["update_tracks"]);
 }
+
+#[test]
+fn a_declined_turn_is_dropped_and_lists_reach_the_window() {
+    let refused = vec![
+        json!({"type": "message_start", "message": {"usage": {"input_tokens": 1, "output_tokens": 0}}}),
+        json!({"type": "message_delta", "delta": {"stop_reason": "refusal"}, "usage": {"output_tokens": 0}}),
+    ];
+    let (mut a, sent) = agent(vec![
+        refused,
+        calls(&[(
+            "show_tracks",
+            json!({"title": "Missing artwork", "track_ids": [3, 4]}),
+        )]),
+        done("Here they are."),
+    ]);
+    let mut events = Vec::new();
+    let mut on = |e: Event| match e {
+        Event::Refused => events.push("refused".to_string()),
+        Event::ShowTracks { title, track_ids } => events.push(format!("{title}:{track_ids:?}")),
+        _ => {}
+    };
+    a.send("hm", &mut Rec::default(), &mut on, &mut |_, _| true)
+        .unwrap();
+    assert!(
+        a.messages().is_empty(),
+        "the declined turn leaves nothing behind"
+    );
+    a.send("list them", &mut Rec::default(), &mut on, &mut |_, _| true)
+        .unwrap();
+    assert_eq!(events, ["refused", "Missing artwork:[3, 4]"]);
+    assert_eq!(a.messages().len(), 4);
+
+    let sent = sent.lock().unwrap();
+    assert_eq!(sent[0]["fallbacks"], "default");
+    let tools = sent[0]["tools"].as_array().unwrap();
+    let deferred =
+        |n: &str| tools.iter().find(|t| t["name"] == n).unwrap()["defer_loading"] == true;
+    assert!(!deferred("search_tracks") && !deferred("stage_changes"));
+    assert!(deferred("export_usb"), "the rest load through tool search");
+    assert!(
+        tools
+            .iter()
+            .any(|t| t["type"] == "tool_search_tool_bm25_20251119")
+    );
+}
+
+#[test]
+fn a_fallback_keeps_only_text_from_before_it() {
+    let content = vec![
+        json!({"type": "thinking", "thinking": "x", "signature": "s"}),
+        json!({"type": "text", "text": "Looking"}),
+        json!({"type": "tool_use", "id": "a", "name": "get_track", "input": {}}),
+        json!({"type": "fallback", "from": {"model": "m1"}, "to": {"model": "m2"}}),
+        json!({"type": "thinking", "thinking": "y", "signature": "t"}),
+        json!({"type": "tool_use", "id": "b", "name": "get_track", "input": {}}),
+    ];
+    let kept: Vec<_> = after_fallback(content)
+        .iter()
+        .map(|b| b["type"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(kept, ["text", "fallback", "thinking", "tool_use"]);
+}

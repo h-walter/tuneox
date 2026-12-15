@@ -18,6 +18,18 @@ pub mod key;
 
 const API: &str = "https://api.anthropic.com/v1/messages";
 const VERSION: &str = "2026-10-21";
+/// Server-side fallback: a request Claude's classifiers decline is re-run
+/// on the model Anthropic recommends for that kind of refusal.
+const BETAS: &str = "server-side-fallback-2026-07-01";
+/// Tools always loaded; the other commands are found with tool search, so
+/// a few hundred schemas don't fill every request.
+const LOADED: &[&str] = &[
+    "search_tracks",
+    "list_tracks",
+    "get_track",
+    "stage_changes",
+    "set_artwork",
+];
 pub const DEFAULT_MODEL: &str = "claude-opus-5-5";
 /// Largest image `download_image` keeps.
 const MAX_IMAGE: u64 = 20 << 20;
@@ -47,6 +59,8 @@ Other edit calls are staged too, and the user applies them from the review scree
 fetch it with download_image, then use the returned path with set_artwork. Look up one album once, not once per track. \
 Images must be JPEG or PNG, at least 300 px and roughly square; prefer 500 px or more.\n\
 - Never invent metadata. If you can't find something, say so.\n\
+- Your tools are a search away: most TuneOx commands load only when tool search finds them, so search for one before saying TuneOx can't do something.\n\
+- When your answer is a list of tracks (a search, duplicates, tracks missing something), also call show_tracks so the user sees them in the track list.\n\
 - Keep replies short. Name counts and what you couldn't do.";
 
 /// What the agent reports while it works, for the panel or the CLI.
@@ -65,6 +79,11 @@ pub enum Event<'a> {
     Staged { change_set: &'a Value },
     /// Claude declined the request.
     Refused,
+    /// Tracks for the window to list, as a temporary view.
+    ShowTracks {
+        title: &'a str,
+        track_ids: &'a [i64],
+    },
 }
 
 /// Tokens and dollars spent in this chat.
@@ -114,6 +133,7 @@ impl Agent {
                     "description": c.description,
                     "input_schema": c.input_schema,
                     "eager_input_streaming": true,
+                    "defer_loading": !LOADED.contains(&c.name),
                 })
             })
             .collect();
@@ -123,6 +143,18 @@ impl Agent {
             "input_schema": {"type": "object", "properties": {"url": {"type": "string", "description": "http(s) URL of the image file"}}, "required": ["url"]},
             "eager_input_streaming": true,
         }));
+        tools.push(json!({
+            "name": "show_tracks",
+            "description": "Shows tracks in TuneOx's track list as a temporary view, titled as you say, for the user to look through, play or select. Use it whenever your answer is a list of tracks.",
+            "input_schema": {"type": "object", "properties": {
+                "title": {"type": "string", "description": "A short title, e.g. 'Missing artwork'"},
+                "track_ids": {"type": "array", "items": {"type": "integer"}}
+            }, "required": ["title", "track_ids"]},
+            "eager_input_streaming": true,
+        }));
+        tools.push(
+            json!({"type": "tool_search_tool_bm25_20251119", "name": "tool_search_tool_bm25"}),
+        );
         tools.push(json!({"type": "web_search_20260209", "name": "web_search"}));
         tools.push(json!({"type": "web_fetch_20260209", "name": "web_fetch"}));
         Self {
@@ -143,6 +175,11 @@ impl Agent {
         &self.messages
     }
 
+    /// Carries on a conversation kept from before (`messages()`).
+    pub fn restore(&mut self, messages: Vec<Value>) {
+        self.messages = messages;
+    }
+
     /// One user turn: talks to Claude and runs its tools until it's done.
     /// `confirm` is asked before destructive and stick-writing commands.
     pub fn send(
@@ -152,9 +189,16 @@ impl Agent {
         on: &mut dyn FnMut(Event),
         confirm: &mut dyn FnMut(&str, &Value) -> bool,
     ) -> Result<(), String> {
+        let before = self.messages.len();
         self.messages.push(json!({"role": "user", "content": text}));
         let mut staged: Vec<Value> = Vec::new();
         let out = self.turn(runner, on, confirm, &mut staged);
+        // A failed or declined turn leaves no half-finished exchange (a tool
+        // call without its result) for the next request to trip over.
+        if !matches!(out, Ok(true)) {
+            self.messages.truncate(before);
+        }
+        let out = out.map(|_| ());
         if !staged.is_empty() {
             let input = json!({"title": "Changes from the assistant", "steps": staged});
             let set = runner.run("stage_changes", input, Box::new(|_| {}))?;
@@ -169,10 +213,11 @@ impl Agent {
         on: &mut dyn FnMut(Event),
         confirm: &mut dyn FnMut(&str, &Value) -> bool,
         staged: &mut Vec<Value>,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         loop {
             let body = json!({
                 "model": self.model,
+                "fallbacks": "default",
                 "max_tokens": 32000,
                 "stream": true,
                 "cache_control": {"type": "ephemeral"},
@@ -184,25 +229,32 @@ impl Agent {
             let stream = (self.transport)(&body)?;
             let (content, stop, usage) = read_stream(stream, on)?;
             self.add_usage(&usage);
+            if stop == "refusal" {
+                // Every model in the fallback chain declined: drop the turn.
+                on(Event::Refused);
+                return Ok(false);
+            }
+            let content = after_fallback(content);
             self.messages
                 .push(json!({"role": "assistant", "content": content}));
             match stop.as_str() {
                 "tool_use" => {}
                 // The server paused its own tool loop; send it back as is.
                 "pause_turn" => continue,
-                "refusal" => {
-                    on(Event::Refused);
-                    return Ok(());
-                }
                 "max_tokens" => return Err("the reply was cut off (max_tokens)".into()),
-                _ => return Ok(()),
+                _ => return Ok(true),
             }
             let mut results = Vec::new();
             for block in content.iter().filter(|b| b["type"] == "tool_use") {
                 let name = block["name"].as_str().unwrap_or_default();
                 let input = &block["input"];
                 on(Event::Tool { name, input });
-                let (ok, result) = match self.call(name, input, runner, confirm, staged) {
+                let out = if name == "show_tracks" {
+                    show_tracks(input, on)
+                } else {
+                    self.call(name, input, runner, confirm, staged)
+                };
+                let (ok, result) = match out {
                     Ok(v) => (true, v),
                     Err(e) => (false, json!({"error": e})),
                 };
@@ -237,6 +289,7 @@ impl Agent {
         if name == "download_image" {
             return download_image(input["url"].as_str().unwrap_or_default());
         }
+
         let effect = *self.effects.get(name).ok_or("no such tool")?;
         let run = |runner: &mut dyn Runner| runner.run(name, input.clone(), Box::new(|_| {}));
         let ask = ALWAYS_ASK.contains(&name)
@@ -311,6 +364,7 @@ fn http(api_key: String) -> Transport {
                 .post(API)
                 .header("x-api-key", &api_key)
                 .header("anthropic-version", VERSION)
+                .header("anthropic-beta", BETAS)
                 .send_json(body)
                 .map_err(|e| e.to_string())?;
             let status = resp.status().as_u16();
@@ -403,6 +457,49 @@ fn read_stream(
         }
     }
     Ok((blocks, stop, usage))
+}
+
+/// The window lists the tracks; Claude hears how many.
+fn show_tracks(input: &Value, on: &mut dyn FnMut(Event)) -> Result<Value, String> {
+    let ids: Vec<i64> = input["track_ids"]
+        .as_array()
+        .ok_or("track_ids must be a list of track ids")?
+        .iter()
+        .filter_map(Value::as_i64)
+        .collect();
+    let title = input["title"].as_str().unwrap_or("From the assistant");
+    on(Event::ShowTracks {
+        title,
+        track_ids: &ids,
+    });
+    Ok(json!({"shown": ids.len()}))
+}
+
+/// After a model declined part-way and a fallback model carried on, what
+/// the declined model produced before the last `fallback` block can't be
+/// sent back except its text (and paired server-tool blocks): its
+/// thinking and tool calls go. The `fallback` block stays where it was.
+fn after_fallback(content: Vec<Value>) -> Vec<Value> {
+    let Some(last) = content.iter().rposition(|b| b["type"] == "fallback") else {
+        return content;
+    };
+    let results: std::collections::HashSet<String> = content
+        .iter()
+        .filter_map(|b| b["tool_use_id"].as_str().map(String::from))
+        .collect();
+    content
+        .into_iter()
+        .enumerate()
+        .filter(|(i, b)| {
+            *i >= last
+                || match b["type"].as_str().unwrap_or_default() {
+                    "text" | "fallback" => true,
+                    "server_tool_use" => b["id"].as_str().is_some_and(|id| results.contains(id)),
+                    t => t.ends_with("_tool_result"),
+                }
+        })
+        .map(|(_, b)| b)
+        .collect()
 }
 
 fn append(block: &mut Value, key: &str, s: &str) {

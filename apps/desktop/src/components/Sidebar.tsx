@@ -25,6 +25,8 @@ export type View =
   | { kind: "trash" }
   /** Tracks put aside for the set (rekordbox's Tag List). */
   | { kind: "tag_list" }
+  /** Tracks the assistant listed (show_tracks): until another view is opened. */
+  | { kind: "assistant"; title: string; ids: number[] }
   /** A play history session brought home from a stick. */
   | { kind: "history"; id: number }
   /** The collection tracks with a My Tag. */
