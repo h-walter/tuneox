@@ -700,28 +700,24 @@ impl Engine {
         Ok(self.sampler())
     }
 
-    /// Changes a slot's mode, gain or sync, and/or the sampler volume.
+    /// Changes a slot's settings, and/or the sampler volume.
     pub fn sampler_set(
         &self,
         slot: Option<u8>,
-        mode: Option<crate::SamplerMode>,
-        gain: Option<f32>,
-        sync: Option<bool>,
+        edit: crate::SlotEdit,
         volume: Option<f32>,
     ) -> Result<crate::SamplerState> {
-        if gain.into_iter().chain(volume).any(|v| !v.is_finite()) {
+        if edit.gain.into_iter().chain(volume).any(|v| !v.is_finite()) {
             return Err(Error::InvalidInput("sampler levels must be numbers".into()));
         }
         let slot = match slot {
             Some(slot) => {
                 let index = Self::slot_index(slot)?;
                 let mut settings = self.inner.shared.snapshot().sampler.slots[index].0;
-                settings.mode = mode.unwrap_or(settings.mode);
-                settings.gain = gain.map_or(settings.gain, |g| g.clamp(0.0, 1.0));
-                settings.sync = sync.unwrap_or(settings.sync);
+                edit.apply(&mut settings);
                 Some((index, settings))
             }
-            None if mode.is_some() || gain.is_some() || sync.is_some() => {
+            None if !edit.is_empty() => {
                 return Err(Error::InvalidInput("say which slot (1–16)".into()));
             }
             None => None,

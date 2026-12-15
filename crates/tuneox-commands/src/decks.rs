@@ -2748,6 +2748,59 @@ mod tests {
     }
 
     #[test]
+    fn rekordbox_sampler_pads_load_into_the_slots() {
+        let mut f = fixture();
+        let track = f.track;
+        let dir = f._dir.path();
+        let wav = dir.join("clicks.wav").display().to_string();
+        let xml = dir.join("SamplerSettings1.xml");
+        std::fs::write(
+            &xml,
+            format!(
+                r#"<PROPERTIES><VALUE name="quantize" val="1"/><VALUE name="SamplerSet"><SamplerSet>
+  <Track idx="1" url="{wav}" loop="1" mt="1" sync="1" gain="25"/>
+  <Track idx="4" url="/not/here.wav" loop="0" mt="0" sync="0" gain="50"/>
+  <Track idx="20" url="{wav}" loop="0" mt="0" sync="0" gain="50"/>
+  <Track idx="64" url="/osc/NOISE.wav" loop="0" mt="1" sync="1" gain="50"/>
+</SamplerSet></VALUE></PROPERTIES>"#
+            ),
+        )
+        .unwrap();
+        let out = run(
+            &mut f.ctx,
+            "sampler_import_rekordbox",
+            json!({ "path": xml.display().to_string() }),
+        );
+        assert_eq!(out["loaded"], 1);
+        assert_eq!(out["not_in_library"], json!(["/not/here.wav"]));
+        assert_eq!(out["other_banks"], 1);
+        let slot = &out["sampler"]["slots"][0];
+        assert_eq!(
+            (
+                &slot["slot"],
+                &slot["track_id"],
+                &slot["mode"],
+                &slot["gain"]
+            ),
+            (&json!(2), &json!(track), &json!("loop"), &json!(0.5))
+        );
+        assert_eq!(
+            (&slot["sync"], &slot["key_lock"], &slot["quantize"]),
+            (&json!(true), &json!(true), &json!(true))
+        );
+
+        // Saved: the next launch has them, key lock and quantize included.
+        let engine = Engine::offline(RATE);
+        let next = Context::new(
+            Library::open(&f.library_path).unwrap(),
+            Some(f.library_path.clone()),
+        );
+        crate::sampler::restore(&next, &engine);
+        let s = engine.sampler().slots[0].settings;
+        assert!(s.key_lock && s.quantize && s.sync);
+    }
+
+    #[test]
     fn sequencer_patterns_are_recorded_saved_and_loaded_again() {
         let mut f = fixture();
         let track = f.track;

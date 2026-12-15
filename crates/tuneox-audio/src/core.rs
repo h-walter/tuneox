@@ -488,6 +488,8 @@ impl Core {
             let beats = beat_from.zip(clock.and_then(|d| bar_aligned_beat(&self.decks[d])));
             self.sequencer
                 .advance(beats, master_bpm, n, rate, &mut self.sampler);
+            self.sampler
+                .start_pending(beats, self.decks[0].quantize_beats, n);
             self.sampler.render(lp, rp, rate, master_bpm);
             let mut bpms = [None; DECKS + 1];
             for (b, d) in bpms.iter_mut().zip(&self.decks) {

@@ -1,6 +1,7 @@
 // The sampler: 16 pads in two banks of 8. Drop a track on a pad to load it,
 // click to play (again from the top; a playing loop stops). The row below
-// sets the selected pad's mode, gain and sync, and the sampler volume; the
+// sets the selected pad's mode, gain, sync, quantize and key lock, and the
+// sampler volume (RB loads rekordbox's pads); the
 // sequencer row records pad hits into a pattern that loops on the master beat.
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
@@ -119,6 +120,9 @@ export function SamplerPanel() {
           title={`Sampler volume ${Math.round(state.volume * 100)} %`}
           onChange={(v) => samplerStore.set({ volume: Math.round(v * 100) / 100 })}
         />
+        <DeckButton title="Load rekordbox's sampler pads (its first bank) into pads 1–16" onClick={samplerStore.importRekordbox}>
+          RB
+        </DeckButton>
       </div>
       <div className="sampler-pads">
         {Array.from({ length: 8 }, (_, i) => bank * 8 + i + 1).map((n) => {
@@ -167,6 +171,20 @@ export function SamplerPanel() {
             onClick={() => samplerStore.set({ slot: selected, sync: !chosen.sync })}
           >
             SYNC
+          </DeckButton>
+          <DeckButton
+            active={chosen.quantize}
+            title="Quantize: the pad starts on the master deck's next beat (at the quantize value)"
+            onClick={() => samplerStore.set({ slot: selected, quantize: !chosen.quantize })}
+          >
+            Q
+          </DeckButton>
+          <DeckButton
+            active={chosen.key_lock}
+            title="Key lock: keep the pad's pitch when sync changes its tempo"
+            onClick={() => samplerStore.set({ slot: selected, key_lock: !chosen.key_lock })}
+          >
+            KEY
           </DeckButton>
           <DeckButton title="Empty this pad" onClick={() => samplerStore.load(selected, null)}>
             ✕
