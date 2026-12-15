@@ -640,12 +640,15 @@ export default function App() {
       );
       const r = await stickEdit(api.addToDevicePlaylist(path, id, trackIds));
       if (!r) return;
-      const parts = [`Added ${r.added} ${r.added === 1 ? "track" : "tracks"}`];
-      if (r.audio_copied) parts.push(`copied ${r.audio_copied}`);
+      const stick = devices.find((d) => d.path === path)?.name ?? "the stick";
+      const n = (k: number) => `${k} ${k === 1 ? "track" : "tracks"}`;
+      const parts = [r.added ? `Added ${n(r.added)} to ${stick}` : `Nothing new for ${stick}`];
+      if (r.already_there) parts.push(`${n(r.already_there)} already on it`);
       if (r.missing.length) parts.push(`${r.missing.length} missing their audio file`);
-      pushUndo(parts.join(" · "), () => api.undoDeviceEdit(path));
+      if (r.added) pushUndo(parts.join(" · "), () => api.undoDeviceEdit(path));
+      else toast(parts.join(" · "));
     },
-    [stickEdit],
+    [stickEdit, devices],
   );
 
   // A track dropped on a sidebar playlist is added to its end; dropped on a row
@@ -1221,17 +1224,20 @@ export default function App() {
     }
   };
   // Added files also go into the playlist they were dropped on, or else the open one.
-  const placeAdded = useRef((_ids: number[], _target?: DOMStringMap) => {});
+  // Says whether they went somewhere besides the collection.
+  const placeAdded = useRef((_ids: number[], _target?: DOMStringMap): boolean => false);
   placeAdded.current = (ids, target) => {
-    if (ids.length === 0) return;
+    if (ids.length === 0) return false;
     if (target?.trackDrop === "playlist") addTracks(Number(target.playlistId), ids, true);
     else if (target?.trackDrop === "device-playlist") addToStick(target.devicePath!, Number(target.playlistId), ids);
     else if (editablePlaylist && openPlaylist !== null) addTracks(openPlaylist, ids, true);
     else if (view.kind === "device" && !view.history && usb?.path === view.path) {
       // Dropped on a stick's open track list: its playlist, or its All tracks.
       const id = view.playlist ?? usb.library.playlists.find((p) => isStickAllTracks(p, usb.library.tracks))?.id;
-      if (id !== undefined) addToStick(view.path, id, ids);
-    }
+      if (id === undefined) return false;
+      addToStick(view.path, id, ids);
+    } else return false;
+    return true;
   };
   const addMusic = useCallback(
     async (paths: string[], target?: DOMStringMap) => {
@@ -1240,11 +1246,18 @@ export default function App() {
       try {
         const r = await api.addFiles(paths);
         await load();
-        placeAdded.current(r.track_ids, target);
-        const parts = [`Added ${r.added.length} ${r.added.length === 1 ? "track" : "tracks"}`];
-        if (r.already_in_library) parts.push(`${r.already_in_library} already in the library`);
+        const placed = placeAdded.current(r.track_ids, target);
+        const n = r.added.length;
+        // Dropped on a playlist or stick, that add says what happened; this
+        // one only mentions tracks new to the collection.
+        const parts = placed
+          ? n
+            ? [`${n} new ${n === 1 ? "track" : "tracks"} in your collection too`]
+            : []
+          : [`Added ${n} ${n === 1 ? "track" : "tracks"}`];
+        if (!placed && r.already_in_library) parts.push(`${r.already_in_library} already in the library`);
         if (r.failed_count) parts.push(`${r.failed_count} couldn't be read`);
-        toast(parts.join(" · "));
+        if (parts.length) toast(parts.join(" · "));
         if (r.added.length) analyze();
         if (r.failed.length) console.warn("Files TuneOx couldn't read:", r.failed);
       } catch (e) {

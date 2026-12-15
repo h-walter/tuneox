@@ -461,7 +461,7 @@ export const api = {
   clearDevice: (path: string) => run<DeletedTracks>("clear_device", { path }),
   /** Library track ids; copies audio and analysis to the stick as needed. */
   addToDevicePlaylist: (path: string, id: number, trackIds: number[]) =>
-    run<{ added: number; audio_copied: number; missing: string[] }>("add_to_device_playlist", {
+    run<{ added: number; already_there?: number; audio_copied: number; missing: string[] }>("add_to_device_playlist", {
       path,
       id,
       track_ids: trackIds,
