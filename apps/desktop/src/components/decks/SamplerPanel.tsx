@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { run } from "../../api";
 import { toast } from "../../decks/toast";
-import { automixStore } from "../../decks/automix";
+import { automixStore, type AutomixState } from "../../decks/automix";
 import { samplerStore, slotName } from "../../decks/sampler";
 import { DeckButton, Knob } from "./controls";
 
@@ -39,8 +39,31 @@ export function AutomixStrip() {
           </option>
         ))}
       </select>
+      <select
+        value={state.transition}
+        title="Where each transition starts (Outro and Cue out fall back to the end when a track has none)"
+        onChange={(e) => automixStore.set({ transition: e.target.value as AutomixState["transition"] })}
+      >
+        <option value="end">END</option>
+        <option value="outro">OUTRO</option>
+        <option value="cue_out">CUE OUT</option>
+      </select>
       <DeckButton active={state.sync} title="Beat-sync each track to the one before" onClick={() => automixStore.set({ sync: !state.sync })}>
         SYNC
+      </DeckButton>
+      <DeckButton
+        active={state.tempo_return}
+        title="After a synced transition, ease each track back to its own tempo over 16 s"
+        onClick={() => automixStore.set({ tempo_return: !state.tempo_return })}
+      >
+        BPM ↩
+      </DeckButton>
+      <DeckButton
+        active={state.skip_silence}
+        title="Start each track at its first sound and fade before its last, skipping silence at the ends"
+        onClick={() => automixStore.set({ skip_silence: !state.skip_silence })}
+      >
+        SKIP SILENCE
       </DeckButton>
       <DeckButton
         active={!!state.link}

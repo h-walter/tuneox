@@ -8,6 +8,10 @@ export interface AutomixState {
   on: boolean;
   fade_secs: number;
   sync: boolean;
+  /** Where transitions start: near the end, at the Outro phrase, or at the last memory cue. */
+  transition: "end" | "outro" | "cue_out";
+  skip_silence: boolean;
+  tempo_return: boolean;
   /** The deck playing out. */
   deck: 1 | 2;
   fading: boolean;
@@ -17,7 +21,17 @@ export interface AutomixState {
   link?: { from_deck: number; out_us: number; to_deck: number; in_us: number; sync: boolean } | null;
 }
 
-let state: AutomixState = { on: false, fade_secs: 8, sync: true, deck: 1, fading: false, queued: [] };
+let state: AutomixState = {
+  on: false,
+  fade_secs: 8,
+  sync: true,
+  transition: "end",
+  skip_silence: true,
+  tempo_return: true,
+  deck: 1,
+  fading: false,
+  queued: [],
+};
 const listeners = new Set<() => void>();
 
 function set(next: AutomixState) {
@@ -36,9 +50,18 @@ export const automixStore = {
     };
   },
   refresh: () => call("automix_set"),
-  start: (playlistId: number) => call("automix_start", { playlist_id: playlistId, fade_secs: state.fade_secs, sync: state.sync }),
+  start: (playlistId: number) =>
+    call("automix_start", {
+      playlist_id: playlistId,
+      fade_secs: state.fade_secs,
+      sync: state.sync,
+      transition: state.transition,
+      skip_silence: state.skip_silence,
+      tempo_return: state.tempo_return,
+    }),
   stop: () => call("automix_stop"),
-  set: (input: { fade_secs?: number; sync?: boolean }) => call("automix_set", input),
+  set: (input: Partial<Pick<AutomixState, "fade_secs" | "sync" | "transition" | "skip_silence" | "tempo_return">>) =>
+    call("automix_set", input),
   /** MIX POINT LINK: the playing deck's next memory cue is the mix-out
    * point; the other deck comes in from where it's cued. */
   link() {
