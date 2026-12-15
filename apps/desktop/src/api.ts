@@ -25,6 +25,7 @@ export interface Track {
   genre: string | null;
   label: string | null;
   remixer: string | null;
+  composer?: string | null;
   comment: string | null;
   /** Classic notation, e.g. "Am", "F#m", "Db". */
   key: string | null;
@@ -572,8 +573,21 @@ export interface Relocated {
 export type RelatedRule =
   | { field: "key"; compatible: boolean }
   | { field: "bpm"; percent: number }
+  | { field: "date_added"; days: number }
   | {
-      field: "artist" | "genre" | "label" | "color" | "comment" | "year" | "format" | "rating" | "history" | "my_tag";
+      field:
+        | "artist"
+        | "genre"
+        | "label"
+        | "color"
+        | "comment"
+        | "composer"
+        | "remixer"
+        | "year"
+        | "format"
+        | "rating"
+        | "history"
+        | "my_tag";
     };
 
 export interface RelatedRuleSet {

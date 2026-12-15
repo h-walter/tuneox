@@ -322,6 +322,8 @@ fn track_info(root: &Path, t: &PdbTrack) -> TrackInfo {
         genre: t.genre.clone(),
         label: t.label.clone(),
         remixer: t.remixer.clone(),
+        // ponytail: the stick reader skips export.pdb's composer column; read it if stick composers matter.
+        composer: None,
         comment: t.comment.clone(),
         key: t.key.as_deref().and_then(MusicalKey::parse),
         bpm: t.bpm,

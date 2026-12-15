@@ -21,7 +21,10 @@ const RULES: [RelatedRule["field"], string][] = [
   ["label", "Label"],
   ["color", "Colour"],
   ["comment", "Comment"],
+  ["composer", "Composer"],
+  ["remixer", "Remixer"],
   ["year", "Year"],
+  ["date_added", "Date added"],
   ["format", "Format"],
   ["rating", "Rating"],
   ["history", "Played together"],
@@ -73,7 +76,13 @@ export function RelatedTracks({
       if (!s) return s;
       const has = s.rules.some((r) => r.field === field);
       const fresh: RelatedRule =
-        field === "bpm" ? { field, percent: 6 } : field === "key" ? { field, compatible: true } : ({ field } as RelatedRule);
+        field === "bpm"
+          ? { field, percent: 6 }
+          : field === "key"
+            ? { field, compatible: true }
+            : field === "date_added"
+              ? { field, days: 30 }
+              : ({ field } as RelatedRule);
       return { ...s, rules: has ? s.rules.filter((r) => r.field !== field) : [...s.rules, fresh] };
     });
   const change = (rule: RelatedRule) =>
@@ -123,6 +132,19 @@ export function RelatedTracks({
                       onChange={(e) => change({ field: "bpm", percent: Number(e.target.value) })}
                     />
                     %
+                  </>
+                )}
+                {rule?.field === "date_added" && (
+                  <>
+                    {" within "}
+                    <input
+                      type="number"
+                      min={0}
+                      max={3650}
+                      value={rule.days}
+                      onChange={(e) => change({ field: "date_added", days: Number(e.target.value) })}
+                    />
+                    {" days"}
                   </>
                 )}
                 {rule?.field === "key" && (

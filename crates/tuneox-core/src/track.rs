@@ -24,6 +24,8 @@ pub struct TrackInfo {
     pub genre: Option<String>,
     pub label: Option<String>,
     pub remixer: Option<String>,
+    #[serde(default)]
+    pub composer: Option<String>,
     pub comment: Option<String>,
     pub key: Option<MusicalKey>,
     pub bpm: Option<f64>,

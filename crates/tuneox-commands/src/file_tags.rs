@@ -46,6 +46,7 @@ pub enum Field {
     Genre,
     Label,
     Remixer,
+    Composer,
     Comment,
     Year,
     TrackNumber,
@@ -58,13 +59,14 @@ pub enum Field {
     Artwork,
 }
 
-pub(crate) const ALL: [Field; 11] = [
+pub(crate) const ALL: [Field; 12] = [
     Field::Title,
     Field::Artist,
     Field::Album,
     Field::Genre,
     Field::Label,
     Field::Remixer,
+    Field::Composer,
     Field::Comment,
     Field::Year,
     Field::TrackNumber,
@@ -95,6 +97,7 @@ fn item_key(field: Field, tag: TagType) -> ItemKey {
         Field::Genre => ItemKey::Genre,
         Field::Label => ItemKey::Label,
         Field::Remixer => ItemKey::Remixer,
+        Field::Composer => ItemKey::Composer,
         Field::Comment => ItemKey::Comment,
         Field::Year => ItemKey::RecordingDate,
         Field::TrackNumber => ItemKey::TrackNumber,
@@ -172,6 +175,7 @@ pub fn library_values(track: &TrackInfo, fields: &[Field]) -> Values {
                 Field::Genre => track.genre.clone(),
                 Field::Label => track.label.clone(),
                 Field::Remixer => track.remixer.clone(),
+                Field::Composer => track.composer.clone(),
                 Field::Comment => track.comment.clone(),
                 Field::Year => track.year.map(|y| y.to_string()),
                 Field::TrackNumber => track.track_number.map(|n| n.to_string()),
@@ -376,7 +380,7 @@ pub struct ReadFileTagsOutput {
 
 impl Command for ReadFileTags {
     const NAME: &'static str = "read_file_tags";
-    const DESCRIPTION: &'static str = "Reads the tags inside a track's audio file (title, artist, album, genre, label, remixer, comment, year, track number, BPM, key) next to the library's values, and lists where they differ.";
+    const DESCRIPTION: &'static str = "Reads the tags inside a track's audio file (title, artist, album, genre, label, remixer, composer, comment, year, track number, BPM, key) next to the library's values, and lists where they differ.";
     const EFFECT: Effect = Effect::Read;
     type Input = ReadFileTagsInput;
     type Output = ReadFileTagsOutput;
@@ -416,13 +420,13 @@ pub struct ReloadTags;
 
 impl Command for ReloadTags {
     const NAME: &'static str = "reload_tags";
-    const DESCRIPTION: &'static str = "rekordbox's Reload Tag: sets tracks' title, artist, album, genre, label, remixer, comment, year and track number in the library from the tags in their audio files (after editing them in another app). A field the file doesn't have is left as the library has it; BPM and key stay as analysed. Undo reverses it like any edit.";
+    const DESCRIPTION: &'static str = "rekordbox's Reload Tag: sets tracks' title, artist, album, genre, label, remixer, composer, comment, year and track number in the library from the tags in their audio files (after editing them in another app). A field the file doesn't have is left as the library has it; BPM and key stay as analysed. Undo reverses it like any edit.";
     const EFFECT: Effect = Effect::Edit;
     type Input = ReloadTagsInput;
     type Output = ReloadTagsOutput;
 
     fn run(ctx: &mut Context, input: ReloadTagsInput) -> Result<ReloadTagsOutput> {
-        let fields = &ALL[..9];
+        let fields = &ALL[..10];
         let mut out = ReloadTagsOutput {
             updated: 0,
             failed: vec![],
@@ -457,6 +461,7 @@ impl Command for ReloadTags {
                 genre: text(Field::Genre),
                 label: text(Field::Label),
                 remixer: text(Field::Remixer),
+                composer: text(Field::Composer),
                 comment: text(Field::Comment),
                 year: file[&Field::Year]
                     .as_deref()
@@ -515,7 +520,7 @@ pub struct WriteFileTagsOutput {
 
 impl Command for WriteFileTags {
     const NAME: &'static str = "write_file_tags";
-    const DESCRIPTION: &'static str = "Writes the library's tags into tracks' audio files, so other apps and players see them: title, artist, album, genre, label, remixer, comment, year, track number, BPM, key (or just `fields`). Only tags that differ are written; nothing else in the file changes, audio included. The old values are kept, so undo puts them back. Preview with dry_run.";
+    const DESCRIPTION: &'static str = "Writes the library's tags into tracks' audio files, so other apps and players see them: title, artist, album, genre, label, remixer, composer, comment, year, track number, BPM, key (or just `fields`). Only tags that differ are written; nothing else in the file changes, audio included. The old values are kept, so undo puts them back. Preview with dry_run.";
     const EFFECT: Effect = Effect::Edit;
     type Input = WriteFileTagsInput;
     type Output = WriteFileTagsOutput;

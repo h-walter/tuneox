@@ -285,6 +285,7 @@ fn migrates_a_version_1_library() {
                     && !l.contains("_edited")
                     && !l.contains("active_loop")
                     && !l.contains("analysis_locked")
+                    && !l.contains("composer")
                     && !l.contains("rekordbox's icon colours")
                     && !l.contains("djmdHotCueBanklist.ID")
                     && !l.trim_start().starts_with("edited ")
@@ -1089,6 +1090,7 @@ fn migration_turns_imported_kinds_10_to_17_into_hot_cues_i_to_p() {
              ALTER TABLE track DROP COLUMN path_edited;
              ALTER TABLE my_tag DROP COLUMN edited;
              ALTER TABLE track DROP COLUMN analysis_locked;
+             ALTER TABLE track DROP COLUMN composer;
              DROP TABLE track_embedding;
              DROP TABLE track_phrase;
              DROP TABLE stem_cue;

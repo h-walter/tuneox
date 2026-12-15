@@ -12,7 +12,7 @@ use tuneox_core::{
 };
 
 const SCHEMA: &str = include_str!("schema.sql");
-const SCHEMA_VERSION: i64 = 29;
+const SCHEMA_VERSION: i64 = 30;
 
 /// Upgrades from each older schema version: `MIGRATIONS[n]` takes a library
 /// from version n + 1 to n + 2. New libraries get `schema.sql` directly.
@@ -242,6 +242,8 @@ CREATE TABLE IF NOT EXISTS hot_cue_bank_cue (
          track_id INTEGER PRIMARY KEY REFERENCES track (id) ON DELETE CASCADE,
          regions  TEXT NOT NULL
      );",
+    // 29 → 30: composer.
+    "ALTER TABLE track ADD COLUMN composer TEXT;",
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -1023,7 +1025,8 @@ impl Import<'_> {
                             track_number = CASE WHEN meta_edited THEN track_number ELSE ?22 END,
                             date_added = ?23,
                             analysis_dir = coalesce(?24, analysis_dir), updated_at = ?25,
-                            auto_gain_db = CASE WHEN gain_edited THEN auto_gain_db ELSE ?26 END
+                            auto_gain_db = CASE WHEN gain_edited THEN auto_gain_db ELSE ?26 END,
+                            composer = CASE WHEN meta_edited THEN composer ELSE ?27 END
                          WHERE id = ?1",
                     )?
                     .execute(params![
@@ -1053,6 +1056,7 @@ impl Import<'_> {
                         analysis_dir,
                         self.now,
                         info.auto_gain_db,
+                        info.composer,
                     ])?;
                 Upserted { id, created: false }
             }
@@ -1063,9 +1067,9 @@ impl Import<'_> {
                             remixer, comment, musical_key, bpm, duration_secs, rating, color,
                             file_type, sample_rate, bit_depth, bitrate, file_size, play_count,
                             year, track_number, date_added, analysis_dir, created_at, updated_at,
-                            auto_gain_db)
+                            auto_gain_db, composer)
                          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
-                            ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?25, ?26)",
+                            ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?25, ?26, ?27)",
                     )?
                     .execute(params![
                         uuid::Uuid::now_v7().to_string(),
@@ -1094,6 +1098,7 @@ impl Import<'_> {
                         analysis_dir,
                         self.now,
                         info.auto_gain_db,
+                        info.composer,
                     ])?;
                 Upserted {
                     id: self.tx.last_insert_rowid(),
@@ -1300,7 +1305,7 @@ impl Import<'_> {
 
 const TRACK_COLUMNS: &str = "id, path, title, artist, album, genre, label, remixer, comment, \
     musical_key, bpm, duration_secs, rating, color, file_type, sample_rate, bit_depth, bitrate, \
-    file_size, play_count, year, track_number, date_added, auto_gain_db, analysis_locked";
+    file_size, play_count, year, track_number, date_added, auto_gain_db, analysis_locked, composer";
 
 fn track_from_row(r: &Row) -> rusqlite::Result<Track> {
     Ok(Track {
@@ -1336,6 +1341,7 @@ fn track_from_row(r: &Row) -> rusqlite::Result<Track> {
             date_added: r.get(22)?,
             auto_gain_db: r.get(23)?,
             analysis_locked: r.get(24)?,
+            composer: r.get(25)?,
         },
     })
 }

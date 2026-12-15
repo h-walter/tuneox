@@ -11,6 +11,7 @@ const FIELDS = [
   ["genre", "Genre"],
   ["label", "Label"],
   ["remixer", "Remixer"],
+  ["composer", "Composer"],
   ["comment", "Comment"],
   ["year", "Year"],
   ["track_number", "Track no."],

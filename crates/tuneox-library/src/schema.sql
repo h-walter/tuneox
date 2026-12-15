@@ -44,6 +44,7 @@ CREATE TABLE track (
     trashed_at    INTEGER,
     -- Folder holding this track's analysis files (ANLZ0000.DAT/.EXT/.2EX).
     analysis_dir  TEXT,
+    composer      TEXT,
     created_at    INTEGER NOT NULL,
     updated_at    INTEGER NOT NULL
 );

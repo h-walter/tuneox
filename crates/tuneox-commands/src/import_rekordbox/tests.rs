@@ -766,18 +766,11 @@ fn imports_related_track_rules() {
     let report = run(&mut ctx, root.path(), &master, false);
 
     // "Same artist" is one of TuneOx's own sets: kept as it is.
-    assert_eq!(report.related_rule_sets, 2);
+    assert_eq!(report.related_rule_sets, 3);
     assert!(
-        report
-            .warnings
-            .iter()
-            .any(|w| w.contains("Same Genre in 30day") && w.contains("date added"))
-    );
-    assert!(
-        report
-            .warnings
-            .iter()
-            .any(|w| w.contains("Only new") && w.contains("not imported"))
+        !report.warnings.iter().any(|w| w.contains("date added")),
+        "{:?}",
+        report.warnings
     );
     let sets = crate::run_json(
         &mut ctx,
@@ -801,7 +794,11 @@ fn imports_related_track_rules() {
     );
     assert_eq!(
         find("Same Genre in 30day").unwrap()["rules"],
-        serde_json::json!([{ "field": "genre" }])
+        serde_json::json!([{ "field": "genre" }, { "field": "date_added", "days": 30 }])
+    );
+    assert_eq!(
+        find("Only new").unwrap()["rules"],
+        serde_json::json!([{ "field": "date_added", "days": 30 }])
     );
     assert!(find("Related Tracks Root").is_none() && find("Deleted").is_none());
 

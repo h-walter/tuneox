@@ -16,6 +16,7 @@ pub struct TrackEdit {
     pub genre: Option<Option<String>>,
     pub label: Option<Option<String>>,
     pub remixer: Option<Option<String>>,
+    pub composer: Option<Option<String>>,
     pub comment: Option<Option<String>>,
     pub year: Option<Option<u16>>,
     pub track_number: Option<Option<u32>>,
@@ -47,6 +48,7 @@ impl Library {
             ("genre", text(&edit.genre)),
             ("label", text(&edit.label)),
             ("remixer", text(&edit.remixer)),
+            ("composer", text(&edit.composer)),
             ("comment", text(&edit.comment)),
             (
                 "year",

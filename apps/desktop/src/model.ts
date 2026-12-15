@@ -18,6 +18,7 @@ export function toRow(track: Track): TrackRow {
     track.genre,
     track.label,
     track.remixer,
+    track.composer,
     track.comment,
   ]
     .filter(Boolean)
@@ -135,6 +136,7 @@ export type ColumnId =
   | "added"
   | "label"
   | "remixer"
+  | "composer"
   | "comment"
   | "year"
   | "plays"
@@ -210,6 +212,13 @@ export const COLUMNS: Column[] = [
     drop: 0.4,
   },
   {
+    id: "composer",
+    label: "Composer",
+    width: "minmax(80px, 1fr)",
+    min: 80,
+    drop: 0.4,
+  },
+  {
     id: "comment",
     label: "Comment",
     width: "minmax(90px, 1.2fr)",
@@ -253,7 +262,7 @@ export interface ColumnLayout {
 
 export const DEFAULT_LAYOUT: ColumnLayout = {
   order: COLUMNS.map((c) => c.id),
-  hidden: ["label", "remixer", "comment", "year", "plays", "bitrate", "format"],
+  hidden: ["label", "remixer", "composer", "comment", "year", "plays", "bitrate", "format"],
   widths: {},
 };
 
@@ -360,6 +369,8 @@ function sortValue(item: Item, column: ColumnId): Value {
       return row.label;
     case "remixer":
       return row.remixer;
+    case "composer":
+      return row.composer ?? null;
     case "comment":
       return row.comment;
     case "year":

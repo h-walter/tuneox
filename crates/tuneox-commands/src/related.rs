@@ -34,7 +34,14 @@ pub enum Rule {
     Label,
     Color,
     Comment,
+    Composer,
+    Remixer,
     Year,
+    /// Added to the library within `days` of this track (0: the same day).
+    DateAdded {
+        #[serde(default)]
+        days: u32,
+    },
     Format,
     Rating,
     /// Played in the same set (a history) as this track.
@@ -81,6 +88,22 @@ fn rule_sets(ctx: &Context) -> Result<Vec<RuleSet>> {
         .map_err(|e| Error::InvalidInput(format!("{}: {e}", path.display())))
 }
 
+/// Days since 1970-01-01 of a `YYYY-MM-DD` date (Howard Hinnant's days_from_civil).
+fn day_number(date: &Option<String>) -> Option<i64> {
+    let mut parts = date
+        .as_deref()?
+        .get(..10)?
+        .split('-')
+        .map(|p| p.parse::<i64>().ok());
+    let (y, m, d) = (parts.next()??, parts.next()??, parts.next()??);
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * ((m + 9) % 12) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some(era * 146_097 + doe - 719_468)
+}
+
 fn same<T: PartialEq>(a: &Option<T>, b: &Option<T>) -> bool {
     a.is_some() && a == b
 }
@@ -121,6 +144,12 @@ fn meets(
         Rule::Comment => same_text(&a.comment, &b.comment),
         Rule::Color => same(&a.color, &b.color),
         Rule::Year => same(&a.year, &b.year),
+        Rule::Composer => same_text(&a.composer, &b.composer),
+        Rule::Remixer => same_text(&a.remixer, &b.remixer),
+        Rule::DateAdded { days } => match (day_number(&a.date_added), day_number(&b.date_added)) {
+            (Some(x), Some(y)) => (x - y).unsigned_abs() <= u64::from(*days),
+            _ => false,
+        },
         Rule::Format => same(&a.file_type, &b.file_type),
         Rule::Rating => a.rating > 0 && a.rating == b.rating,
         Rule::History => history.contains(&t.id),
@@ -276,19 +305,16 @@ pub(crate) fn from_rekordbox(name: &str, criteria: &str) -> Option<(RuleSet, Vec
         ("Year", Rule::Year),
         ("Form", Rule::Format),
         ("Hist", Rule::History),
+        ("Comp", Rule::Composer),
+        ("Remi", Rule::Remixer),
     ] {
         if on(key) {
             rules.push(rule);
         }
     }
-    for (key, what) in [
-        ("DAdd", "date added"),
-        ("Comp", "composer"),
-        ("Remi", "remixer"),
-    ] {
-        if on(key) {
-            dropped.push(what);
-        }
+    if on("DAdd") {
+        let days = c["DAdd"]["Days"].as_u64().unwrap_or(0) as u32;
+        rules.push(Rule::DateAdded { days });
     }
     let name = name.trim();
     (!name.is_empty() && !rules.is_empty()).then(|| {
@@ -436,5 +462,60 @@ mod tests {
         );
         assert_eq!(out["rule_sets"].as_array().unwrap().len(), 5);
         assert!(!ids(out).contains(&far));
+    }
+
+    #[test]
+    fn composer_and_date_added_rules_match_what_the_library_stores() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lib_path = tmp.path().join("library.db");
+        let mut ctx = Context::new(
+            tuneox_library::Library::open(&lib_path).unwrap(),
+            Some(lib_path),
+        );
+        let import = ctx.library.import("files", "local").unwrap();
+        let add = |n: &str, composer: &str, added: &str| {
+            let info = TrackInfo {
+                path: format!("/music/{n}.mp3"),
+                title: n.into(),
+                composer: Some(composer.into()),
+                date_added: Some(added.into()),
+                ..Default::default()
+            };
+            import.upsert_track(n, &info, None).unwrap().id
+        };
+        let a = add("A", "J. Mills", "2026-02-27");
+        let same = add("B", "j. mills", "2025-06-01"); // same composer, long before
+        let month = add("C", "Someone", "2026-03-20"); // 21 days later, across a month end
+        let later = add("D", "Someone", "2026-04-30");
+        import.commit().unwrap();
+        assert_eq!(
+            ctx.library
+                .track(same)
+                .unwrap()
+                .unwrap()
+                .info
+                .composer
+                .as_deref(),
+            Some("j. mills"),
+            "stored and read back"
+        );
+        let mut ids = |rules: serde_json::Value| -> Vec<i64> {
+            let out = crate::run_json(
+                &mut ctx,
+                "related_tracks",
+                json!({ "track_id": a, "rules": { "name": "t", "rules": rules } }),
+            )
+            .unwrap();
+            out["tracks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|t| t["track_id"].as_i64().unwrap())
+                .collect()
+        };
+        assert_eq!(ids(json!([{ "field": "composer" }])), [same]);
+        assert_eq!(ids(json!([{ "field": "date_added", "days": 30 }])), [month]);
+        assert!(ids(json!([{ "field": "date_added" }])).is_empty());
+        let _ = later;
     }
 }
