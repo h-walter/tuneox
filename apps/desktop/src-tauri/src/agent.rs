@@ -34,7 +34,8 @@ impl Runner for AppRunner {
 /// - `set_key {key}` saves it in the Keychain (empty removes it)
 /// - `send {text, model, auto_apply}` runs one turn → the cost so far
 /// - `answer {yes}` answers a `confirm` event
-/// - `reset` starts a new chat
+/// - `history` → `{messages}`: the chat kept from before, to show again
+/// - `reset` starts a new chat (and forgets the kept one)
 #[tauri::command]
 pub async fn agent(
     app: AppHandle,
@@ -50,8 +51,19 @@ pub async fn agent(
             *panel.agent.lock().map_err(|e| e.to_string())? = None;
             Ok(json!({ "has_key": key::get().is_some() }))
         }
+        "history" => {
+            let contexts = core.0.clone()?;
+            let messages = match &*panel.agent.lock().map_err(|e| e.to_string())? {
+                Some(agent) => agent.messages().to_vec(),
+                None => saved(&contexts),
+            };
+            Ok(json!({ "messages": messages }))
+        }
         "reset" => {
             *panel.agent.lock().map_err(|e| e.to_string())? = None;
+            if let Ok(contexts) = core.0.clone() {
+                let _ = std::fs::remove_file(chat_file(&contexts));
+            }
             Ok(json!({}))
         }
         "answer" => {
@@ -71,6 +83,18 @@ pub async fn agent(
     }
 }
 
+/// The chat, kept beside the library so it's there after a relaunch.
+fn chat_file(contexts: &Contexts) -> std::path::PathBuf {
+    contexts.path.with_file_name("assistant-chat.json")
+}
+
+fn saved(contexts: &Contexts) -> Vec<Value> {
+    std::fs::read(chat_file(contexts))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
 fn send(
     app: &AppHandle,
     panel: &Panel,
@@ -80,7 +104,9 @@ fn send(
     let mut guard = panel.agent.lock().map_err(|e| e.to_string())?;
     if guard.is_none() {
         let key = key::get().ok_or("Add an Anthropic API key first")?;
-        *guard = Some(Agent::new(key));
+        let mut agent = Agent::new(key);
+        agent.restore(saved(&contexts));
+        *guard = Some(agent);
     }
     let agent = guard.as_mut().unwrap();
     if let Some(model) = input["model"].as_str() {
@@ -105,6 +131,9 @@ fn send(
             }
             Event::Staged { change_set } => json!({ "kind": "staged", "change_set": change_set }),
             Event::Refused => json!({ "kind": "refused" }),
+            Event::ShowTracks { title, track_ids } => {
+                json!({ "kind": "show_tracks", "title": title, "track_ids": track_ids })
+            }
         })
     };
     let mut confirm = |name: &str, input: &Value| {
@@ -116,7 +145,11 @@ fn send(
         rx.recv().unwrap_or(false)
     };
     let text = input["text"].as_str().unwrap_or_default();
+    let file = chat_file(&contexts);
     let out = agent.send(text, &mut AppRunner(contexts), &mut on, &mut confirm);
+    if let Ok(json) = serde_json::to_vec(agent.messages()) {
+        let _ = std::fs::write(file, json);
+    }
     let c = agent.cost;
     let cost = json!({
         "input_tokens": c.input_tokens + c.cache_write_tokens,

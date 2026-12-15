@@ -854,6 +854,11 @@ export default function App() {
       });
     }
     if (view.kind === "trash") return trash.map((row, i) => ({ row, position: i + 1 }));
+    if (view.kind === "assistant")
+      return view.ids.flatMap((id, i) => {
+        const row = tracks.get(id);
+        return row ? [{ row, position: i + 1 }] : [];
+      });
     if (view.kind === "playlist" || view.kind === "history" || view.kind === "my_tag" || view.kind === "tag_list") {
       return (playlistIds ?? []).flatMap((id, i) => {
         const row = tracks.get(id);
@@ -900,6 +905,8 @@ export default function App() {
   const viewKey =
     view.kind === "my_tag"
       ? `my_tag:${viewTags(view).join(",")}:${view.all ?? true}`
+      : view.kind === "assistant"
+      ? `assistant:${view.title}:${view.ids.join(",")}`
       : view.kind === "playlist" || view.kind === "history"
       ? `${view.kind}:${view.id}`
       : view.kind === "device"
@@ -1277,6 +1284,8 @@ export default function App() {
           ? "Trash"
           : view.kind === "tag_list"
             ? "Tag List"
+          : view.kind === "assistant"
+            ? `✦ ${view.title}`
           : view.kind === "explorer"
             ? "Explorer"
           : view.kind === "history"
@@ -2023,7 +2032,12 @@ export default function App() {
           </>
         )}
         {aiOpen && <Splitter name="ai-w" axis="x" resizes="after" min={280} max={720} />}
-        <AiPanel hidden={!aiOpen} context={aiContext} onReview={() => setReviewing(true)} />
+        <AiPanel
+          hidden={!aiOpen}
+          context={aiContext}
+          onReview={() => setReviewing(true)}
+          onShowTracks={(title, ids) => setView({ kind: "assistant", title, ids })}
+        />
       </div>
       {menu && <ContextMenu x={menu.x} y={menu.y} items={trackMenuItems()} onClose={closeMenu} />}
       {stickDeleteAsk && view.kind === "device" && (

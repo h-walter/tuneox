@@ -38,6 +38,8 @@ pub(crate) struct Contexts {
     /// Commands that only read, so an outside caller running them doesn't
     /// make the window reload.
     reads: Arc<HashSet<&'static str>>,
+    /// The library file; app data such as the assistant's chat sits beside it.
+    pub(crate) path: Arc<std::path::PathBuf>,
 }
 
 /// Commands that run on [`Contexts::background`].
@@ -183,6 +185,7 @@ fn open_contexts() -> Result<Contexts, String> {
         background: Arc::new(Mutex::new(background)),
         player_commands: names(|c| c.player),
         reads: names(|c| c.effect == Effect::Read),
+        path: Arc::new(path.clone()),
     };
     serve_library(&path, &contexts);
     // MIDI controllers drive the player like the window does.

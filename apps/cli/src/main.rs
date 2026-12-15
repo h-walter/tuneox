@@ -406,6 +406,7 @@ fn agent(
             change_set["id"], change_set["id"]
         ),
         Event::Refused => eprintln!("\nClaude declined this request."),
+        Event::ShowTracks { title, track_ids } => eprintln!("\n[{title}: tracks {track_ids:?}]"),
     };
     let mut confirm = |name: &str, input: &Value| {
         eprint!("\nRun {name} {input}? [y/N] ");
