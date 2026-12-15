@@ -214,6 +214,50 @@ fn get_raw(tag: &Tag, tag_type: TagType, fields: &[Field]) -> Values {
         .collect()
 }
 
+/// A WAV cut short (an interrupted download) still says how long it was
+/// meant to be, so the tag reader refuses it, and a tag added after its
+/// audio would be read as more audio. Sets the sizes to the audio that's
+/// there, in whole frames; the audio isn't touched. Returns whether it did.
+fn mend_short_wav(file: &mut std::fs::File) -> Result<bool> {
+    use std::io::{Read, Write};
+    let len = file.metadata()?.len();
+    let mut head = [0u8; 12];
+    file.seek(SeekFrom::Start(0))?;
+    if file.read_exact(&mut head).is_err() || &head[0..4] != b"RIFF" || &head[8..12] != b"WAVE" {
+        return Ok(false);
+    }
+    let (mut at, mut frame) = (12u64, 1u64);
+    while at + 8 <= len {
+        let mut chunk = [0u8; 8];
+        file.seek(SeekFrom::Start(at))?;
+        file.read_exact(&mut chunk)?;
+        let size = u32::from_le_bytes(chunk[4..8].try_into().unwrap()) as u64;
+        if &chunk[0..4] == b"fmt " && size >= 16 {
+            let mut fmt = [0u8; 16];
+            file.read_exact(&mut fmt)?;
+            frame = u16::from_le_bytes([fmt[12], fmt[13]]).max(1) as u64;
+        }
+        if at + 8 + size > len {
+            if &chunk[0..4] != b"data" {
+                return Ok(false);
+            }
+            let there = (len - at - 8) / frame * frame;
+            file.seek(SeekFrom::Start(at + 4))?;
+            file.write_all(&(there as u32).to_le_bytes())?;
+            // Anything after the whole frames goes, so the file ends there.
+            file.set_len(at + 8 + there + (there & 1))?;
+            let riff = at + 8 + there + (there & 1) - 8;
+            file.seek(SeekFrom::Start(4))?;
+            file.write_all(&(riff as u32).to_le_bytes())?;
+            file.seek(SeekFrom::Start(0))?;
+            return Ok(true);
+        }
+        at += 8 + size + (size & 1);
+    }
+    file.seek(SeekFrom::Start(0))?;
+    Ok(false)
+}
+
 fn tag_error(path: &Path, e: impl std::fmt::Display) -> Error {
     Error::InvalidInput(format!("{}: {e}", path.display()))
 }
@@ -333,7 +377,10 @@ pub fn write(path: &Path, values: &Values) -> Result<Values> {
     match file_type {
         FileType::Mpeg => edit_as!(MpegFile, id3v2_mut, set_id3v2, TagType::Id3v2, id3),
         FileType::Aiff => edit_as!(AiffFile, id3v2_mut, set_id3v2, TagType::Id3v2, id3),
-        FileType::Wav => edit_as!(WavFile, id3v2_mut, set_id3v2, TagType::Id3v2, id3),
+        FileType::Wav => {
+            mend_short_wav(&mut file)?;
+            edit_as!(WavFile, id3v2_mut, set_id3v2, TagType::Id3v2, id3)
+        }
         FileType::Flac => edit_as!(
             FlacFile,
             vorbis_comments_mut,
@@ -875,6 +922,33 @@ mod tests {
         file.extend((data.len() as u32).to_le_bytes());
         file.extend(data);
         std::fs::write(path, file).unwrap();
+    }
+
+    #[test]
+    fn a_wav_cut_short_can_still_be_tagged() {
+        // An interrupted download: the header says a second, the file
+        // holds 0.6 s and half a frame. Tagging mends its sizes first.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("short.wav");
+        write_wav(&path);
+        let cut = 44 + 52_921;
+        let bytes = std::fs::read(&path).unwrap();
+        std::fs::write(&path, &bytes[..cut]).unwrap();
+        assert!(super::read(&path, &[super::Field::Title]).is_err());
+
+        let title = super::Values::from([(super::Field::Title, Some("Short".to_string()))]);
+        super::write(&path, &title).unwrap();
+        assert_eq!(super::read(&path, &[super::Field::Title]).unwrap(), title);
+        let after = std::fs::read(&path).unwrap();
+        let data = u32::from_le_bytes(after[40..44].try_into().unwrap()) as usize;
+        assert_eq!(data, 52_920, "whole frames only");
+        assert_eq!(
+            after[44..44 + data],
+            bytes[44..44 + data],
+            "the audio is untouched"
+        );
+        let riff = u32::from_le_bytes(after[4..8].try_into().unwrap()) as usize;
+        assert_eq!(riff, after.len() - 8);
     }
 
     #[test]
