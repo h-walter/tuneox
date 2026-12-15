@@ -10,8 +10,9 @@
 //! OneLibrary that would now be out of date) is moved to
 //! `PIONEER/TuneOx/backup-<time>/`, never deleted.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -242,6 +243,95 @@ impl Command for ExportUsb {
         if !root.is_dir() {
             return Err(Error::NotFound(input.path));
         }
+        if input.dry_run {
+            return export(ctx, input);
+        }
+        // Audio goes on first and the databases last, each through a
+        // temporary file, so a stopped export leaves the last one's library.
+        let stick = root.canonicalize()?;
+        lock(&CANCELLED).remove(&stick);
+        lock(&RUNNING).insert(stick.clone());
+        remove_partials(&root);
+        let out = export(ctx, input);
+        lock(&RUNNING).remove(&stick);
+        lock(&CANCELLED).remove(&stick);
+        match out {
+            // Unplugged: the mount point goes (or, for a moment, stays
+            // empty and every read fails with ENXIO / ENODEV / EIO).
+            Err(Error::Io(e))
+                if !root.is_dir()
+                    || matches!(
+                        e.raw_os_error(),
+                        Some(libc::ENXIO | libc::ENODEV | libc::EIO)
+                    ) =>
+            {
+                Err(Error::InvalidInput(format!(
+                    "the stick went away during the export ({e}). It keeps the library from its last export; export again to finish (audio already copied isn't copied again)."
+                )))
+            }
+            out => out,
+        }
+    }
+}
+
+/// Sticks being exported to, and those cancel_export asked to stop; an
+/// export checks before each track.
+static RUNNING: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+static CANCELLED: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+fn lock(set: &Mutex<BTreeSet<PathBuf>>) -> std::sync::MutexGuard<'_, BTreeSet<PathBuf>> {
+    set.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn cancelled(root: &Path) -> bool {
+    root.canonicalize()
+        .is_ok_and(|r| lock(&CANCELLED).contains(&r))
+}
+
+/// Temporary copies a stopped or unplugged export left behind.
+fn remove_partials(root: &Path) {
+    fn walk(dir: &Path) {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path);
+            } else if path.extension().is_some_and(|e| e == "tuneox-partial") {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+    for dir in ["Contents", "PIONEER"] {
+        walk(&root.join(dir));
+    }
+}
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct CancelExportOutput {
+    /// An export was running and stops before its next track.
+    pub cancelled: bool,
+}
+
+pub struct CancelExport;
+
+impl Command for CancelExport {
+    const NAME: &'static str = "cancel_export";
+    const DESCRIPTION: &'static str = "Stops the USB export that's running (export_usb, sync_usb_sticks, device playlist edits) before its next track. The stick keeps the library from its last export; audio already copied stays and isn't copied again next time.";
+    const EFFECT: Effect = Effect::Read;
+    type Input = crate::NoInput;
+    type Output = CancelExportOutput;
+
+    fn run(_: &mut Context, _: crate::NoInput) -> Result<CancelExportOutput> {
+        let running = lock(&RUNNING).clone();
+        lock(&CANCELLED).extend(running.iter().cloned());
+        Ok(CancelExportOutput {
+            cancelled: !running.is_empty(),
+        })
+    }
+}
+
+fn export(ctx: &mut Context, input: ExportUsbInput) -> Result<ExportUsbOutput> {
+    let root = PathBuf::from(&input.path);
+    {
         let newer = match input.newer_players {
             None => onelibrary_writable(),
             Some(true) if !onelibrary_writable() => {
@@ -462,6 +552,11 @@ impl Command for ExportUsb {
             if let Some(ids) = playlist_tracks.get(&p.id) {
                 for &id in ids {
                     ctx.progress("copying tracks", done, total);
+                    if cancelled(&root) {
+                        return Err(Error::InvalidInput(format!(
+                            "export cancelled after {done} of {total} tracks. The stick keeps the library from its last export; the audio copied so far stays and isn't copied again next time."
+                        )));
+                    }
                     done += 1;
                     if let Some(&stick) = stick_ids.get(&id) {
                         track_ids.push(stick);
@@ -1628,6 +1723,44 @@ pub(crate) mod tests {
                 .collect::<Vec<_>>(),
             [(Some(0), 600_000)]
         );
+    }
+
+    #[test]
+    fn a_cancelled_export_keeps_the_last_library_and_finishes_next_time() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (music, stick) = (tmp.path().join("music"), tmp.path().join("STICK"));
+        std::fs::create_dir_all(&music).unwrap();
+        std::fs::create_dir_all(&stick).unwrap();
+        let input = || ExportUsbInput {
+            path: stick.display().to_string(),
+            playlist_ids: None,
+            all_tracks: false,
+            replace_existing: false,
+            newer_players: Some(false),
+            dry_run: false,
+        };
+        // Cancelled (as cancel_export does, from another thread) once the
+        // first track is on. Only this stick: other tests export meanwhile.
+        let me = stick.canonicalize().unwrap();
+        let mut ctx = setup(&music).on_progress(move |p| {
+            if p.stage == "copying tracks" && p.done == 1 {
+                lock(&CANCELLED).insert(me.clone());
+            }
+        });
+        let err = ExportUsb::run(&mut ctx, input()).unwrap_err().to_string();
+        assert!(err.contains("cancelled after 1 of"), "{err}");
+        assert!(
+            !stick.join("PIONEER/rekordbox/export.pdb").exists(),
+            "no library half-written"
+        );
+
+        // An unplug's leftover goes; the next export finishes.
+        std::fs::write(stick.join("Contents/left.tuneox-partial"), "x").unwrap();
+        let mut ctx = setup(&music);
+        let out = ExportUsb::run(&mut ctx, input()).unwrap();
+        assert_eq!(out.tracks, 2);
+        assert!(stick.join("PIONEER/rekordbox/export.pdb").is_file());
+        assert!(!stick.join("Contents/left.tuneox-partial").exists());
     }
 
     #[test]
