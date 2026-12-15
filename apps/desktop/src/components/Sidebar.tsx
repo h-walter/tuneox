@@ -1240,12 +1240,18 @@ function UsbTree({
       if (!next.delete(id)) next.add(id);
       return next;
     });
+  // The stick's own "All tracks" playlist, hidden behind this row: tracks
+  // dropped on the row go into it (and so onto the stick).
+  const allId = library.playlists.find((p) => isStickAllTracks(p, library.tracks))?.id;
   const allTracks = (
     <li>
       <button
         className={`tree-item${view.kind === "device" && !view.history && view.playlist === null ? " selected" : ""}`}
         style={{ paddingLeft: 12 + 14 }}
         title="Every track on the stick"
+        data-track-drop={allId === undefined ? undefined : "device-playlist"}
+        data-playlist-id={allId}
+        data-device-path={path}
         onContextMenu={(e) => onMenu(e, null)}
         onClick={() => onSelect({ kind: "device", path, playlist: null })}
       >

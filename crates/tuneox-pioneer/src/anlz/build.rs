@@ -192,6 +192,17 @@ fn blue_bytes(w: &Waveform) -> Vec<u8> {
         .collect()
 }
 
+/// The RGB overview (`PWV4`) for TuneOx's own analysis, made from its RGB
+/// and 3-band details as the export does: the window draws RGB and BLUE
+/// overviews from it.
+pub fn rgb_preview(rgb_detail: &Waveform, band_detail: &Waveform) -> Option<Waveform> {
+    Waveform::new(
+        WaveformStyle::Rgb,
+        None,
+        rgb_preview_from(&rgb_detail_bytes(rgb_detail), &band_bytes(band_detail)),
+    )
+}
+
 /// rgb detail columns (r, g, b, height, widened) back to `PWV5` u16s.
 fn rgb_detail_bytes(w: &Waveform) -> Vec<u8> {
     w.data

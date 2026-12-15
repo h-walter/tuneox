@@ -13,7 +13,7 @@ mod waveform;
 
 use tuneox_core::{Beat, BeatGrid};
 
-pub use build::{NewAnalysis, build};
+pub use build::{NewAnalysis, build, rgb_preview};
 pub use waveform::{
     DETAIL_COLUMNS_PER_SECOND, narrow, waveform_file_extension, waveform_tag, widen,
 };
