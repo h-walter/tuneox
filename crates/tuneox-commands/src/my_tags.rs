@@ -37,6 +37,22 @@ impl Command for ListMyTags {
     }
 }
 
+/// The `myTagsInComment` setting: My Tags kept at the front of comments.
+pub(crate) const IN_COMMENT: &str = "myTagsInComment";
+
+/// After an edit that changes which tags tracks have, or their names or
+/// order: rewrites the comments' My Tag blocks when the setting is on.
+pub(crate) fn sync_comments(ctx: &Context) -> Result<()> {
+    if crate::app_settings::read(ctx)?
+        .get(IN_COMMENT)
+        .and_then(|v| v.as_bool())
+        == Some(true)
+    {
+        ctx.library.sync_my_tag_comments(true)?;
+    }
+    Ok(())
+}
+
 /// Every column and tag, as `list_my_tags` gives them.
 fn list(ctx: &Context) -> Result<ListMyTagsOutput> {
     {
@@ -135,6 +151,7 @@ impl Command for RenameMyTag {
 
     fn run(ctx: &mut Context, input: RenameMyTagInput) -> Result<ListMyTagsOutput> {
         ctx.library.rename_my_tag(input.id, &input.name)?;
+        sync_comments(ctx)?;
         list(ctx)
     }
 }
@@ -163,6 +180,7 @@ impl Command for MoveMyTag {
     fn run(ctx: &mut Context, input: MoveMyTagInput) -> Result<ListMyTagsOutput> {
         ctx.library
             .move_my_tag(input.id, input.column_id, input.position)?;
+        sync_comments(ctx)?;
         list(ctx)
     }
 }
@@ -183,9 +201,9 @@ impl Command for DeleteMyTag {
     type Output = CountOutput;
 
     fn run(ctx: &mut Context, input: MyTagIdInput) -> Result<CountOutput> {
-        Ok(CountOutput {
-            count: ctx.library.delete_my_tag(input.id)?,
-        })
+        let count = ctx.library.delete_my_tag(input.id)?;
+        sync_comments(ctx)?;
+        Ok(CountOutput { count })
     }
 }
 
@@ -208,9 +226,9 @@ impl Command for TagTracks {
     type Output = CountOutput;
 
     fn run(ctx: &mut Context, input: TagTracksInput) -> Result<CountOutput> {
-        Ok(CountOutput {
-            count: ctx.library.tag_tracks(input.id, &input.track_ids)?,
-        })
+        let count = ctx.library.tag_tracks(input.id, &input.track_ids)?;
+        sync_comments(ctx)?;
+        Ok(CountOutput { count })
     }
 }
 
@@ -224,9 +242,9 @@ impl Command for UntagTracks {
     type Output = CountOutput;
 
     fn run(ctx: &mut Context, input: TagTracksInput) -> Result<CountOutput> {
-        Ok(CountOutput {
-            count: ctx.library.untag_tracks(input.id, &input.track_ids)?,
-        })
+        let count = ctx.library.untag_tracks(input.id, &input.track_ids)?;
+        sync_comments(ctx)?;
+        Ok(CountOutput { count })
     }
 }
 
@@ -434,5 +452,93 @@ mod tests {
         assert!(names(&mut ctx).is_empty());
         run(&mut ctx, "undo", json!({}));
         assert_eq!(names(&mut ctx).len(), 3);
+    }
+
+    #[test]
+    fn my_tags_go_into_comments_when_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("library.db");
+        let mut lib = Library::open(&db).unwrap();
+        let import = lib.import("files", "test").unwrap();
+        let a = import
+            .upsert_track(
+                "a",
+                &tuneox_core::TrackInfo {
+                    path: "/m/a.mp3".into(),
+                    title: "a".into(),
+                    comment: Some("great intro".into()),
+                    ..Default::default()
+                },
+                None,
+            )
+            .unwrap()
+            .id;
+        import.commit().unwrap();
+        let mut ctx = Context::new(lib, Some(db));
+        let comment = |ctx: &mut Context| {
+            run(ctx, "get_track", json!({ "id": a }))["track"]["comment"].clone()
+        };
+
+        let genre = run(&mut ctx, "create_my_tag", json!({ "name": "Genre" }))["id"].clone();
+        let mood = run(&mut ctx, "create_my_tag", json!({ "name": "Mood" }))["id"].clone();
+        let techno = run(
+            &mut ctx,
+            "create_my_tag",
+            json!({ "name": "Techno", "column_id": genre }),
+        )["id"]
+            .clone();
+        let dark = run(
+            &mut ctx,
+            "create_my_tag",
+            json!({ "name": "Dark", "column_id": mood }),
+        )["id"]
+            .clone();
+        run(
+            &mut ctx,
+            "tag_tracks",
+            json!({ "id": dark, "track_ids": [a] }),
+        );
+        run(
+            &mut ctx,
+            "tag_tracks",
+            json!({ "id": techno, "track_ids": [a] }),
+        );
+        assert_eq!(comment(&mut ctx), "great intro", "off by default");
+
+        run(
+            &mut ctx,
+            "set_settings",
+            json!({ "settings": { "myTagsInComment": true } }),
+        );
+        assert_eq!(
+            comment(&mut ctx),
+            "/* Techno / Dark */ great intro",
+            "column order"
+        );
+        run(
+            &mut ctx,
+            "untag_tracks",
+            json!({ "id": techno, "track_ids": [a] }),
+        );
+        assert_eq!(comment(&mut ctx), "/* Dark */ great intro");
+        run(&mut ctx, "undo", json!({}));
+        assert_eq!(
+            comment(&mut ctx),
+            "/* Techno / Dark */ great intro",
+            "undo puts it back"
+        );
+        run(
+            &mut ctx,
+            "rename_my_tag",
+            json!({ "id": dark, "name": "Moody" }),
+        );
+        assert_eq!(comment(&mut ctx), "/* Techno / Moody */ great intro");
+
+        run(
+            &mut ctx,
+            "set_settings",
+            json!({ "settings": { "myTagsInComment": false } }),
+        );
+        assert_eq!(comment(&mut ctx), "great intro");
     }
 }

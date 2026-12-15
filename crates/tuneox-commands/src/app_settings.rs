@@ -56,7 +56,7 @@ pub struct GetSettings;
 impl Command for GetSettings {
     const NAME: &'static str = "get_settings";
     const DESCRIPTION: &'static str = "The app's preferences, as set: style (waveform: three_band, rgb or blue), zoom, \
-        quantizeBeats, syncPhase (beat or bar), keyFormat (camelot or classic), masterTempo, smartCue and the rest. \
+        quantizeBeats, syncPhase (beat or bar), keyFormat (camelot or classic), masterTempo, smartCue, myTagsInComment (My Tags at the front of comments, as /* A / B */) and the rest. \
         Ones never set are left out. Player (CDJ) settings are get_player_settings.";
     const EFFECT: Effect = Effect::Read;
     type Input = crate::NoInput;
@@ -87,9 +87,16 @@ impl Command for SetSettings {
     type Output = SettingsOutput;
 
     fn run(ctx: &mut Context, input: SetSettingsInput) -> Result<SettingsOutput> {
-        Ok(SettingsOutput {
-            settings: write(ctx, input.settings)?,
-        })
+        // Turning My Tags in comments on or off writes or clears every block.
+        let in_comment = input
+            .settings
+            .get(crate::my_tags::IN_COMMENT)
+            .map(|v| v.as_bool() == Some(true));
+        let settings = write(ctx, input.settings)?;
+        if let Some(on) = in_comment {
+            ctx.library.sync_my_tag_comments(on)?;
+        }
+        Ok(SettingsOutput { settings })
     }
 }
 

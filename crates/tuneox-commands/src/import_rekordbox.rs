@@ -164,6 +164,8 @@ fn copied_in(ctx: &mut Context, mut report: ImportReport) -> Result<ImportReport
     if !report.dry_run {
         (report.copied_into_tuneox, report.not_copied) =
             crate::add_files::copy_outside_tracks_in(ctx)?;
+        // Imported comments come in without TuneOx's My Tag block.
+        crate::my_tags::sync_comments(ctx)?;
     }
     Ok(report)
 }

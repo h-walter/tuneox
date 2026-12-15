@@ -223,6 +223,39 @@ impl Library {
         }
         Ok(out)
     }
+
+    /// rekordbox's "Add My Tag to the Comments": puts each track's tags at the
+    /// front of its comment as `/* Techno / Synth */` (column order, then tag
+    /// order), replacing a block already there; with `on` false, or for a
+    /// track with no tags, takes the block off. Only the library's comment
+    /// changes, not the audio file. Does every track with tags or a block.
+    /// Returns how many comments changed.
+    pub fn sync_my_tag_comments(&self, on: bool) -> Result<u64> {
+        let tx = self.conn.unchecked_transaction()?;
+        let rows: Vec<(TrackId, Option<String>, Option<String>)> = tx
+            .prepare(
+                "SELECT t.id, t.comment,
+                    (SELECT group_concat(name, ' / ') FROM (
+                        SELECT m.name FROM track_my_tag x
+                        JOIN my_tag m ON m.id = x.my_tag_id JOIN my_tag c ON c.id = m.parent_id
+                        WHERE x.track_id = t.id ORDER BY c.position, c.id, m.position, m.id))
+                 FROM track t
+                 WHERE t.comment LIKE '/*%' OR EXISTS (SELECT 1 FROM track_my_tag x WHERE x.track_id = t.id)",
+            )?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut changed = 0;
+        for (id, comment, tags) in rows {
+            let next = tag_comment(comment.as_deref(), tags.as_deref().filter(|_| on));
+            if next != comment {
+                tx.prepare_cached("UPDATE track SET comment = ?2 WHERE id = ?1")?
+                    .execute(params![id, next])?;
+                changed += 1;
+            }
+        }
+        tx.commit()?;
+        Ok(changed)
+    }
 }
 
 impl Import<'_> {
@@ -294,6 +327,51 @@ impl Import<'_> {
             insert.execute(params![tag, track])?;
         }
         Ok(())
+    }
+}
+
+/// A comment with its `/* … */` My Tag block replaced by `tags` (or taken
+/// off when `None`). Empty comes back as `None`.
+fn tag_comment(comment: Option<&str>, tags: Option<&str>) -> Option<String> {
+    let mut rest = comment.unwrap_or("").trim();
+    if let Some(after) = rest
+        .strip_prefix("/*")
+        .and_then(|r| r.find("*/").map(|i| &r[i + 2..]))
+    {
+        rest = after.trim_start();
+    }
+    let out = match tags {
+        Some(t) if rest.is_empty() => format!("/* {t} */"),
+        Some(t) => format!("/* {t} */ {rest}"),
+        None => rest.to_string(),
+    };
+    (!out.is_empty()).then_some(out)
+}
+
+#[cfg(test)]
+mod comment_tests {
+    use super::tag_comment;
+
+    #[test]
+    fn my_tag_block_goes_in_front_and_comes_off() {
+        assert_eq!(
+            tag_comment(Some("great intro"), Some("Techno / Synth")).as_deref(),
+            Some("/* Techno / Synth */ great intro")
+        );
+        assert_eq!(
+            tag_comment(Some("/* Old */ great intro"), Some("New")).as_deref(),
+            Some("/* New */ great intro")
+        );
+        assert_eq!(
+            tag_comment(Some("/* Old */ great intro"), None).as_deref(),
+            Some("great intro")
+        );
+        assert_eq!(tag_comment(None, Some("A")).as_deref(), Some("/* A */"));
+        assert_eq!(tag_comment(Some("/* A */"), None), None);
+        assert_eq!(
+            tag_comment(Some("not /* a block */"), None).as_deref(),
+            Some("not /* a block */")
+        );
     }
 }
 

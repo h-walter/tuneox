@@ -186,7 +186,16 @@ export default function App() {
   const [histories, setHistories] = useState<HistorySession[]>([]);
   const refreshHistory = useCallback(async () => setHistories(await api.listHistory()), []);
   const [myTags, setMyTags] = useState<MyTag[]>([]);
-  const refreshMyTags = useCallback(async () => setMyTags(await api.listMyTags()), []);
+  // "Add My Tags to comments": tag edits then change comments too, so the
+  // tracks are read again with the tags.
+  const [tagsInComment, setTagsInComment] = useState(false);
+  const tagsInCommentRef = useRef(false);
+  tagsInCommentRef.current = tagsInComment;
+  const reloadRef = useRef<() => void>(() => {});
+  const refreshMyTags = useCallback(async () => {
+    setMyTags(await api.listMyTags());
+    if (tagsInCommentRef.current) reloadRef.current();
+  }, []);
 
   const [detailVersion, setDetailVersion] = useState(0);
   // A track's library data changed (cues, grid, tags): read it again
@@ -223,7 +232,7 @@ export default function App() {
       refreshHistory();
       api.missingFiles().then(setMissing, () => {});
       refreshDupes();
-      refreshMyTags();
+      api.listMyTags().then(setMyTags, () => {}); // not refreshMyTags: it may read the tracks again too
       const next = new Map<number, TrackRow>();
       await loadAllTracks((page, loaded, total) => {
         for (const track of page) next.set(track.id, toRow(track));
@@ -1377,7 +1386,28 @@ export default function App() {
       setView((v) => ({ ...v }));
     });
   };
+  // Quietly, once the pages are in: no decks, artwork or My Tags (which
+  // would call back here).
+  reloadRef.current = () => {
+    const next = new Map<number, TrackRow>();
+    loadAllTracks((page) => {
+      for (const track of page) next.set(track.id, toRow(track));
+    }).then(() => setTracks(next), toast);
+  };
+  useEffect(() => {
+    run<{ settings: { myTagsInComment?: boolean } }>("get_settings", {}).then(
+      (r) => setTagsInComment(r.settings.myTagsInComment === true),
+      () => {},
+    );
+  }, []);
   const myTagEdits: MyTagEdits = {
+    inComment: tagsInComment,
+    setInComment: async (on) => {
+      if (!(await attempt(run("set_settings", { settings: { myTagsInComment: on } })))) return;
+      setTagsInComment(on);
+      reloadRef.current();
+      toast(on ? "My Tags are now at the front of comments" : "Took My Tags out of comments");
+    },
     create: async (name, column) => {
       if (!(await attempt(api.createMyTag(name, column)))) return;
       await refreshMyTags();
