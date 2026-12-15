@@ -116,6 +116,18 @@ export function previewToggle(trackId: number, durationUs: number): void {
   else previewPlay(trackId, s.track_id === trackId && s.position_us < (s.duration_us || durationUs) ? s.position_us : 0, durationUs);
 }
 
+/** rekordbox's preview skip (⌘[, an artwork click): 30 s further on. */
+export function previewSkip(trackId: number, durationUs: number): void {
+  const s = preview.state;
+  const from = s.track_id === trackId ? previewPosition() : 0;
+  previewPlay(trackId, from + 30_000_000, durationUs);
+}
+
+/** Stops the preview if it's this track's (the mouse left its artwork). */
+export function previewStopTrack(trackId: number): void {
+  if (preview.state.track_id === trackId && preview.state.playing) previewStop();
+}
+
 // ── Playhead ────────────────────────────────────────────────────────────────
 // One element at a time (the previewing row's), moved by its own animation
 // loop that runs only while something previews.

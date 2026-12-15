@@ -60,6 +60,7 @@ import { Splitter } from "./components/Splitter";
 import { ContextMenu, Dialog, Toasts, type MenuItem } from "./components/decks/Overlays";
 import { store } from "./decks/store";
 import { toast } from "./decks/toast";
+import { previewSkip, previewToggle } from "./decks/preview";
 import { onUndone, pushUndo, undoLast } from "./undo";
 import { forgetThumbnail, refreshThumbnailMarks } from "./decks/thumbnails";
 import { onTracksEdited, trackData, tracksEdited } from "./decks/trackData";
@@ -824,13 +825,21 @@ export default function App() {
 
   const usbRows = useMemo(() => new Map((usb?.library.tracks ?? []).map((t) => [t.id, toRow(t)])), [usb]);
 
-  // Cmd/Ctrl+F focuses search.
+  // Cmd/Ctrl+F focuses search; ⌘P / ⌘[ preview the selected track (play/stop, skip 30 s).
+  const previewTarget = useRef<{ id: number | null; durationUs: number }>({ id: null, durationUs: 0 });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+      if (e.key.toLowerCase() === "f") {
         e.preventDefault();
         searchRef.current?.focus();
         searchRef.current?.select();
+      }
+      const { id, durationUs } = previewTarget.current;
+      if ((e.code === "KeyP" || e.code === "BracketLeft") && id != null) {
+        e.preventDefault();
+        if (e.code === "KeyP") previewToggle(id, durationUs);
+        else previewSkip(id, durationUs);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -901,6 +910,10 @@ export default function App() {
     const filtered = base.filter((item) => matches(item.row));
     return sort ? sortItems(filtered, sort) : filtered;
   }, [base, deferredQuery, sort]);
+  {
+    const row = items.find((item) => item.row.id === selectedId)?.row;
+    previewTarget.current = { id: row ? row.id : null, durationUs: (row?.duration_secs ?? 0) * 1e6 };
+  }
 
   const viewKey =
     view.kind === "my_tag"
@@ -1588,6 +1601,23 @@ export default function App() {
           { label: "MP3 (320 kbps)", onSelect: () => convert("mp3") },
           { label: "AAC (256 kbps)", onSelect: () => convert("aac") },
         ],
+      },
+      {
+        // rekordbox's Edit artwork: embedded in the files, so other apps and players see it; ⌘Z puts the old one back.
+        label: "Set artwork…",
+        onSelect: async () => {
+          const image = await openDialog({ filters: [{ name: "Image", extensions: ["jpg", "jpeg", "png"] }] });
+          if (typeof image !== "string") return;
+          const r = await attempt(
+            run<{ track_ids: number[]; small: boolean; failed: unknown[] }>("set_artwork", { ids: chosen, image_path: image }),
+          );
+          if (!r) return;
+          const n = r.track_ids.length;
+          const parts = [`Artwork set on ${n} ${n === 1 ? "track" : "tracks"}`];
+          if (r.small) parts.push("under 500 px, so soft on big screens");
+          if (r.failed.length) parts.push(`${r.failed.length} couldn't be written`);
+          toast(parts.join(" · "));
+        },
       },
       {
         label: "Reload tags from file",

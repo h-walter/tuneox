@@ -341,7 +341,7 @@ priority = "P1"
 commands = ["get_artwork", "set_artwork"]
 ui = ["get_artwork"]
 tests = ["artwork_goes_into_the_file_and_undo_puts_the_old_one_back"]
-notes = "set_artwork embeds a JPEG/PNG (min 300 px, roughly square) as the front cover in MP3, AIFF, WAV, FLAC and M4A, replacing the picture apps show; undo puts the old one back (typed as front cover). No UI button yet; folder art isn't read."
+notes = "set_artwork embeds a JPEG/PNG (min 300 px, roughly square) as the front cover in MP3, AIFF, WAV, FLAC and M4A, replacing the picture apps show; undo puts the old one back (typed as front cover). In the app: track menu → Set artwork… (picks a JPEG or PNG, sets it on every selected track; ⌘Z puts the old one back). Folder art isn't read."
 
 [[item]]
 id = "L10"
@@ -498,7 +498,7 @@ ui = ["preview_play"]
 tests = ["preview_plays_a_library_track_and_pauses_the_decks", "the_preview_stops_at_the_end_and_reuses_decoded_files"]
 grep = [{ path = "apps/desktop/src", pattern = "(?i)preview.*cue|cueMarker" }]
 bun_tests = ["hot cues and memory cues get their colours and rows", "a click near a cue marker previews from the cue"]
-notes = "Preview thumbnails show hot cues as triangles along the top and memory cues along the bottom, in their colours; clicking within 4 px of one previews from the cue (rekordbox's [Display Cue Markers on Preview], research §1.5). Markers come with the thumbnail (`get_track`, cached) and follow a deck's cue edits live. Toggled from the track list's column menu; on by default. The Artwork-column hover preview and ⌘P / ⌘[ keys aren't done."
+notes = "Preview thumbnails show hot cues as triangles along the top and memory cues along the bottom, in their colours; clicking within 4 px of one previews from the cue (rekordbox's [Display Cue Markers on Preview], research §1.5). Markers come with the thumbnail (`get_track`, cached) and follow a deck's cue edits live. Toggled from the track list's column menu; on by default. Hovering the Artwork column previews the track from the start, leaving stops it, and each click skips 30 s; ⌘P plays/stops the selected track's preview and ⌘[ skips it 30 s on."
 
 [[item]]
 id = "B09"
@@ -804,7 +804,7 @@ rekordbox = "7.3 PERFORMANCE shows A–P"
 priority = "P1"
 tests = ["hot_cues_i_to_p_set_and_call"]
 grep = [{ path = "apps/desktop/src", pattern = "['\"]P['\"]" }]
-notes = "HOT_CUES = 16 in the engine; the cue panel lists A–P. I–P use A–H's default colours. Keyboard shortcuts still cover A–C only; stick exports keep A–H (CDJs have 8 pads)."
+notes = "HOT_CUES = 16 in the engine; the cue panel lists A–P. I–P use A–H's default colours. Keyboard: A–C on 1–3 as in rekordbox's EXPORT preset; D–P have no key by default and can be given one in the Keyboard dialog (⌘ + that key clears the pad, ⇧ for deck B); stick exports keep A–H (CDJs have 8 pads)."
 
 [[item]]
 id = "C03"

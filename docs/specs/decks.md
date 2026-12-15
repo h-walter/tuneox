@@ -340,7 +340,7 @@ Status: **built** (UI agent, 2026-10-12; follow-ups the same day: cue editing, s
 
 **Keyboard** (EXPORT preset; plain = deck A, ⇧ = deck B; ignored while typing in a text field; ⌘/Ctrl/⌥ combinations are left to the app, so ⌘F still searches, except ⌘1–3): Space play/pause · C cue (press/release) · ← → beat jump · 1 2 3 hot cues A–C (press/release) · ⌘1 ⌘2 ⌘3 clear hot cues A–C (Ctrl on other systems; ⌘⇧ for deck B) · I / O / R loop in / out / exit-reloop · 4–9 beat loops 1–32 · `/` halve the loop size · A S D F G H J K L ; call memory cues 1–10 · N / B next / previous memory cue · M set memory cue · X delete the memory cue the deck is parked on (call one first; a toast says so otherwise) · Q quantize · T time mode · F1 sync · F3 tempo reset · F4 / F5 pitch bend (press/release) · F6 / F7 BPM −/+ (hold to repeat). Shared: `=` / `-` zoom, `⇧=` reset zoom.
 
-**Not built:** key shift, KEY SYNC and MT (no key lock), the INFO tab, phrase bars, the Matching button, artwork, ⌥¥ (loop ×2 on JIS keyboards), preview keys (⌘P play/stop, ⌘[ skip) and the artwork-hover preview, cue markers on the preview thumbnails, editing cue colours and comments.
+**Not built:** key shift, KEY SYNC and MT (no key lock), the INFO tab, phrase bars, the Matching button, artwork, ⌥¥ (loop ×2 on JIS keyboards), cue markers on the preview thumbnails, editing cue colours and comments.
 
 **Backend requests** from the first UI round (cue colours and comments in `DeckState`, memory cue set/delete and hot cue delete, a scrub command, saving A-GAIN trims) are all built; see part C.
 
