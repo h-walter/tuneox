@@ -1081,6 +1081,10 @@ export default function App() {
     }
   }, []);
   pollRef.current = pollAnalysis;
+  useEffect(() => {
+    window.addEventListener("tuneox-deck-loaded", pollAnalysis);
+    return () => window.removeEventListener("tuneox-deck-loaded", pollAnalysis);
+  }, [pollAnalysis]);
   const analyze = useCallback(
     async (ids?: number[]) => {
       const r = await api.analyzeTracks(ids).catch(() => ({ count: 0 }));
@@ -1410,7 +1414,7 @@ export default function App() {
   );
   useEffect(() => {
     setMenuTags(null);
-    if (!menu || onDevice || myTags.length === 0 || menuChosen.length === 0) return;
+    if (!menu || myTags.length === 0 || menuChosen.length === 0) return;
     let current = true;
     api.tracksMyTags(menuChosen).then(
       (t) => current && setMenuTags(t),
@@ -1558,10 +1562,6 @@ export default function App() {
       if (stickPlaylist) {
         items.push({ label: `Remove from playlist${plural}`, danger: true, onSelect: () => removeFromStick.current() });
       }
-      if (!view.history) {
-        items.push({ label: `Delete from stick${plural}…`, danger: true, onSelect: () => setStickDeleteAsk(chosen) });
-      }
-      return items;
     }
     if (view.kind === "trash") {
       return [
@@ -1611,6 +1611,8 @@ export default function App() {
         onSelect: () => copyCues(from, onto),
       });
     }
+    // On a stick: only what leaves the stick's audio files as they are.
+    const stickFiles = (item: MenuItem) => !onDevice || ["Reload tags from file", "Separate stems"].includes(item.label);
     const fileItems: MenuItem[] = [
       ...(chosen.length === 1 ? [{ label: "Replace file…", onSelect: () => replaceFile(chosen[0]) }] : []),
       {
@@ -1675,21 +1677,31 @@ export default function App() {
       { label: "New playlist…", onSelect: () => setAsk({ kind: "new", trackIds: chosen }) },
       ...targets,
     ];
-    items.push(
-      { label: `Edit info${plural}…`, onSelect: () => editSelected.current() },
-      ...(chosen.length === 1
-        ? [{ label: "Edit mode…", onSelect: () => setEditMode({ id: chosen[0], title: tracks.get(chosen[0])?.title ?? "" }) }]
-        : []),
-      { label: `Analyze${plural}…`, onSelect: () => setAnalysisSettings(chosen) },
-      { label: `Add to${plural}`, onSelect: () => {}, submenu: addItems },
-    );
+    // The collection's own items; a stick track has the rest too (its
+    // analysis, cues and tags live in TuneOx's library, not on the stick).
+    if (!onDevice) {
+      items.push(
+        { label: `Edit info${plural}…`, onSelect: () => editSelected.current() },
+        ...(chosen.length === 1
+          ? [{ label: "Edit mode…", onSelect: () => setEditMode({ id: chosen[0], title: tracks.get(chosen[0])?.title ?? "" }) }]
+          : []),
+      );
+    }
+    items.push({ label: `Analyze${plural}…`, onSelect: () => setAnalysisSettings(chosen) });
+    if (!onDevice) items.push({ label: `Add to${plural}`, onSelect: () => {}, submenu: addItems });
     if (myTags.some((t) => t.parent_id !== null)) {
       items.push({ label: `My Tags${plural}`, onSelect: () => {}, submenu: tagItems(chosen) });
     }
     items.push(
       { label: "Cues", onSelect: () => {}, submenu: cueItems },
-      { label: `File${plural}`, onSelect: () => {}, submenu: fileItems },
+      { label: `File${plural}`, onSelect: () => {}, submenu: fileItems.filter(stickFiles) },
     );
+    if (onDevice) {
+      if (!view.history) {
+        items.push({ label: `Delete from stick${plural}…`, danger: true, onSelect: () => setStickDeleteAsk(chosen) });
+      }
+      return items;
+    }
     const rows = base.filter((item) => selectedKeys.has(itemKey(item))).map((item) => item.row);
     const warned = rows.filter((r) => issuesFor(r).active.length > 0);
     const quiet = rows.filter((r) => issuesFor(r).dismissed.length > 0);

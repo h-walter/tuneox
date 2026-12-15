@@ -15,6 +15,14 @@ import type { DeckState } from "../types";
 import type { Waveform } from "../waveform";
 import { TILE_WIDTH, TileCache } from "./tiles";
 
+const waveformIds = new WeakMap<object, number>();
+let nextWaveformId = 0;
+function waveformId(wf: object): number {
+  let id = waveformIds.get(wf);
+  if (id === undefined) waveformIds.set(wf, (id = nextWaveformId++));
+  return id;
+}
+
 export interface LaneInput {
   state: DeckState;
   /** Playhead, track µs. */
@@ -159,7 +167,9 @@ export class DetailView {
     const wf = lane.wf;
     if (wf && wf.columnsPerSecond) {
       const cpp = wf.columnsPerSecond / (pxPerUs * 1e6);
-      const key = `${state.track_id}|${wf.style}|${cpp.toFixed(8)}|${g.lane}|${i}`;
+      // Which waveform too: a track's own analysis replacing rekordbox's
+      // (a stick track's, just after loading) must redraw its tiles.
+      const key = `${state.track_id}|${waveformId(wf)}|${wf.style}|${cpp.toFixed(8)}|${g.lane}|${i}`;
       const total = Math.ceil(wf.columns / cpp);
       const first = Math.max(0, Math.floor(origin / TILE_WIDTH));
       const last = Math.min(Math.floor((total - 1) / TILE_WIDTH), Math.floor((origin + g.width - 1) / TILE_WIDTH));

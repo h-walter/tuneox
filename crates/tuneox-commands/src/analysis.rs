@@ -79,6 +79,21 @@ fn analyze_one(library: &Library, id: TrackId, job: Job) -> bool {
     if keep {
         return match &analysis {
             Ok(a) => {
+                // Its own scrolling waveform, as rekordbox's deck draws from
+                // the audio: the ANLZ detail can all but drop a quiet intro.
+                // Nothing else of rekordbox's analysis changes.
+                if !has_own_detail(library, id) {
+                    let _ = library.save_analysis(
+                        id,
+                        a.loudness_lufs,
+                        None,
+                        &a.waveforms,
+                        None,
+                        None,
+                        None,
+                        false,
+                    );
+                }
                 let _ = crate::vocals::detect_missing(library, id, &a.vocal, false);
                 a.embedding
                     .as_ref()
@@ -157,6 +172,8 @@ struct State {
 type Shared = Arc<(Mutex<State>, Condvar)>;
 
 /// Background analysis on its own library connections, one per worker.
+/// Clones share the same queue and workers.
+#[derive(Clone)]
 pub struct Analyzer {
     shared: Shared,
 }
@@ -242,6 +259,32 @@ fn work(
             s.finished.pop_front();
         }
     }
+}
+
+fn has_own_detail(library: &Library, id: TrackId) -> bool {
+    use tuneox_core::{WaveformResolution, WaveformStyle};
+    library
+        .generated_waveform(id, WaveformStyle::Rgb, WaveformResolution::Detail)
+        .is_ok_and(|w| w.is_some())
+}
+
+/// A track loaded on a deck with only rekordbox's analysis (one played from
+/// a stick, say) gets TuneOx's own waveforms in the background. In the app
+/// only: elsewhere loading mustn't wait for a decode.
+pub(crate) fn queue_own_waveforms(ctx: &Context, id: TrackId) {
+    let Some(analyzer) = &ctx.analyzer else {
+        return;
+    };
+    if ctx.library.analysis_dir(id).ok().flatten().is_none() || has_own_detail(&ctx.library, id) {
+        return;
+    }
+    let mut s = analyzer.state();
+    if !s.queue.iter().any(|(q, _)| *q == id) {
+        let parts = parts_setting(ctx);
+        s.queue.push_back((id, Job { redo: false, parts }));
+    }
+    drop(s);
+    analyzer.shared.1.notify_all();
 }
 
 pub struct AnalyzeTracks;
@@ -978,6 +1021,47 @@ mod tests {
         assert!(ctx.library.track(1).unwrap().unwrap().info.key.is_some());
         // Analysing what's missing leaves it alone.
         assert_eq!(run(&mut ctx, "analyze_tracks", json!({}))["count"], 0);
+    }
+
+    #[test]
+    fn a_stick_track_on_a_deck_gets_tuneox_s_own_waveforms_only() {
+        // A stick track has rekordbox's analysis, whose detail waveform can
+        // drop a quiet intro: loading it queues TuneOx's own, and the grid
+        // stays rekordbox's.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.wav");
+        write_signal(&path, 8.0, groove(124.0));
+        let db = dir.path().join("library.db");
+        let engine = tuneox_audio::Engine::offline(48_000);
+        let mut ctx = Context::new(Library::open(&db).unwrap(), Some(db.clone()))
+            .with_engine(engine.clone())
+            .with_analyzer(Analyzer::start(&db, Some(engine.clone())).unwrap());
+        ctx.music_folder = Some(dir.path().join("Music"));
+        run(&mut ctx, "add_files", json!({ "paths": [path] }));
+        run(&mut ctx, "cancel_analysis", json!({}));
+        ctx.library.set_analysis_dir(1, "/nowhere").unwrap();
+        let beats = json!([{ "time_us": 250_000, "bar_position": 1, "bpm_centi": 13_000 }]);
+        run(
+            &mut ctx,
+            "set_beat_grid",
+            json!({ "track_id": 1, "beats": beats }),
+        );
+        let grid = ctx.library.beat_grid(1).unwrap();
+        assert!(!super::has_own_detail(&ctx.library, 1));
+
+        run(&mut ctx, "deck_load", json!({ "deck": 1, "track_id": 1 }));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !super::has_own_detail(&ctx.library, 1) && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(super::has_own_detail(&ctx.library, 1));
+        assert_eq!(ctx.library.beat_grid(1).unwrap(), grid);
+        let detail = json!({ "track_id": 1, "style": "rgb", "resolution": "detail" });
+        assert_eq!(
+            run(&mut ctx, "get_waveform", detail)["columns"],
+            1200,
+            "8 s at 150 per second"
+        );
     }
 
     #[test]

@@ -233,7 +233,9 @@ impl Command for DeckLoad {
         let engine = ctx.engine()?;
         engine.load(deck, request)?;
         engine.set_censors(id, &censors)?;
-        Ok(engine.deck(deck)?)
+        let state = engine.deck(deck)?;
+        crate::analysis::queue_own_waveforms(ctx, id);
+        Ok(state)
     }
 }
 

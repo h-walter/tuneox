@@ -168,8 +168,10 @@ fn open_contexts() -> Result<Contexts, String> {
     .map_err(|e| e.to_string())?;
     player = player.with_saver(saver);
     // TuneOx's own analysis runs on background threads, off the command lock.
-    library =
-        library.with_analyzer(Analyzer::start(&path, engine.clone()).map_err(|e| e.to_string())?);
+    let analyzer = Analyzer::start(&path, engine.clone()).map_err(|e| e.to_string())?;
+    // The player's too: loading a stick track on a deck queues its own waveforms.
+    player = player.with_analyzer(analyzer.clone());
+    library = library.with_analyzer(analyzer);
     let mut background = Context::new(open()?, Some(path.clone()));
     if let Some(engine) = &engine {
         // Not for deck commands: so a stick's cue edits show on the decks.
