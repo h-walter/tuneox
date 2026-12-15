@@ -203,6 +203,8 @@
 
 .dbtn {
   display: inline-flex;
+  /* min-width would otherwise let a full row squash it under its own label. */
+  flex-shrink: 0;
   align-items: center;
   justify-content: center;
   height: 20px;
@@ -788,7 +790,59 @@
 .deck-sync {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
+}
+
+/* Three stacked buttons fit the 46px header; 4 decks' 32px one puts MASTER and DVS on one row. */
+.deck-sync .dbtn {
+  height: 14px;
+  font-size: 9px;
+}
+
+.dual.four .deck-sync {
+  flex-flow: row wrap;
+  flex-shrink: 0;
+  width: 84px;
+}
+
+.dual.four .deck-sync .dbtn {
+  flex: 1 0 auto;
+  width: auto;
+  padding: 0 3px;
+  letter-spacing: 0;
+}
+
+.dual.four .deck-sync .sync-btn {
+  width: 100%;
+}
+
+/* A small window with the mixer open: the time and sync buttons come first. */
+.deck-col {
+  container-type: inline-size;
+}
+
+@container (max-width: 400px) {
+  .deck-info {
+    gap: 6px;
+  }
+
+  .deck-art,
+  .deck-bpm .unit {
+    display: none;
+  }
+
+  .deck-time {
+    min-width: 0;
+  }
+
+  .deck-bpm .bpm {
+    min-width: 0;
+    font-size: 14px;
+  }
+
+  .time-big {
+    font-size: 16px;
+  }
 }
 
 .dbtn.sync-btn {
@@ -842,6 +896,7 @@
 
 .deck-func .group {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 3px;
 }
@@ -976,13 +1031,15 @@ canvas.detail {
 }
 
 .cue-tabs button {
-  flex: 1;
+  flex: 1 1 auto;
+  padding: 0 2px;
+  white-space: nowrap;
   border: none;
   background: transparent;
   color: #6c6e76;
-  font-size: 9.5px;
+  font-size: 9px;
   font-weight: 700;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.02em;
   cursor: default;
 }
 
@@ -992,7 +1049,7 @@ canvas.detail {
 }
 
 .cue-tabs .count {
-  margin-left: 5px;
+  margin-left: 3px;
   color: #6c6e76;
   font-weight: 600;
 }
@@ -1523,6 +1580,7 @@ body.dragging-track * {
 .sampler-head,
 .sampler-slot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
 }
@@ -1596,10 +1654,24 @@ body.dragging-track * {
 
 .automix {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
   padding: 4px;
   border-top: 1px solid var(--d-line);
+}
+
+.automix .strip-label {
+  white-space: nowrap;
+}
+
+.sampler-col select {
+  height: 20px;
+  max-width: 100%;
+  font-size: 10px;
+  background: #111;
+  color: #ccc;
+  border: 1px solid var(--d-line);
 }
 
 .automix .strip-label.on {
@@ -1610,6 +1682,13 @@ body.dragging-track * {
   display: flex;
   gap: 2px;
   align-items: center;
+  justify-content: center;
+}
+
+.mix-extras .stems .dbtn {
+  padding: 0 2px;
+  font-size: 9px;
+  letter-spacing: 0;
 }
 
 /* BANK tab: list picker and actions above the pads. */

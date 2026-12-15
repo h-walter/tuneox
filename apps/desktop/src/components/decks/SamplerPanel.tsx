@@ -10,6 +10,7 @@ import { toast } from "../../decks/toast";
 import { automixStore, type AutomixState } from "../../decks/automix";
 import { samplerStore, slotName } from "../../decks/sampler";
 import { DeckButton, Knob } from "./controls";
+import { askName } from "./Overlays";
 
 const FADES = [0, 2, 4, 8, 16, 32];
 
@@ -243,8 +244,8 @@ function SequencerStrip({ selected }: { selected: number }) {
   const mine = new Set(state.steps.filter((s) => s.slot === selected).map((s) => Math.floor(s.beat * 4)));
   const now = Math.floor(state.beat * 4);
   const muted = state.muted.includes(selected);
-  const save = () => {
-    const name = window.prompt("Save the sequence as", "Pattern");
+  const save = async () => {
+    const name = await askName({ title: "Save the sequence", initial: "Pattern", confirmLabel: "Save" });
     if (name) run("sequencer_save", { name }).then(list, toast);
   };
   return (

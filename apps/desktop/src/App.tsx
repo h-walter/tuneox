@@ -58,7 +58,7 @@ import { EditModeDialog } from "./components/EditModeDialog";
 import { AnalysisSettingsDialog } from "./components/AnalysisSettingsDialog";
 import { SmartPlaylistDialog } from "./components/SmartPlaylistDialog";
 import { Splitter } from "./components/Splitter";
-import { ContextMenu, Dialog, Toasts, type MenuItem } from "./components/decks/Overlays";
+import { ContextMenu, Dialog, NamePrompt, Toasts, type MenuItem } from "./components/decks/Overlays";
 import { store } from "./decks/store";
 import { toast } from "./decks/toast";
 import { previewSkip, previewToggle } from "./decks/preview";
@@ -2376,6 +2376,7 @@ export default function App() {
         />
       )}
       <Toasts />
+      <NamePrompt />
     </div>
   );
 }

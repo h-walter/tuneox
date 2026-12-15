@@ -8,7 +8,7 @@ import { applyEngineMixer, mixerSet } from "../../decks/actions";
 import { meterFill } from "../../decks/meter";
 import { commands, type BeatFxInput, type LinkStatus, type Recording } from "../../decks/commands";
 import { api, run } from "../../api";
-import { ContextMenu } from "./Overlays";
+import { askName, ContextMenu } from "./Overlays";
 import { toast } from "../../decks/toast";
 import { useLevels, useMixer, useTrackData, useDeck } from "../../decks/hooks";
 import type { BeatFx, ColorFx, DeckId, FxChannel } from "../../decks/types";
@@ -269,16 +269,22 @@ function BeatFxPanel() {
 
 const STEM_NAMES = ["vocals", "drums", "bass", "other"] as const;
 
-/** Stem mutes for one deck: click a stem to mute or bring it back. */
-function saveStemCue(trackId: number | null, levels: number[]) {
-  const pad = window.prompt("Save these stem levels to which hot cue? (A–P)", "A");
-  if (trackId == null || pad == null) return;
-  const slot = pad.trim().toUpperCase().charCodeAt(0) - 65;
-  if (!(slot >= 0 && slot < 16)) return toast(new Error("A hot cue is a letter from A to P"));
+async function saveStemCue(trackId: number | null, levels: number[]) {
+  if (trackId == null) return;
+  const pad = await askName({
+    title: "Save these stem levels to a hot cue",
+    message: "Which one? A letter from A to P.",
+    initial: "A",
+    confirmLabel: "Save",
+  });
+  if (pad == null) return;
+  const slot = /^[a-p]$/i.test(pad) ? pad.toUpperCase().charCodeAt(0) - 65 : -1;
+  if (slot < 0) return toast(new Error("A hot cue is a letter from A to P"));
   const [vocals, drums, bass, other] = levels;
   run("set_stem_cue", { track_id: trackId, slot, vocals, drums, bass, other }).catch(toast);
 }
 
+/** Stem mutes for one deck: click a stem to mute or bring it back. */
 function StemButtons({ deck }: { deck: DeckId }) {
   const { state } = useDeck(deck);
   const levels = state.stems ?? [1, 1, 1, 1];

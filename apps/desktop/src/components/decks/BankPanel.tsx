@@ -8,6 +8,7 @@ import { formatClock } from "../../decks/render/animator";
 import { useDeck } from "../../decks/hooks";
 import { toast } from "../../decks/toast";
 import type { DeckId } from "../../decks/types";
+import { askName } from "./Overlays";
 
 interface Pad {
   slot: number;
@@ -44,9 +45,9 @@ export function BankPanel({ deck }: { deck: DeckId }) {
     );
   }, [list]);
 
-  const create = () => {
-    const name = window.prompt("Name of the new bank list", "Bank list");
-    if (!name?.trim()) return;
+  const create = async () => {
+    const name = await askName({ title: "New bank list", initial: "Bank list", confirmLabel: "Create" });
+    if (!name) return;
     run<BankList>("create_hot_cue_bank_list", { name }).then((l) => {
       setChosen(l.id);
       refresh();
