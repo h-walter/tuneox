@@ -207,7 +207,12 @@ pub(crate) fn detect(envelope: &Envelope, duration_secs: f64) -> Option<Tempo> {
     let period = lag(fine);
     let phase = place_beat(envelope, period / ENVELOPE_RATE * 1000.0) / 1000.0 * ENVELOPE_RATE;
     if let Some(grid) = variable_grid(&hits, env.len(), period, phase, duration_secs) {
-        return Some(Tempo { bpm: fine, grid });
+        // `fine` was the best single tempo for a track without one: say what
+        // the grid plays at.
+        let bpm = grid
+            .average_bpm()
+            .map_or(fine, |b| (b * 100.0).round() / 100.0);
+        return Some(Tempo { bpm, grid });
     }
     let step_us = 60e6 / fine;
     let first_us = phase / ENVELOPE_RATE * 1e6;
@@ -458,6 +463,8 @@ mod tests {
             let off = (near(kick).time_us - (kick * 1e6) as i64).abs();
             assert!(off < 15_000, "beat {off} µs from the kick at {kick} s");
         }
+        // The BPM shown for the track is the grid's, not the first guess.
+        assert!((tempo.bpm - tempo.grid.average_bpm().unwrap()).abs() < 0.01);
         // A steady track keeps a constant grid.
         let steady = analyze(groove(124.0, 0.3, 120.0).into_iter(), 44_100.0)
             .tempo

@@ -3,6 +3,7 @@ import { automixStore } from "../decks/automix";
 import { samplerStore } from "../decks/sampler";
 import { beginTreeDrag, rowZone, type TreeDrop } from "./treeDrag";
 import type { Device, GroupField, HistorySession, MyTag, Playlist, UsbBackup, UsbLibrary, UsbPlaylist } from "../api";
+import { dialogOpen } from "../dialogs";
 import { clickSelection, PLAYLIST_COLORS, viewTags } from "../model";
 import { LinkExport } from "./LinkExport";
 import { ContextMenu, Dialog, type MenuItem } from "./decks/Overlays";
@@ -117,7 +118,7 @@ interface Props {
   /** Create a smart playlist in `parent`, or edit one. */
   onSmart: (target: { parent: number | null } | { playlist: Playlist }) => void;
   /** Import an .m3u/.m3u8 into a folder (or the top level), or export a playlist to a file. */
-  onPlaylistFile: (action: { importInto: number | null } | { export: Playlist }) => void;
+  onPlaylistFile: (action: { importInto: number | null } | { export: Playlist; as: "m3u8" | "txt" }) => void;
   /** Open Export to USB with the whole collection ticked. */
   onExportAllTracks: () => void;
 }
@@ -291,7 +292,7 @@ export function Sidebar({
   };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.code !== "KeyN") return;
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.code !== "KeyN" || dialogOpen()) return;
       if ((e.target as HTMLElement).closest("input, textarea")) return;
       e.preventDefault();
       createNearSelection.current(e.shiftKey);
@@ -378,7 +379,10 @@ export function Sidebar({
       items.push({ label: "Rename", onSelect: () => setEditing(p.id) });
       if (p.kind === "playlist") items.push({ label: "Duplicate", onSelect: () => duplicate(p) });
       if (p.kind === "smart") items.push({ label: "Edit rules…", onSelect: () => onSmart({ playlist: p }) });
-      if (p.kind !== "folder") items.push({ label: "Export to file…", onSelect: () => onPlaylistFile({ export: p }) });
+      if (p.kind !== "folder") {
+        items.push({ label: "Export as playlist file (.m3u8)…", onSelect: () => onPlaylistFile({ export: p, as: "m3u8" }) });
+        items.push({ label: "Export as track list (.txt)…", onSelect: () => onPlaylistFile({ export: p, as: "txt" }) });
+      }
       if (p.kind === "playlist") {
         items.push({ label: "Automix", onSelect: () => automixStore.start(p.id) });
         items.push({ label: "Load into the sampler", onSelect: () => samplerStore.loadPlaylist(p.id) });
@@ -1186,9 +1190,12 @@ function HistoryTree({
   );
 }
 
-/** "12 Dec · WALTER": when it came home and from which stick. */
+/** "12 Dec 2026 · WALTER": the day it was played, if the player named it by
+ *  date ("HISTORY 2026-12-07 (8)"), or came home; and from which stick. */
 export function historyName(h: HistorySession): string {
-  const date = new Date(h.imported_at).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  const played = /(\d{4})-(\d\d)-(\d\d)/.exec(h.name);
+  const day = played ? new Date(+played[1], +played[2] - 1, +played[3]) : new Date(h.imported_at);
+  const date = day.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
   return `${date} · ${h.source}`;
 }
 

@@ -28,9 +28,9 @@ export function ExportDialog({
   onError: (message: string) => void;
 }) {
   const [path, setPath] = useState(initialPath ?? devices[0]?.path ?? "");
-  // The whole collection by default; playlists are picked on top.
+  // Nothing until it's picked: a whole collection can be hours of copying.
   const [chosen, setChosen] = useState<Set<number>>(() => new Set());
-  const [allTracks, setAllTracks] = useState(true);
+  const [allTracks, setAllTracks] = useState(false);
   const [replace, setReplace] = useState(false);
   const canNewer = devices[0]?.onelibrary_writable ?? false;
   const [newer, setNewer] = useState(canNewer);
@@ -46,7 +46,7 @@ export function ExportDialog({
     };
     return new Map(playlists.map((p) => [p.id, of(p.id)]));
   }, [playlists]);
-  const all = chosen.size === playlists.length;
+  const all = playlists.length > 0 && chosen.size === playlists.length;
 
   const toggle = (id: number) =>
     setChosen((s) => {
@@ -156,6 +156,7 @@ export function ExportDialog({
               <button
                 className="primary"
                 onClick={run}
+                title={chosen.size === 0 && !allTracks ? "Tick a playlist, or All tracks" : undefined}
                 disabled={!path || (chosen.size === 0 && !allTracks) || (foreign && !replace)}
               >
                 Export

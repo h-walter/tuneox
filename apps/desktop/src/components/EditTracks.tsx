@@ -1,7 +1,7 @@
 // "Edit info" for one track or many: fields that differ across the tracks
 // show as "Mixed", and only fields the user touches are saved.
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { TrackRow } from "../model";
 
 const FIELDS = [
@@ -46,12 +46,6 @@ export function EditTracks({
   const [problem, setProblem] = useState<string | null>(null);
   const allLocked = tracks.every((t) => t.analysis_locked);
   const [locked, setLocked] = useState(allLocked);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onCancel();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onCancel]);
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();

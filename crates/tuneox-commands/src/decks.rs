@@ -203,7 +203,8 @@ pub(crate) fn track_file(ctx: &Context, id: TrackId) -> Result<(TrackInfo, PathB
     let path = PathBuf::from(&track.info.path);
     if !path.is_file() {
         return Err(Error::NotFound(format!(
-            "the audio file of track {id}: {}",
+            "the audio file of \"{}\": {}",
+            track.info.title,
             path.display()
         )));
     }
@@ -2354,6 +2355,54 @@ mod tests {
             .into_iter()
             .map(|c| (c.hot_cue, c.start_us, c.end_us))
             .collect()
+    }
+
+    #[test]
+    fn cue_edits_on_a_deck_undo_in_order_with_library_edits() {
+        let Fixture {
+            _dir,
+            mut ctx,
+            engine,
+            track,
+            ..
+        } = fixture();
+        let ctx = &mut ctx;
+        run(ctx, "deck_load", json!({ "deck": 1, "track_id": track }));
+        engine
+            .wait_until_loaded(1, Duration::from_secs(10))
+            .unwrap();
+        let before = library_cues(ctx, track);
+        run(ctx, "create_playlist", json!({ "name": "Warm-up" }));
+        run(
+            ctx,
+            "deck_hot_cue",
+            json!({ "deck": 1, "slot": 5, "action": "press" }),
+        );
+        run(
+            ctx,
+            "convert_cues",
+            json!({ "track_id": track, "sort_hot_cues": true }),
+        );
+        run(ctx, "deck_hot_cue_delete", json!({ "deck": 1, "slot": 0 }));
+
+        for expected in [
+            "deck_hot_cue_delete",
+            "convert_cues",
+            "deck_hot_cue",
+            "create_playlist",
+        ] {
+            let undone = run(ctx, "undo", json!({}));
+            assert_eq!(undone["edit"]["command"], expected);
+            // The pads follow the library at every step.
+            let pads = hot_cue_slots(&run(ctx, "player_status", json!({}))["decks"][0]);
+            let saved: Vec<u64> = library_cues(ctx, track)
+                .iter()
+                .filter_map(|c| c.0.map(u64::from))
+                .collect();
+            assert_eq!(pads, saved, "after undoing {expected}");
+        }
+        assert_eq!(library_cues(ctx, track), before);
+        assert_eq!(run(ctx, "undo", json!({}))["edit"], Value::Null);
     }
 
     #[test]

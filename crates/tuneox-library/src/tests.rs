@@ -1040,6 +1040,67 @@ fn edits_undo_and_redo_newest_first() {
 }
 
 #[test]
+fn undo_passes_background_edits_and_changes_that_dont_matter() {
+    let lib = seeded();
+    let record = |command: &str, edit: &dyn Fn(&Library)| {
+        // SAFETY: finished before `lib` goes.
+        let recording = unsafe { lib.record() }.unwrap();
+        edit(&lib);
+        lib.finish(recording, command).unwrap()
+    };
+    let set = lib.playlists().unwrap()[1].id;
+    let track = lib.playlist_tracks(set).unwrap()[0];
+    let retitle = |lib: &Library, title: &str| {
+        let edit = TrackEdit {
+            title: Some(title.into()),
+            ..Default::default()
+        };
+        lib.update_tracks(&[track], &edit).unwrap();
+    };
+    let title = |lib: &Library| lib.track(track).unwrap().unwrap().info.title;
+    let before = title(&lib);
+
+    let edit = record("update_tracks", &|lib| retitle(lib, "New")).unwrap();
+    // TuneOx reads a stick, and a gain trim (unrecorded) touches the row.
+    record("import_usb_changes", &|lib| {
+        lib.rename_playlist(set, "From the stick").unwrap()
+    });
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    lib.set_auto_gain(track, Some(-3.0)).unwrap();
+    lib.undo(Some(edit.id)).unwrap();
+    assert_eq!(title(&lib), before);
+    assert_eq!(lib.playlists().unwrap()[1].name, "From the stick");
+    assert_eq!(
+        lib.track(track).unwrap().unwrap().info.auto_gain_db,
+        Some(-3.0)
+    );
+
+    // The same title changed outside the record still stops it.
+    let edit = record("update_tracks", &|lib| retitle(lib, "Newer")).unwrap();
+    retitle(&lib, "Elsewhere");
+    assert!(lib.undo(Some(edit.id)).is_err());
+    assert_eq!(title(&lib), "Elsewhere");
+}
+
+#[test]
+fn an_import_analysed_since_can_still_be_undone() {
+    let mut lib = Library::open_in_memory().unwrap();
+    // SAFETY: finished before `lib` goes.
+    let recording = unsafe { lib.record() }.unwrap();
+    seed(&mut lib);
+    let edit = lib.finish(recording, "add_files").unwrap().unwrap();
+    lib.conn
+        .execute("UPDATE track SET bpm = 111.1, musical_key = 'Am'", [])
+        .unwrap();
+    lib.undo(Some(edit.id)).unwrap().unwrap();
+    let left: i64 = lib
+        .conn
+        .query_row("SELECT count(*) FROM track", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(left, 0);
+}
+
+#[test]
 fn undoing_an_import_takes_cues_grids_and_entries_with_its_tracks() {
     let mut lib = Library::open_in_memory().unwrap();
     // SAFETY: finished before `lib` goes.

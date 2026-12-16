@@ -219,7 +219,7 @@ pub use sampler::{
     SamplerAction, SamplerImportRekordbox, SamplerLoad, SamplerLoadInput, SamplerPlay,
     SamplerPlayInput, SamplerSet, SamplerSetInput, SamplerStatus,
 };
-pub use saves::{Save, SaveFailure, Saver};
+pub use saves::{PendingSaves, Save, SaveFailure, Saver};
 pub use sequencer::{
     PatternSlot, SequencerDelete, SequencerList, SequencerListOutput, SequencerLoad,
     SequencerPattern, SequencerPatternInput, SequencerSave, SequencerSaveInput, SequencerSet,
@@ -353,7 +353,9 @@ impl Context {
     pub(crate) fn save(&mut self, save: Save) -> Result<()> {
         match &self.saver {
             Some(saver) => saver.queue(save),
-            None => save.apply(&self.library)?,
+            // A grid edit's command is already being recorded.
+            None if matches!(save, Save::SetGrid { .. }) => save.apply(&self.library)?,
+            None => save.apply_recorded(&self.library)?,
         }
         Ok(())
     }
@@ -363,6 +365,12 @@ impl Context {
         if let Some(saver) = &self.saver {
             saver.flush();
         }
+    }
+
+    /// The deck edits still on their way to the library, to wait for without
+    /// holding this context.
+    pub fn pending_saves(&self) -> Option<PendingSaves> {
+        self.saver.as_ref().map(Saver::pending)
     }
 
     /// Waits for the deck edits queued for one track.
@@ -485,7 +493,7 @@ fn run_typed<C: Command>(ctx: &mut Context, input: Value) -> Result<Value> {
     let input: C::Input =
         serde_json::from_value(input).map_err(|e| Error::InvalidInput(e.to_string()))?;
     // Every edit is recorded so it can be undone, whoever made it. Deck
-    // commands save through their own path and aren't.
+    // commands save through their own path, which records (`Save`).
     let record = matches!(C::EFFECT, Effect::Edit | Effect::Destructive)
         && !ctx.batch
         && !C::PLAYER

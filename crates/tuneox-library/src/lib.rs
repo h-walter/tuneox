@@ -1415,6 +1415,6 @@ pub use checks::QualityCheck;
 pub use history::{History, HistoryEntry, Played};
 pub use my_tags::{MyTag, MyTagUpsert};
 pub use tracks::TrackEdit;
-pub use undo::{Edit, FileWrite, Recording};
+pub use undo::{BACKGROUND, Edit, FileWrite, Recording};
 #[cfg(test)]
 mod tests;

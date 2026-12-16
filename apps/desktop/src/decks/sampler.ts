@@ -65,6 +65,10 @@ export const samplerStore = {
     run<{ loaded: number; not_in_library: string[]; other_banks: number; sampler: SamplerState }>("sampler_import_rekordbox").then((r) => {
       set(r.sampler);
       const missing = r.not_in_library.length ? `; ${r.not_in_library.length} not in the library (import from rekordbox first)` : "";
+      if (!r.loaded && !missing) {
+        toast("rekordbox's sampler has no samples in its first bank, so there's nothing to load");
+        return;
+      }
       toast(`Loaded ${r.loaded} of rekordbox's pads${missing}`);
     }, toast),
 };

@@ -582,7 +582,7 @@
 
 .master .phones {
   display: flex;
-  gap: 14px;
+  gap: 20px;
   justify-content: center;
 }
 
@@ -1032,14 +1032,14 @@ canvas.detail {
 
 .cue-tabs button {
   flex: 1 1 auto;
-  padding: 0 2px;
+  padding: 0 1px;
   white-space: nowrap;
   border: none;
   background: transparent;
   color: #6c6e76;
-  font-size: 9px;
+  font-size: 8.5px;
   font-weight: 700;
-  letter-spacing: 0.02em;
+  letter-spacing: 0;
   cursor: default;
 }
 
@@ -1049,7 +1049,7 @@ canvas.detail {
 }
 
 .cue-tabs .count {
-  margin-left: 3px;
+  margin-left: 2px;
   color: #6c6e76;
   font-weight: 600;
 }

@@ -69,7 +69,7 @@ export function AnalysisSettingsDialog({
         )}
         <div className="dialog-buttons">
           <button onClick={onClose}>Cancel</button>
-          <button className="primary" onClick={save} disabled={!parts}>
+          <button className="primary" onClick={save} disabled={!parts || !Object.values(parts).some(Boolean)}>
             Analyze
           </button>
         </div>

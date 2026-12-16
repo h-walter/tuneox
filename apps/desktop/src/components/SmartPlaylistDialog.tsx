@@ -52,6 +52,16 @@ const opsFor = (f: SmartField) =>
 const COLOURS = ["pink", "red", "orange", "yellow", "green", "aqua", "blue", "purple"];
 const FORMATS = ["mp3", "m4a", "flac", "wav", "aiff"];
 
+/** What's wrong with a rule as filled in, if anything. */
+export function ruleProblem(r: SmartRule): string | null {
+  const name = FIELDS.find(([f]) => f === r.field)?.[1] ?? r.field;
+  const value = r.value.trim();
+  if (r.op !== "between") return value ? null : `Fill in the ${name} rule, or remove it.`;
+  const value2 = (r.value2 ?? "").trim();
+  if (!value || !value2) return `Fill in both ends of the ${name} range, or remove the rule.`;
+  return Number(value) > Number(value2) ? `The ${name} range is back to front: put the lower number first.` : null;
+}
+
 export function SmartPlaylistDialog({
   playlist,
   parent,
@@ -85,11 +95,12 @@ export function SmartPlaylistDialog({
   const setField = (i: number, field: SmartField) => setRule(i, { field, op: opsFor(field)[0][0], value: "", value2: undefined });
 
   const save = async () => {
+    const problem = rules.rules.map(ruleProblem).find(Boolean);
+    if (problem) return setNote(problem);
     try {
-      const clean = { ...rules, rules: rules.rules.filter((r) => r.value.trim() !== "") };
       const saved = playlist
-        ? await api.updateSmartPlaylist(playlist.id, clean)
-        : await api.createSmartPlaylist(name.trim() || "Smart playlist", parent ?? null, clean);
+        ? await api.updateSmartPlaylist(playlist.id, rules)
+        : await api.createSmartPlaylist(name.trim() || "Smart playlist", parent ?? null, rules);
       if (playlist && name.trim() && name.trim() !== playlist.name) await api.renamePlaylist(playlist.id, name.trim());
       onDone(saved.id);
       onClose();
