@@ -242,6 +242,11 @@ fn work(
         let loaded = engine.filter(|e| !e.decks_with(id).is_empty());
         let before = loaded.and_then(|_| crate::decks::deck_view(library, id).ok());
         let ok = analyze_one(library, id, job);
+        // A first BPM or key. Only adding: this isn't part of an edit, and
+        // taking a playlist away here could stop an older one being undone.
+        if ok && let Err(e) = library.refresh_smart_folders(false) {
+            eprintln!("smart folders after analysing {id}: {e}");
+        }
         if let (Some(engine), Some(before)) = (loaded, before) {
             crate::decks::push_deck_views(engine, library, &[(id, before)]);
         }

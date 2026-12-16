@@ -6,6 +6,7 @@ import type { Device, GroupField, HistorySession, MyTag, Playlist, UsbBackup, Us
 import { dialogOpen } from "../dialogs";
 import { clickSelection, PLAYLIST_COLORS, viewTags } from "../model";
 import { LinkExport } from "./LinkExport";
+import { GROUP_FIELDS } from "./SmartPlaylistDialog";
 import { ContextMenu, Dialog, type MenuItem } from "./decks/Overlays";
 
 /** An export with the whole collection writes an "All tracks" playlist for the players. It holds
@@ -45,7 +46,7 @@ export type MoveTarget = { into: number } | { before: number } | { after: number
 /** Playlist tree edits; each refreshes the tree when done. */
 export interface PlaylistEdits {
   /** Returns the new playlist's ID (so it can be named in place), or null if it failed. */
-  create: (parent: number | null, folder: boolean) => Promise<number | null>;
+  create: (parent: number | null, folder: boolean, name?: string) => Promise<number | null>;
   rename: (id: number, name: string) => void;
   /** Icon colour 1–8 (rekordbox's palette), or null for none. */
   setColor: (ids: number[], color: number | null) => void;
@@ -54,8 +55,8 @@ export interface PlaylistEdits {
   remove: (ids: number[]) => void;
   /** A new playlist with the tracks of `ids` in order, just after the first; returns its ID. */
   merge: (ids: number[], name: string) => Promise<number | null>;
-  /** Every track into a "By …" folder of playlists, one per value of `field`. */
-  group: (field: GroupField) => void;
+  /** A smart folder with a playlist per value of `field`; the one there is, brought up to date. */
+  group: (field: GroupField, options?: { name?: string; parentId?: number | null }) => void;
 }
 
 /** Playlist edits on a stick; each re-reads the stick when done. */
@@ -80,17 +81,10 @@ export interface DeviceEdits {
   group: (path: string, field: GroupField) => void;
 }
 
-const GROUP_FIELDS: [GroupField, string][] = [
-  ["genre", "Genre"],
-  ["artist", "Artist"],
-  ["label", "Label"],
-  ["key", "Key"],
-  ["bpm", "BPM"],
-];
-const groupMenu = (onGroup: (field: GroupField) => void): MenuItem => ({
-  label: "Group into playlists by",
+const groupMenu = (label: string, onGroup: (field: GroupField) => void): MenuItem => ({
+  label,
   onSelect: () => {},
-  submenu: GROUP_FIELDS.map(([field, label]) => ({ label, onSelect: () => onGroup(field) })),
+  submenu: GROUP_FIELDS.map(([field, name]) => ({ label: name, onSelect: () => onGroup(field) })),
 });
 
 type DeviceAsk =
@@ -115,7 +109,7 @@ interface Props {
   edits: PlaylistEdits;
   deviceEdits: DeviceEdits;
   footer: React.ReactNode;
-  /** Create a smart playlist in `parent`, or edit one. */
+  /** Open the dialog that creates a playlist in `parent`, or edits a smart one. */
   onSmart: (target: { parent: number | null } | { playlist: Playlist }) => void;
   /** Import an .m3u/.m3u8 into a folder (or the top level), or export a playlist to a file. */
   onPlaylistFile: (action: { importInto: number | null } | { export: Playlist; as: "m3u8" | "txt" }) => void;
@@ -257,7 +251,9 @@ export function Sidebar({
   // Leaving the playlists (Collection, a stick) clears the selection.
   useEffect(() => {
     if (view.kind !== "playlist") setPicked(new Set());
-  }, [view]);
+    // Opened from elsewhere (one just made): highlight that one.
+    else setPicked((p) => (p.size > 0 && !p.has(String(view.id)) ? new Set() : p));
+  }, [view.kind, view.kind === "playlist" ? view.id : null]);
 
   const toggle = (id: number) =>
     setCollapsed((current) => {
@@ -288,7 +284,9 @@ export function Sidebar({
   const createNearSelection = useRef((_folder: boolean) => {});
   createNearSelection.current = (folder) => {
     const first = byId.get(pickedIds()[0]);
-    create(first ? (first.kind === "folder" ? first.id : first.parent_id) : null, folder);
+    const parent = first ? (first.kind === "folder" ? first.id : first.parent_id) : null;
+    if (folder) create(parent, true);
+    else onSmart({ parent });
   };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -367,9 +365,8 @@ export function Sidebar({
   const menuItems = (p: Playlist | null): MenuItem[] => {
     const parent = p?.kind === "folder" ? p.id : (p?.parent_id ?? null);
     const items: MenuItem[] = [
-      { label: "New playlist", onSelect: () => create(parent, false) },
+      { label: "New playlist…", onSelect: () => onSmart({ parent }) },
       { label: "New folder", onSelect: () => create(parent, true) },
-      { label: "New smart playlist…", onSelect: () => onSmart({ parent }) },
       { label: "Import playlist file…", onSelect: () => onPlaylistFile({ importInto: parent }) },
     ];
     if (!p) return items;
@@ -378,6 +375,8 @@ export function Sidebar({
     if (chosen.length === 1) {
       items.push({ label: "Rename", onSelect: () => setEditing(p.id) });
       if (p.kind === "playlist") items.push({ label: "Duplicate", onSelect: () => duplicate(p) });
+      const groupBy = p.group_by;
+      if (groupBy) items.push({ label: "Bring back removed playlists", onSelect: () => edits.group(groupBy) });
       if (p.kind === "smart") items.push({ label: "Edit rules…", onSelect: () => onSmart({ playlist: p }) });
       if (p.kind !== "folder") {
         items.push({ label: "Export as playlist file (.m3u8)…", onSelect: () => onPlaylistFile({ export: p, as: "m3u8" }) });
@@ -472,6 +471,11 @@ export function Sidebar({
               </span>
               <span className="tree-name">{p.name}</span>
               {!isFolder && <span className="tree-count">{p.track_count}</span>}
+              {p.group_by && (
+                <span className="tree-count" title={`Smart folder: a playlist for each ${p.group_by === "bpm" ? "BPM range" : p.group_by}, kept up to date`}>
+                  ✦
+                </span>
+              )}
             </button>
           )}
           {open && <ul>{renderLevel(p.id, depth + 1)}</ul>}
@@ -678,7 +682,7 @@ export function Sidebar({
           y={collectionMenu.y}
           onClose={() => setCollectionMenu(null)}
           items={[
-            groupMenu(edits.group),
+            groupMenu("Smart playlists by", edits.group),
             devices.length
               ? { label: "Export to USB…", onSelect: onExportAllTracks }
               : { label: "Export to USB: plug in a stick first", disabled: true, onSelect: () => {} },
@@ -691,9 +695,8 @@ export function Sidebar({
           y={newMenu.y}
           onClose={() => setNewMenu(null)}
           items={[
-            { label: "New playlist", onSelect: () => create(newMenu.parent, false) },
+            { label: "New playlist…", onSelect: () => onSmart({ parent: newMenu.parent }) },
             { label: "New folder", onSelect: () => create(newMenu.parent, true) },
-            { label: "New smart playlist…", onSelect: () => onSmart({ parent: newMenu.parent }) },
             { label: "Import playlist file…", onSelect: () => onPlaylistFile({ importInto: newMenu.parent }) },
           ]}
         />
@@ -847,7 +850,7 @@ function deviceMenuItems(d: Device, p: UsbPlaylist | null, ask: (a: DeviceAsk) =
     ...importAll,
     { label: "New playlist…", onSelect: () => ask({ kind: "create", path: d.path, parent, folder: false }) },
     { label: "New folder…", onSelect: () => ask({ kind: "create", path: d.path, parent, folder: true }) },
-    ...(p ? [] : [groupMenu((field) => edits.group(d.path, field))]),
+    ...(p ? [] : [groupMenu("Group into playlists by", (field) => edits.group(d.path, field))]),
   ];
   if (p) {
     items.push(

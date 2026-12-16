@@ -377,6 +377,26 @@ export default function App() {
   const stickPlaylist =
     view.kind === "device" && !view.history && view.playlist !== null ? { path: view.path, id: view.playlist } : null;
   const reorderable = editablePlaylist && !sort && !deferredQuery;
+  // Smart playlists follow the tracks and their tags: a track added, retagged
+  // or analysed may belong in others now, and bring or empty one.
+  const playlistsRef = useRef(playlists);
+  playlistsRef.current = playlists;
+  useEffect(() => {
+    if (!playlistsRef.current.some((p) => p.kind === "smart" || p.group_by)) return;
+    const timer = setTimeout(async () => {
+      const all = await api.playlists().catch(() => null);
+      if (!all) return;
+      setPlaylists(all);
+      const open = openPlaylistRef.current;
+      if (open === null) return;
+      const now = all.find((p) => p.id === open);
+      if (!now) return setView({ kind: "collection" });
+      if (now.kind !== "smart") return;
+      const ids = await api.playlistTrackIds(open).catch(() => null);
+      if (ids && openPlaylistRef.current === open) setPlaylistIds(ids);
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [tracks, myTags]);
   const afterEdit = useCallback(
     async (tracksOf?: { playlist: { id: number }; track_ids: number[] }) => {
       if (tracksOf && tracksOf.playlist.id === openPlaylist) setPlaylistIds(tracksOf.track_ids);
@@ -393,8 +413,8 @@ export default function App() {
     [],
   );
   const edits: PlaylistEdits = {
-    create: async (parent, folder) => {
-      const created = await attempt(api.createPlaylist(folder ? "New folder" : "New playlist", parent, folder));
+    create: async (parent, folder, name) => {
+      const created = await attempt(api.createPlaylist(name ?? (folder ? "New folder" : "New playlist"), parent, folder));
       await afterEdit();
       if (created) pushUndo(`Created ${created.name}`, ["create_playlist"]);
       return created?.id ?? null;
@@ -455,14 +475,14 @@ export default function App() {
       if (merged) pushUndo(`Merged into "${name}"`, ["merge_playlists"]);
       return merged?.playlist.id ?? null;
     },
-    group: async (field) => {
-      const r = await attempt(api.groupIntoPlaylists(field));
+    group: async (field, options) => {
+      const r = await attempt(api.groupIntoPlaylists(field, options));
       if (!r) return;
-      // Regrouping replaces the folder, so the open playlist may be gone.
-      const all = await api.playlists();
-      setPlaylists(all);
-      if (openPlaylist !== null && !all.some((p) => p.id === openPlaylist)) setView({ kind: "collection" });
-      pushUndo(`Grouped by ${field === "bpm" ? "BPM" : field}: ${r.playlists} playlists`, ["group_into_playlists"]);
+      setPlaylists(await api.playlists());
+      const by = field === "bpm" ? "BPM" : field;
+      pushUndo(r.existed ? `Smart playlists by ${by} brought up to date` : `Smart playlists by ${by}: ${r.playlists} made`, [
+        "group_into_playlists",
+      ]);
     },
   };
 
@@ -534,7 +554,7 @@ export default function App() {
     rename: (path, id, name) => stickStep(path, `Renamed to "${name}"`, api.renameDevicePlaylist(path, id, name)),
     group: (path, field) => {
       const label = `Grouped by ${field === "bpm" ? "BPM" : field} on the stick`;
-      stickStep(path, label, api.groupIntoPlaylists(field, path)).then((r) => r && toast(`${label}: ${r.playlists} playlists`));
+      stickStep(path, label, api.groupIntoPlaylists(field, { path })).then((r) => r && toast(`${label}: ${r.playlists} playlists`));
       setView((v) => (v.kind === "device" && v.path === path && !v.history ? { ...v, playlist: null } : v));
     },
     move: (path, id, parent, position) =>
@@ -2242,8 +2262,18 @@ export default function App() {
           playlist={"playlist" in smart ? smart.playlist : undefined}
           parent={"parent" in smart ? smart.parent : undefined}
           myTags={myTags}
-          onDone={async (id) => {
+          onCreate={async (name, parent) => {
+            const id = await edits.create(parent, false, name);
+            if (id !== null) setView({ kind: "playlist", id });
+          }}
+          onGroup={(field, name, parentId) => edits.group(field, { name, parentId })}
+          onDone={async (id, name) => {
             setPlaylists(await api.playlists());
+            pushUndo("playlist" in smart ? `Changed the rules of "${name}"` : `Created ${name}`, [
+              "create_smart_playlist",
+              "update_smart_playlist",
+              "rename_playlist",
+            ]);
             if (openPlaylistRef.current === id) setPlaylistIds(await api.playlistTrackIds(id));
             else setView({ kind: "playlist", id });
           }}

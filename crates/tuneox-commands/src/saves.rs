@@ -88,6 +88,9 @@ impl Save {
         // SAFETY: finished below, while `library` is still borrowed.
         let recording = unsafe { library.record() }?;
         self.apply(library)?;
+        if matches!(self, Save::SetGrid { .. }) {
+            library.refresh_smart_folders(true)?; // a grid sets the BPM
+        }
         library.finish_beside(recording, command).map(drop)
     }
 

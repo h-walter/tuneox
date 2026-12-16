@@ -119,6 +119,7 @@ impl Command for Undo {
 
     fn run(ctx: &mut Context, input: StepInput) -> Result<StepOutput> {
         let edit = ctx.library.undo(input.id)?;
+        ctx.library.refresh_smart_folders(true)?;
         step_files(ctx, edit, true)
     }
 }
@@ -134,6 +135,7 @@ impl Command for Redo {
 
     fn run(ctx: &mut Context, input: StepInput) -> Result<StepOutput> {
         let edit = ctx.library.redo(input.id)?;
+        ctx.library.refresh_smart_folders(true)?;
         step_files(ctx, edit, false)
     }
 }

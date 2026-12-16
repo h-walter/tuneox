@@ -43,4 +43,7 @@ pub struct Playlist {
     /// 5 green, 6 aqua, 7 blue, 8 purple. `None`: the default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<u8>,
+    /// Set on a smart folder: it keeps a smart playlist per value of this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_by: Option<crate::GroupField>,
 }

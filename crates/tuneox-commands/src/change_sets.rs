@@ -406,6 +406,7 @@ impl Command for ApplyChangeSet {
             }
         }
         ctx.batch = false;
+        ctx.library.refresh_smart_folders(true)?;
         let edit = ctx.library.finish(recording?, ApplyChangeSet::NAME)?;
 
         if let Some(error) = failure {
