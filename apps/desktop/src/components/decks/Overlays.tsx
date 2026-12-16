@@ -9,7 +9,7 @@ export function Toasts() {
   return (
     <div className="toasts" aria-live="polite">
       {toasts.map((t) => (
-        <div key={t.id} className="toast" onClick={() => dismissToast(t.id)}>
+        <div key={t.id} className={`toast${t.error ? " error" : ""}`} title="Click to close" onClick={() => dismissToast(t.id)}>
           {t.message}
           {t.action && (
             <button className="toast-action" onClick={t.action.run}>
@@ -30,6 +30,8 @@ export interface MenuItem {
   keepOpen?: boolean;
   /** Shown greyed out, not clickable (e.g. a folder heading in a list of playlists). */
   disabled?: boolean;
+  /** A colour swatch before the label. */
+  color?: string;
   /** Indent levels, for a tree. */
   indent?: number;
   /** Opens to the side on hover instead of running `onSelect`. */
@@ -88,6 +90,7 @@ function MenuButtons({ items, onClose }: { items: MenuItem[]; onClose: () => voi
           if (!item.keepOpen) onClose();
         }}
       >
+        {item.color && <span className="color-swatch" style={{ background: item.color }} aria-hidden />}
         {item.label}
       </button>
     ),

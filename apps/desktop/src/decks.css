@@ -90,15 +90,26 @@
   position: relative;
   display: flex;
   flex-shrink: 0;
-  height: var(--decks-h, clamp(380px, 50vh, 470px));
+  /* Never so tall that the track list keeps fewer than six rows. */
+  height: min(var(--decks-h, clamp(380px, 50vh, 470px)), 100vh - 314px);
+  min-height: 300px;
   background: var(--d-bg);
   font-size: 11px;
+  container: dual / size;
+  overflow: auto hidden;
 }
 
 .dual .col {
   display: flex;
   flex-direction: column;
   min-height: 0;
+}
+
+/* Controls that don't fit scroll; they never draw over what's below. */
+.op-col,
+.mix-col {
+  overflow: hidden auto;
+  scrollbar-width: none;
 }
 
 .op-col {
@@ -112,6 +123,11 @@
   width: 70px;
   flex-shrink: 0;
   border-right: 1px solid var(--d-line);
+}
+
+.mixer-cols {
+  display: flex;
+  flex-shrink: 0;
 }
 
 .extras-col,
@@ -131,12 +147,12 @@
 
 .deck-col {
   flex: 1;
-  min-width: 0;
+  min-width: 320px;
 }
 
 /* 4 decks: taller, with C and D's controls beside A and B's. */
 .dual.four {
-  height: var(--decks-h4, clamp(600px, 78vh, 820px));
+  height: min(var(--decks-h4, clamp(600px, 78vh, 820px)), 100vh - 314px);
 }
 
 /* Compact headers so the four lanes keep some height. */
@@ -265,7 +281,7 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: safe center;
   gap: 7px;
   padding: 6px 0;
 }
@@ -363,7 +379,7 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: safe center;
   gap: 2px;
   padding: 4px 0;
 }
@@ -950,10 +966,23 @@
 }
 
 .tempo-pct {
+  position: relative;
   width: 50px;
   font-variant-numeric: tabular-nums;
   font-size: 10px;
   color: #6c6e76;
+}
+
+/* The range menu opens from anywhere on the number. */
+.tempo-pct select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+}
+
+.tempo-pct:hover {
+  text-decoration: underline dotted;
 }
 
 .tempo-pct.shifted,
@@ -1208,15 +1237,20 @@ canvas.detail {
   color: #fff;
 }
 
-.cue-edit-btn {
+/* From the right: ✕, ⇄, ✎, then the active loop. */
+.cue-convert {
   right: 22px;
+}
+
+.cue-edit-btn {
+  right: 40px;
 }
 
 /* rekordbox's active-loop icon in the MEMORY list: red when active. */
 .active-loop {
   position: absolute;
   top: 50%;
-  right: 40px;
+  right: 58px;
   width: 16px;
   height: 16px;
   padding: 0;
@@ -1238,6 +1272,7 @@ canvas.detail {
   color: #e6283c;
 }
 
+.cue-convert:hover,
 .cue-edit-btn:hover {
   background: #3a3a42;
 }
@@ -1392,6 +1427,8 @@ canvas.detail {
 body.dragging-track,
 body.dragging-track * {
   cursor: grabbing !important;
+  -webkit-user-select: none !important;
+  user-select: none !important;
 }
 
 .dual.drop-1 [data-deck="1"],
@@ -1511,8 +1548,10 @@ body.dragging-track * {
   display: block;
 }
 
+/* At the bottom of the track list, clear of the detail panel's controls. */
 .toasts {
-  position: fixed;
+  position: absolute;
+  left: 16px;
   right: 16px;
   bottom: 16px;
   z-index: 70;
@@ -1526,15 +1565,21 @@ body.dragging-track * {
 .toast {
   max-width: 380px;
   padding: 9px 12px;
-  border-left: 3px solid var(--danger);
+  border-left: 3px solid var(--accent);
   border-radius: 6px;
-  background: #241b1d;
-  color: #f2d6d6;
+  background: #1d2027;
+  color: var(--text);
   font-size: 12px;
   line-height: 1.4;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
   pointer-events: auto;
   animation: toast-in 140ms ease-out;
+}
+
+.toast.error {
+  border-left-color: var(--danger);
+  background: #241b1d;
+  color: #f2d6d6;
 }
 
 @keyframes toast-in {
@@ -1591,11 +1636,21 @@ body.dragging-track * {
   gap: 3px;
 }
 
-.sampler .pad {
-  height: 26px;
-  font-size: 9px;
+/* Two lines of the name, then "…". */
+.sampler .pad span {
+  display: -webkit-box;
   overflow: hidden;
-  white-space: nowrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+
+.sampler .pad {
+  height: 30px;
+  padding: 1px 3px;
+  font-size: 9px;
+  line-height: 1.2;
+  overflow: hidden;
   background: #1a1a1a;
   color: #777;
   border: 1px solid var(--d-line);
@@ -1713,4 +1768,84 @@ body.dragging-track * {
 /* REC with under 10 minutes of disk left */
 .rec.low-disk {
   color: var(--warn, #f5a623);
+}
+
+/* A short player: smaller controls, so both decks and the waveforms fit. */
+@container dual (max-height: 400px) {
+  .op-panel {
+    gap: 4px;
+    padding: 2px 0;
+  }
+
+  .dbtn.round {
+    width: 36px;
+    height: 36px;
+  }
+
+  .kills {
+    gap: 2px;
+    margin-top: 2px;
+  }
+
+  .dbtn.kill {
+    height: 15px;
+  }
+
+  .xfader {
+    height: 68px;
+  }
+
+  .deck-info {
+    height: 34px;
+  }
+
+  .overview {
+    height: 28px;
+  }
+
+  .deck-sync {
+    gap: 0;
+  }
+
+  .deck-sync .dbtn {
+    height: 11px;
+    font-size: 8px;
+  }
+
+  .dual.four .overview {
+    display: none;
+  }
+}
+
+/* A narrow one: the mixer and sampler share a column, one above the other. */
+@container dual (max-width: 1150px) {
+  .mixer-cols {
+    flex-direction: column;
+    width: 268px;
+    overflow: hidden auto;
+    border-right: 1px solid var(--d-line);
+  }
+
+  .mixer-cols > .col {
+    flex-shrink: 0;
+    width: auto;
+    border-right: none;
+    overflow: visible;
+  }
+
+  .sub-col {
+    width: min(var(--cue-w, 212px), 180px);
+  }
+
+  .dual.four .sub-col {
+    width: 164px;
+  }
+
+  .cue-tabs button {
+    font-size: 8px;
+  }
+
+  .cue-tabs .count {
+    display: none;
+  }
 }

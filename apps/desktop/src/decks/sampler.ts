@@ -1,7 +1,7 @@
 // The sampler's state, shared by its panel and the track drop handler.
 
 import { run } from "../api";
-import { toast } from "./toast";
+import { toast, toastError } from "./toast";
 
 export type SamplerMode = "one_shot" | "loop";
 
@@ -44,7 +44,7 @@ function set(next: SamplerState) {
   for (const listener of listeners) listener();
 }
 
-const call = (name: string, input: object = {}) => run<SamplerState>(name, input).then(set, toast);
+const call = (name: string, input: object = {}) => run<SamplerState>(name, input).then(set, toastError);
 
 export const samplerStore = {
   get: () => state,
@@ -70,7 +70,7 @@ export const samplerStore = {
         return;
       }
       toast(`Loaded ${r.loaded} of rekordbox's pads${missing}`);
-    }, toast),
+    }, toastError),
 };
 
 /** A slot's name: its file's name without the extension. */

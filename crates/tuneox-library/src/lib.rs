@@ -501,6 +501,21 @@ impl Library {
             .optional()?)
     }
 
+    /// The collection track a file on this computer is: the one using it, or
+    /// the one `add_files` made from it, whose copy has another path.
+    pub fn track_from_file(&self, path: &str) -> Result<Option<(TrackId, String)>> {
+        Ok(self
+            .conn
+            .prepare_cached(&format!(
+                "SELECT id, path FROM track WHERE {IN_COLLECTION} AND (path = ?1 OR id IN (
+                     SELECT track_id FROM track_source
+                     WHERE source = 'files' AND source_library = 'local' AND source_id = ?1))
+                 ORDER BY path = ?1 DESC LIMIT 1"
+            ))?
+            .query_row([path], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?)
+    }
+
     /// A collection track that looks like the same recording: the same title
     /// and artist (ignoring case) and, when both are known, a length within
     /// two seconds.
@@ -639,11 +654,14 @@ impl Library {
             args.push(Box::new(genre.clone()));
         }
         if let Some(playlist) = query.playlist {
-            conditions.push(
-                "track.id IN (SELECT track_id FROM playlist_track WHERE playlist_id = ?)"
-                    .to_string(),
-            );
-            args.push(Box::new(playlist));
+            // Through `playlist_tracks`: a smart playlist has no stored rows.
+            conditions.push("track.id IN (SELECT value FROM json_each(?))".to_string());
+            let ids: Vec<String> = self
+                .playlist_tracks(playlist)?
+                .iter()
+                .map(TrackId::to_string)
+                .collect();
+            args.push(Box::new(format!("[{}]", ids.join(","))));
         }
         let filter = format!("WHERE {}", conditions.join(" AND "));
         let columns = TRACK_COLUMNS

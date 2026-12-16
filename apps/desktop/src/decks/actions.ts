@@ -6,10 +6,11 @@
 import { positionAt, tempoFactor } from "./clock";
 import { commands, type CueTarget, type GridEdit, type MixerInput } from "./commands";
 import { memoryCueAt, withoutHotCue, withoutMemoryCue } from "./cues";
+import { friendlyError } from "./errors";
 import { FINE_JUMP_US, LOOP_SIZES, TAP_RESET_MS, jumpBeats, tapBpm } from "./grid";
 import { settings, ZOOM_SPANS, DEFAULT_ZOOM, type QuantizeValue, type SyncPhase } from "./settings";
 import { store } from "./store";
-import { toast } from "./toast";
+import { toast, toastError } from "./toast";
 import { trackData, tracksEdited } from "./trackData";
 import { pushUndo } from "../undo";
 import { deckLetter, shownDecks, type AutoCue, type BendDirection, type ButtonAction, type DeckId, type DeckState, type MixerState } from "./types";
@@ -37,16 +38,26 @@ function send(deck: DeckId, request: Promise<DeckState>, patch?: Partial<DeckSta
   const id = patch ? store.patch(deck, patch) : 0;
   return request
     .then((state) => store.applyDeck(state))
-    .catch(toast)
+    .catch((e) => void toastError(e))
     .finally(() => id && store.unpatch(deck, id));
 }
 
 // ── Loading ─────────────────────────────────────────────────────────────────
 
+/** What each deck couldn't load, shown on it until the next load. */
+const loadErrors = new Map<DeckId, number>();
+
 export function loadTrack(deck: DeckId, trackId: number): void {
+  store.unpatch(deck, loadErrors.get(deck) ?? 0);
   // Loading can start background analysis (a stick track's own waveforms).
   const load = commands.load(deck, trackId);
-  load.then(() => window.dispatchEvent(new Event("tuneox-deck-loaded")), () => {});
+  load.then(
+    () => window.dispatchEvent(new Event("tuneox-deck-loaded")),
+    (e) => {
+      store.unpatch(deck, loadErrors.get(deck) ?? 0);
+      loadErrors.set(deck, store.patch(deck, { error: friendlyError(String(e)) }));
+    },
+  );
   send(deck, load, {
     track_id: trackId,
     loading: true,
@@ -135,7 +146,14 @@ export function hotCueDelete(deck: DeckId, slot: number): void {
 
 /** MEMORY / M: saves the cue point, or the current or last loop, as a memory cue. */
 export function memoryCueSet(deck: DeckId): void {
-  if (loaded(deck)) send(deck, commands.memoryCueSet(deck));
+  if (!loaded(deck)) return;
+  const before = store.deck(deck).memory_cues.length;
+  const saved = commands.memoryCueSet(deck);
+  send(deck, saved);
+  saved.then(
+    (state) => state.memory_cues.length === before && toast("There's already a memory cue here"),
+    () => {},
+  );
 }
 
 /** ✕ on a memory cue row. */
@@ -188,7 +206,7 @@ function pumpSeek(deck: DeckId) {
   commands
     .seek(deck, target)
     .then((state) => store.applyDeck(state))
-    .catch(toast)
+    .catch((e) => void toastError(e))
     .finally(() => {
       store.unpatch(deck, patch);
       s.busy = false;
@@ -252,7 +270,7 @@ function pumpScrub(deck: DeckId) {
   commands
     .scrub(deck, op.action, op.position)
     .then((state) => store.applyDeck(state))
-    .catch(toast)
+    .catch((e) => void toastError(e))
     .finally(() => {
       s.busy = false;
       if (op.action === "end" && s.ops.length === 0) awaitSettle(deck);
@@ -368,31 +386,43 @@ export function setMaster(deck: DeckId): void {
 /** The quantize resolution for both decks (persisted; sent to the engine). */
 export function setQuantizeValue(beats: QuantizeValue): void {
   settings.update({ quantizeBeats: beats });
-  commands.quantizeValue(beats).catch(toast);
+  commands.quantizeValue(beats).catch(toastError);
 }
 
 /** rekordbox's Smart Cue (persisted; sent to the engine). */
 export function setSmartCue(on: boolean): void {
   settings.update({ smartCue: on });
-  commands.smartCue(on).catch(toast);
+  commands.smartCue(on).catch(toastError);
+}
+
+/** Hot cues play only while held when the deck is paused (persisted; sent to the engine). */
+export function setHotCueGate(on: boolean): void {
+  settings.update({ hotCueGate: on });
+  commands.hotCueGate(on).catch(toastError);
+}
+
+/** A deck's tempo range, ± percent (persisted; sent to the engine). */
+export function setTempoRange(deck: DeckId, range: number): void {
+  settings.updateDeck("tempoRange", deck, range);
+  send(deck, commands.setTempoRange(deck, range));
 }
 
 /** rekordbox's Auto Cue: where decks park on load (persisted; sent to the engine). */
 export function setAutoCue(mode: AutoCue, level = settings.get().autoCueLevel): void {
   settings.update({ autoCue: mode, autoCueLevel: level });
-  commands.autoCue(mode, level).catch(toast);
+  commands.autoCue(mode, level).catch(toastError);
 }
 
 /** Whether loading fills the pads with the track's hot cues (persisted; sent to the engine). */
 export function setHotCueAutoLoad(on: boolean): void {
   settings.update({ hotCueAutoLoad: on });
-  commands.hotCueAutoLoad(on).catch(toast);
+  commands.hotCueAutoLoad(on).catch(toastError);
 }
 
 /** What beat sync aligns: the beat, or (a TuneOx extra) the bar. */
 export function setSyncPhase(unit: SyncPhase): void {
   settings.update({ syncPhase: unit });
-  commands.syncPhase(unit).catch(toast);
+  commands.syncPhase(unit).catch(toastError);
 }
 
 /** At launch: hands the persisted player preferences to the engine. */
@@ -400,6 +430,7 @@ export function applyPlayerSettings(status: {
   quantize_beats: number;
   sync_phase: SyncPhase;
   smart_cue: boolean;
+  hot_cue_gate?: boolean;
   auto_cue?: AutoCue;
   auto_cue_level_db?: number;
   hot_cue_auto_load?: boolean;
@@ -408,14 +439,18 @@ export function applyPlayerSettings(status: {
   const s = settings.get();
   status.decks.forEach((d, i) => {
     const on = s.masterTempo[i];
-    if (d.master_tempo !== on) commands.setMasterTempo((i + 1) as DeckId, on).then((state) => store.applyDeck(state)).catch(toast);
+    if (d.master_tempo !== on) commands.setMasterTempo((i + 1) as DeckId, on).then((state) => store.applyDeck(state)).catch(toastError);
   });
-  if (status.quantize_beats !== s.quantizeBeats) commands.quantizeValue(s.quantizeBeats).catch(toast);
-  if (status.sync_phase !== s.syncPhase) commands.syncPhase(s.syncPhase).catch(toast);
-  if (status.smart_cue !== s.smartCue) commands.smartCue(s.smartCue).catch(toast);
+  status.decks.forEach((d, i) => {
+    if (d.tempo_range !== s.tempoRange[i]) send((i + 1) as DeckId, commands.setTempoRange((i + 1) as DeckId, s.tempoRange[i]));
+  });
+  if ((status.hot_cue_gate ?? false) !== s.hotCueGate) commands.hotCueGate(s.hotCueGate).catch(toastError);
+  if (status.quantize_beats !== s.quantizeBeats) commands.quantizeValue(s.quantizeBeats).catch(toastError);
+  if (status.sync_phase !== s.syncPhase) commands.syncPhase(s.syncPhase).catch(toastError);
+  if (status.smart_cue !== s.smartCue) commands.smartCue(s.smartCue).catch(toastError);
   if ((status.auto_cue ?? "off") !== s.autoCue || (status.auto_cue_level_db ?? -60) !== s.autoCueLevel)
-    commands.autoCue(s.autoCue, s.autoCueLevel).catch(toast);
-  if ((status.hot_cue_auto_load ?? true) !== s.hotCueAutoLoad) commands.hotCueAutoLoad(s.hotCueAutoLoad).catch(toast);
+    commands.autoCue(s.autoCue, s.autoCueLevel).catch(toastError);
+  if ((status.hot_cue_auto_load ?? true) !== s.hotCueAutoLoad) commands.hotCueAutoLoad(s.hotCueAutoLoad).catch(toastError);
 }
 
 // ── Cue colours and names ───────────────────────────────────────────────────
@@ -431,7 +466,7 @@ export function cueColor(deck: DeckId, target: CueTarget, color: number | null):
       refreshDecks();
       pushUndo("Cue colour changed", ["set_cue_color"]);
     })
-    .catch(toast);
+    .catch(toastError);
 }
 
 /** Names a cue on `deck`'s track (empty removes the name). */
@@ -444,7 +479,7 @@ export function cueComment(deck: DeckId, target: CueTarget, comment: string): vo
       refreshDecks();
       pushUndo("Cue renamed", ["set_cue_comment"]);
     })
-    .catch(toast);
+    .catch(toastError);
 }
 
 /** Flags or unflags a memory loop as an active loop. */
@@ -457,7 +492,7 @@ export function activeLoop(deck: DeckId, startUs: number, active: boolean): void
       refreshDecks();
       pushUndo(active ? "Active loop on" : "Active loop off", ["set_active_loop"]);
     })
-    .catch(toast);
+    .catch(toastError);
 }
 
 /** Turns hot cues into memory cues or back, or sorts the hot cues A, B, C… by time. */
@@ -474,7 +509,7 @@ export function convertCues(
       refreshDecks();
       pushUndo(what, ["convert_cues"]);
     })
-    .catch(toast);
+    .catch(toastError);
 }
 
 /** Copies one track's cues onto others (replacing theirs). */
@@ -486,9 +521,11 @@ export function copyCues(from: number, to: number[]): void {
       const ids = r.tracks.map((t) => t.track_id);
       tracksEdited(ids);
       const n = r.tracks.length;
-      pushUndo(`Cues pasted onto ${n} track${n === 1 ? "" : "s"}`, ["copy_cues"]);
+      const past = r.tracks.reduce((sum, t) => sum + t.past_end, 0);
+      const skipped = past ? ` · ${past} left out, past the end of the track` : "";
+      pushUndo(`Cues pasted onto ${n} track${n === 1 ? "" : "s"}${skipped}`, ["copy_cues"]);
     })
-    .catch(toast);
+    .catch(toastError);
 }
 
 // ── Beat grid edits ─────────────────────────────────────────────────────────
@@ -502,7 +539,7 @@ async function gridEdit(label: string, edit: Promise<GridEdit>): Promise<void> {
     tracksEdited([r.track_id]); // the row's BPM and the detail pane
     pushUndo(label, ["grid_"]);
   } catch (e) {
-    toast(e);
+    toastError(e);
   }
 }
 
@@ -728,7 +765,7 @@ function pumpMixer(queue: MixerQueue) {
       queue.inFlight = null;
       // Show the engine's value again; changes still queued stay on top.
       if (engineMixer) applyEngineMixer(engineMixer);
-      toast(e);
+      toastError(e);
     })
     .finally(() => pumpMixer(queue));
 }

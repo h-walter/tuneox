@@ -1,10 +1,13 @@
 //! Editing tracks' tags (title, artist, …) in TuneOx.
 
-use rusqlite::params_from_iter;
 use rusqlite::types::Value;
+use rusqlite::{params, params_from_iter};
 use tuneox_core::{MusicalKey, TrackColor, TrackId};
 
 use crate::{Error, Library, Result};
+
+/// Tempos a beat grid can have.
+const GRID_BPM: std::ops::RangeInclusive<f64> = 20.0..=999.0;
 
 /// Tag changes for one or more tracks. `None` leaves a field as it is;
 /// `Some(None)` clears it (the title can't be cleared).
@@ -24,6 +27,7 @@ pub struct TrackEdit {
     pub rating: Option<u8>,
     pub color: Option<Option<TrackColor>>,
     pub key: Option<Option<MusicalKey>>,
+    /// A steady beat grid follows it, unless the analysis is locked.
     pub bpm: Option<Option<f64>>,
 }
 
@@ -110,7 +114,38 @@ impl Library {
             }
         }
         drop(statement);
+        if let Some(bpm) = edit.bpm.flatten().filter(|b| GRID_BPM.contains(b)) {
+            for &id in ids {
+                self.follow_bpm(&tx, id, (bpm * 100.0).round() / 100.0)?;
+            }
+        }
         tx.commit()?;
         Ok(ids.len() as u64)
+    }
+
+    /// Gives a steady beat grid the track's new BPM, its first downbeat
+    /// staying put. A grid that changes tempo, or a locked one, is left.
+    fn follow_bpm(&self, tx: &rusqlite::Transaction, id: TrackId, bpm: f64) -> Result<()> {
+        let Some(grid) = self.beat_grid(id)? else {
+            return Ok(());
+        };
+        let (Some(was), Some(last)) = (grid.constant_bpm(), grid.beats.last()) else {
+            return Ok(());
+        };
+        if was == bpm || self.analysis_locked(id)? {
+            return Ok(());
+        }
+        let first = grid.beats.iter().find(|b| b.bar_position == 1);
+        let anchor = first.unwrap_or(&grid.beats[0]).time_us;
+        let length = self
+            .track(id)?
+            .and_then(|t| t.info.duration_secs)
+            .map_or(last.time_us, |s| (s * 1e6) as i64);
+        tx.execute(
+            "UPDATE beat_grid SET beats = ?2, stale = 0 WHERE track_id = ?1",
+            params![id, grid.with_bpm(bpm, anchor, length).to_bytes()],
+        )?;
+        tx.execute("UPDATE track SET grid_edited = 1 WHERE id = ?1", [id])?;
+        Ok(())
     }
 }

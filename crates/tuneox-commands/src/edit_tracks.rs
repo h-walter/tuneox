@@ -2,7 +2,7 @@
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
-use tuneox_core::{MusicalKey, TrackId};
+use tuneox_core::{MusicalKey, TrackColor, TrackId};
 use tuneox_library::TrackEdit;
 
 use crate::{Command, Context, Effect, Error, Result};
@@ -45,7 +45,13 @@ pub struct UpdateTracksInput {
     /// Classic (`Am`) or Camelot (`8A`).
     #[serde(default, deserialize_with = "present")]
     pub key: Option<Option<String>>,
-    /// The track's BPM; its beat grid is left as it is.
+    /// 0–5 stars; 0 (or null) for none.
+    #[serde(default, deserialize_with = "present")]
+    pub rating: Option<Option<u8>>,
+    #[serde(default, deserialize_with = "present")]
+    pub color: Option<Option<TrackColor>>,
+    /// The track's BPM. A steady beat grid takes it too, its first downbeat
+    /// staying put; one that changes tempo, or a locked one, is left.
     #[serde(default, deserialize_with = "present")]
     pub bpm: Option<Option<f64>>,
 }
@@ -57,12 +63,18 @@ pub struct UpdateTracksOutput {
 
 impl Command for UpdateTracks {
     const NAME: &'static str = "update_tracks";
-    const DESCRIPTION: &'static str = "Edits tags (title, artist, album, genre, label, remixer, composer, comment, year, track number, key, BPM) of one or more tracks in one go. Leave a field out to keep it, set it to null to clear it. Edited tags survive a rekordbox re-import; key and BPM do once the analysis is locked (set_analysis_lock). The audio files aren't changed.";
+    const DESCRIPTION: &'static str = "Edits tags (title, artist, album, genre, label, remixer, composer, comment, year, track number, rating, colour, key, BPM) of one or more tracks in one go. Leave a field out to keep it, set it to null to clear it. Edited tags survive a rekordbox re-import; key and BPM do once the analysis is locked (set_analysis_lock). The audio files aren't changed.";
     const EFFECT: Effect = Effect::Edit;
     type Input = UpdateTracksInput;
     type Output = UpdateTracksOutput;
 
     fn run(ctx: &mut Context, input: UpdateTracksInput) -> Result<UpdateTracksOutput> {
+        let rating = input.rating.map(Option::unwrap_or_default);
+        if let Some(stars) = rating.filter(|r| *r > 5) {
+            return Err(Error::InvalidInput(format!(
+                "rating must be 0–5, not {stars}"
+            )));
+        }
         let edit = TrackEdit {
             title: input.title,
             artist: input.artist,
@@ -88,7 +100,8 @@ impl Command for UpdateTracks {
                 None => None,
             },
             bpm: input.bpm,
-            ..TrackEdit::default()
+            rating,
+            color: input.color,
         };
         let updated = ctx.library.update_tracks(&input.ids, &edit)?;
         Ok(UpdateTracksOutput { updated })
@@ -136,6 +149,31 @@ mod tests {
             assert_eq!(t["title"].as_str().unwrap().len(), 1, "left out: kept");
         }
 
+        // Stars and colour, set and cleared.
+        let one = |ctx: &mut Context| {
+            run_json(ctx, "get_track", json!({ "id": ids[0] })).unwrap()["track"].clone()
+        };
+        let set = json!({ "ids": ids, "rating": 4, "color": "aqua" });
+        run_json(&mut ctx, "update_tracks", set).unwrap();
+        assert_eq!(
+            (&one(&mut ctx)["rating"], &one(&mut ctx)["color"]),
+            (&json!(4), &json!("aqua"))
+        );
+        let clear = json!({ "ids": ids, "rating": null, "color": null });
+        run_json(&mut ctx, "update_tracks", clear).unwrap();
+        assert_eq!(
+            (&one(&mut ctx)["rating"], &one(&mut ctx)["color"]),
+            (&json!(0), &json!(null))
+        );
+        assert!(
+            run_json(
+                &mut ctx,
+                "update_tracks",
+                json!({ "ids": ids, "rating": 6 })
+            )
+            .is_err()
+        );
+
         // One bad ID: nothing changes.
         let bad = run_json(
             &mut ctx,
@@ -145,5 +183,58 @@ mod tests {
         assert!(bad.is_err());
         let t = &run_json(&mut ctx, "get_track", json!({ "id": ids[0] })).unwrap()["track"];
         assert_eq!(t["genre"], "Techno");
+    }
+
+    #[test]
+    fn a_steady_grid_follows_the_bpm_and_undo_puts_both_back() {
+        let mut library = Library::open_in_memory().unwrap();
+        let import = library.import("test", "lib").unwrap();
+        let info = TrackInfo {
+            path: "/m/a.mp3".into(),
+            title: "a".into(),
+            bpm: Some(150.0),
+            duration_secs: Some(20.0),
+            ..Default::default()
+        };
+        let id = import.upsert_track("a", &info, None).unwrap().id;
+        let grid = tuneox_core::BeatGrid::steady(150.0, 500_000, 1, 20_000_000);
+        import.set_beat_grid(id, &grid).unwrap();
+        import.commit().unwrap();
+        let mut ctx = Context::new(library, None);
+        let downbeat = |ctx: &Context| {
+            let g = ctx.library.beat_grid(id).unwrap().unwrap();
+            let at = g
+                .beats
+                .iter()
+                .find(|b| b.bar_position == 1)
+                .unwrap()
+                .time_us;
+            (g.constant_bpm().unwrap(), at)
+        };
+        let before = downbeat(&ctx);
+        run_json(
+            &mut ctx,
+            "update_tracks",
+            json!({ "ids": [id], "bpm": 135.0 }),
+        )
+        .unwrap();
+        assert_eq!(downbeat(&ctx), (135.0, before.1));
+        run_json(&mut ctx, "undo", json!({})).unwrap();
+        assert_eq!(downbeat(&ctx), before);
+
+        // A locked grid stays.
+        run_json(
+            &mut ctx,
+            "set_analysis_lock",
+            json!({ "ids": [id], "locked": true }),
+        )
+        .unwrap();
+        run_json(
+            &mut ctx,
+            "update_tracks",
+            json!({ "ids": [id], "bpm": 135.0 }),
+        )
+        .unwrap();
+        assert_eq!(downbeat(&ctx), before);
     }
 }

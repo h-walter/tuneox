@@ -145,6 +145,9 @@ export interface ExportReport {
   playlists: number;
   audio_copied: number;
   bytes_copied: number;
+  /** Audio still to copy, and the stick's free space before it. */
+  bytes_to_copy: number;
+  free_bytes: number | null;
   analysed: number;
   missing: string[];
   backup: string | null;
@@ -513,9 +516,11 @@ export const api = {
     replaceExisting: boolean,
     newerPlayers: boolean,
     allTracks = false,
+    dryRun = false,
   ) =>
     run<ExportReport>("export_usb", {
       path,
+      ...(dryRun ? { dry_run: true } : {}),
       ...(playlistIds ? { playlist_ids: playlistIds } : {}),
       all_tracks: allTracks,
       replace_existing: replaceExisting,

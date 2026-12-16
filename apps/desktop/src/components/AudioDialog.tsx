@@ -6,7 +6,15 @@ import { useCallback, useEffect, useState } from "react";
 import { api, run, type AudioDevices, type OutputChoice, type OutputRouting } from "../api";
 import { commands, type DvsCalibration, type DvsEnableInput, type DvsMode, type Timecode } from "../decks/commands";
 
-const TIMECODES: Timecode[] = ["serato_2a", "serato_2b", "serato_cd", "traktor_a", "traktor_b", "pioneer_a", "pioneer_b"];
+const TIMECODES: [Timecode, string][] = [
+  ["serato_2a", "Serato vinyl, side A"],
+  ["serato_2b", "Serato vinyl, side B"],
+  ["serato_cd", "Serato CD"],
+  ["traktor_a", "Traktor vinyl, side A"],
+  ["traktor_b", "Traktor vinyl, side B"],
+  ["pioneer_a", "rekordbox vinyl, side A"],
+  ["pioneer_b", "rekordbox vinyl, side B"],
+];
 const BUFFERS = [64, 128, 256, 512, 1024, 2048];
 const DEFAULT_ROUTING: OutputRouting = { mode: "internal", master: 1, phones: null, split_cue: false, booth: null };
 /** Output pairs a device with `outputs` outputs has: 1–2, 3–4, … */
@@ -152,10 +160,10 @@ function Routing({
           onChange={(e) => set({ mode: e.target.value as OutputRouting["mode"] })}
         >
           <option value="internal">Internal (TuneOx mixes)</option>
-          <option value="external">External mixer (deck 1 and 2 on their own outputs)</option>
+          <option value="external">External mixer (decks A and B on their own outputs)</option>
         </select>
       </label>
-      {pair(external ? "Deck 1 (deck 2 on the next pair)" : "Master", routing.master, (v) => set({ master: v ?? 1 }))}
+      {pair(external ? "Deck A (deck B on the next pair)" : "Master", routing.master, (v) => set({ master: v ?? 1 }))}
       {!external && (
         <>
           {pair("Headphones", routing.phones, (phones) => set({ phones }), "None")}
@@ -206,7 +214,7 @@ function Dvs() {
           <option value="">System default</option>
           {inputs.map((d) => (
             <option key={d.name} value={d.name}>
-              {d.name} ({d.inputs} inputs)
+              {d.name} ({d.inputs} {d.inputs === 1 ? "input" : "inputs"})
             </option>
           ))}
         </select>
@@ -218,16 +226,16 @@ function Dvs() {
         const r = state?.reading;
         return (
           <div className="dialog-field" key={deck}>
-            <span>Deck {deck}</span>
-            <select value={mode} title="INT: the deck plays by itself. REL: speed from the record. ABS: speed and position." onChange={(e) => set({ deck, mode: e.target.value as DvsMode })}>
-              <option value="internal">INT</option>
-              <option value="relative">REL</option>
-              <option value="absolute">ABS</option>
+            <span>Deck {"ABCD"[deck - 1]}</span>
+            <select value={mode} title="Internal: the deck plays by itself. Relative: the record sets speed and direction. Absolute: the needle's position too." onChange={(e) => set({ deck, mode: e.target.value as DvsMode })}>
+              <option value="internal">Internal</option>
+              <option value="relative">Relative</option>
+              <option value="absolute">Absolute</option>
             </select>
             <select value={config?.timecode ?? "serato_2a"} title="Timecode" onChange={(e) => set({ deck, mode, timecode: e.target.value as Timecode })}>
-              {TIMECODES.map((t) => (
+              {TIMECODES.map(([t, name]) => (
                 <option key={t} value={t}>
-                  {t.replace("_", " ")}
+                  {name}
                 </option>
               ))}
             </select>
@@ -263,7 +271,22 @@ interface MidiDevices {
   } | null;
 }
 
-const LEARNABLE = ["PlayPause", "Cue", "Sync", "HeadphoneCue", "LoopIn", "LoopOut", "ReloopExit", "ChannelFader", "TempoSlider", "EQHigh", "EQMid", "EQLow", "CrossFader", "MasterLevel"];
+const LEARNABLE = [
+  ["PlayPause", "Play / pause"],
+  ["Cue", "Cue"],
+  ["Sync", "Beat sync"],
+  ["HeadphoneCue", "Headphone cue"],
+  ["LoopIn", "Loop in"],
+  ["LoopOut", "Loop out"],
+  ["ReloopExit", "Reloop / exit"],
+  ["ChannelFader", "Channel fader"],
+  ["TempoSlider", "Tempo slider"],
+  ["EQHigh", "EQ high"],
+  ["EQMid", "EQ mid"],
+  ["EQLow", "EQ low"],
+  ["CrossFader", "Crossfader"],
+  ["MasterLevel", "Master level"],
+];
 
 /** MIDI controllers: which rekordbox mapping to use, and MIDI Learn. */
 function Midi() {
@@ -302,13 +325,15 @@ function Midi() {
       <div className="dialog-field">
         <span>MIDI Learn</span>
         <select value={learn.function} onChange={(e) => setLearn({ ...learn, function: e.target.value })}>
-          {LEARNABLE.map((f) => (
-            <option key={f}>{f}</option>
+          {LEARNABLE.map(([f, name]) => (
+            <option key={f} value={f}>
+              {name}
+            </option>
           ))}
         </select>
         <select value={learn.deck} onChange={(e) => setLearn({ ...learn, deck: Number(e.target.value) })}>
-          <option value={1}>Deck 1</option>
-          <option value={2}>Deck 2</option>
+          <option value={1}>Deck A</option>
+          <option value={2}>Deck B</option>
         </select>
         <button
           title="Learn: move a control on the controller next"

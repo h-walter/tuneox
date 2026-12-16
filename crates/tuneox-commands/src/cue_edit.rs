@@ -333,6 +333,8 @@ pub struct CopiedCues {
     pub track_id: TrackId,
     /// Its cues before (for undo, with set_cues).
     pub previous: Vec<Cue>,
+    /// Cues left out because they're past the end of this track.
+    pub past_end: usize,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -345,7 +347,7 @@ pub struct CopyCues;
 
 impl Command for CopyCues {
     const NAME: &'static str = "copy_cues";
-    const DESCRIPTION: &'static str = "Copies a track's hot cues, memory cues and loops onto other tracks (another copy or a re-release of the song), at the same times, replacing their cues or merged with them. Each target's `previous` undoes it with set_cues.";
+    const DESCRIPTION: &'static str = "Copies a track's hot cues, memory cues and loops onto other tracks (another copy or a re-release of the song), at the same times, replacing their cues or merged with them. Cues past the end of a shorter track are left out (past_end says how many). Each target's `previous` undoes it with set_cues.";
     const EFFECT: Effect = Effect::Edit;
     type Input = CopyCuesInput;
     type Output = CopyCuesOutput;
@@ -366,7 +368,21 @@ impl Command for CopyCues {
             } else {
                 vec![]
             };
+            let length_us = ctx
+                .library
+                .track(to)?
+                .and_then(|t| t.info.duration_secs)
+                .map_or(i64::MAX, |s| (s * 1e6) as i64);
+            let mut past_end = 0;
             for c in &source {
+                // A loop may end on the last sample; tags round the length.
+                if c.start_us >= length_us
+                    || c.end_us
+                        .is_some_and(|e| e > length_us.saturating_add(100_000))
+                {
+                    past_end += 1;
+                    continue;
+                }
                 let taken = match c.hot_cue {
                     Some(slot) => cues.iter().any(|m| m.hot_cue == Some(slot)),
                     None => cues.iter().any(|m| {
@@ -381,6 +397,7 @@ impl Command for CopyCues {
             out.tracks.push(CopiedCues {
                 track_id: to,
                 previous,
+                past_end,
             });
             out.decks.extend(decks);
         }
@@ -496,5 +513,19 @@ mod convert_tests {
         )
         .unwrap();
         assert_eq!(keys(&ctx), [(Some(0), 9), (Some(1), 8)]);
+
+        // A shorter track takes only the cues that fit.
+        let import = ctx.library.import("test", "local").unwrap();
+        let info = tuneox_core::TrackInfo {
+            path: "/m/short.mp3".into(),
+            title: "short".into(),
+            duration_secs: Some(0.0015),
+            ..Default::default()
+        };
+        let short = import.upsert_track("short", &info, None).unwrap().id;
+        import.commit().unwrap();
+        let out = run_json(&mut ctx, "copy_cues", json!({ "from": a, "to": [short] })).unwrap();
+        assert_eq!(out["tracks"][0]["past_end"], 1);
+        assert_eq!(ctx.library.cues(short).unwrap().len(), 1);
     }
 }

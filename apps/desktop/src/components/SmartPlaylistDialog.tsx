@@ -3,6 +3,7 @@
 // per genre, key and so on. Smart ones keep up as the collection changes.
 
 import { useEffect, useState } from "react";
+import { PLAYLIST_COLORS } from "../model";
 import { api, type GroupField, type MyTag, type SmartField, type SmartOp, type SmartRule, type SmartRules } from "../api";
 
 const FIELDS: [SmartField, string][] = [
@@ -65,7 +66,6 @@ export const GROUP_FIELDS: [GroupField, string][] = [
   ["bpm", "BPM"],
   ["year", "Year"],
 ];
-const COLOURS = ["pink", "red", "orange", "yellow", "green", "aqua", "blue", "purple"];
 const FORMATS = ["mp3", "m4a", "flac", "wav", "aiff"];
 
 /** What's wrong with a rule as filled in, if anything. */
@@ -154,17 +154,42 @@ export function SmartPlaylistDialog({
         ))}
       </select>
     );
-    if (r.field === "color") return choose(COLOURS.map((c) => [c, c]));
+    if (r.field === "color")
+      return (
+        <>
+          {choose(PLAYLIST_COLORS.map((c) => [c.name, c.name[0].toUpperCase() + c.name.slice(1)]))}
+          {value && <span className="color-swatch" style={{ background: PLAYLIST_COLORS.find((c) => c.name === value)?.hex }} aria-hidden />}
+        </>
+      );
     if (r.field === "format") return choose(FORMATS.map((f) => [f, f.toUpperCase()]));
     if (r.field === "my_tag")
-      return choose(myTags.filter((t) => t.parent_id != null).map((t) => [String(t.id), t.name]));
+      return (
+        <select value={value} onChange={(e) => set(e.target.value)}>
+          <option value="">…</option>
+          {myTags
+            .filter((column) => column.parent_id == null)
+            .map((column) => (
+              <optgroup key={column.id} label={column.name}>
+                {myTags
+                  .filter((t) => t.parent_id === column.id)
+                  .map((t) => (
+                    <option key={t.id} value={String(t.id)}>
+                      {t.name}
+                    </option>
+                  ))}
+              </optgroup>
+            ))}
+        </select>
+      );
     const numeric = NUMBER.includes(r.field) || r.op === "in_last_days";
     return (
       <input
         type={numeric ? "number" : r.field === "added" ? "date" : "text"}
         value={value}
-        placeholder={r.field === "key" ? "8A or Am" : ""}
-        onChange={(e) => set(e.target.value)}
+        min={numeric ? 0 : undefined}
+        max={r.field === "rating" ? 5 : undefined}
+        placeholder={r.field === "key" ? "8A or Am" : r.field === "rating" ? "0–5" : ""}
+        onChange={(e) => set(r.field === "rating" && Number(e.target.value) > 5 ? "5" : e.target.value)}
       />
     );
   };
@@ -193,7 +218,7 @@ export function SmartPlaylistDialog({
           <label className="dialog-field">
             <span>Make</span>
             <select value={group} onChange={(e) => setGroup(e.target.value as GroupField | "")}>
-              <option value="">one playlist, from rules</option>
+              <option value="">one playlist that follows your rules</option>
               {GROUP_FIELDS.map(([f, label]) => (
                 <option key={f} value={f}>
                   a playlist for each {f === "bpm" ? "BPM range" : label.toLowerCase()}
@@ -263,7 +288,7 @@ export function SmartPlaylistDialog({
                 value={rules.limit ?? ""}
                 onChange={(e) => setRules({ ...rules, limit: e.target.value ? Number(e.target.value) : undefined })}
               />
-              <span className="muted">newest first</span>
+              <span className="muted nowrap">newest first</span>
             </label>
           </>
         )}

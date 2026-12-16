@@ -2,7 +2,8 @@
 // show as "Mixed", and only fields the user touches are saved.
 
 import { useState } from "react";
-import type { TrackRow } from "../model";
+import { PLAYLIST_COLORS, type TrackRow } from "../model";
+import type { TrackColor } from "../api";
 
 const FIELDS = [
   ["title", "Title"],
@@ -23,7 +24,11 @@ type Field = (typeof FIELDS)[number][0];
 const NUMERIC: ReadonlySet<Field> = new Set(["year", "track_number"]);
 
 /** What to change: a value, or null to clear the field; and the analysis lock. */
-export type TrackChanges = Partial<Record<Field, string | number | null>> & { analysis_locked?: boolean };
+export type TrackChanges = Partial<Record<Field, string | number | null>> & {
+  rating?: number;
+  color?: TrackColor | null;
+  analysis_locked?: boolean;
+};
 
 export function EditTracks({
   tracks,
@@ -46,6 +51,12 @@ export function EditTracks({
   const [problem, setProblem] = useState<string | null>(null);
   const allLocked = tracks.every((t) => t.analysis_locked);
   const [locked, setLocked] = useState(allLocked);
+  // Rating and colour are picked, not typed: undefined while untouched.
+  const [rating, setRating] = useState<number>();
+  const [color, setColor] = useState<TrackColor | null>();
+  const same = <T,>(of: (t: TrackRow) => T) => (tracks.every((t) => of(t) === of(tracks[0])) ? of(tracks[0]) : undefined);
+  const shownRating = rating ?? same((t) => t.rating);
+  const shownColor = color !== undefined ? color : same((t) => t.color);
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -67,6 +78,8 @@ export function EditTracks({
         changes[field] = text || null;
       }
     }
+    if (rating !== undefined) changes.rating = rating;
+    if (color !== undefined) changes.color = color;
     if (locked !== allLocked) changes.analysis_locked = locked;
     onSave(changes);
   };
@@ -97,6 +110,32 @@ export function EditTracks({
               />
             </label>
           ))}
+          <label>
+            <span>Rating</span>
+            <select value={shownRating ?? ""} onChange={(e) => setRating(Number(e.target.value))}>
+              {shownRating === undefined && <option value="">Mixed</option>}
+              {[0, 1, 2, 3, 4, 5].map((n) => (
+                <option key={n} value={n}>
+                  {n ? "★".repeat(n) : "None"}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <span>Colour</span>
+            <span className="edit-colour">
+              <select value={shownColor === undefined ? "" : (shownColor ?? "none")} onChange={(e) => setColor(e.target.value === "none" ? null : (e.target.value as TrackColor))}>
+                {shownColor === undefined && <option value="">Mixed</option>}
+                <option value="none">None</option>
+                {PLAYLIST_COLORS.map((c) => (
+                  <option key={c.name} value={c.name}>
+                    {c.name[0].toUpperCase() + c.name.slice(1)}
+                  </option>
+                ))}
+              </select>
+              {shownColor && <span className="color-swatch" style={{ background: PLAYLIST_COLORS.find((c) => c.name === shownColor)?.hex }} aria-hidden />}
+            </span>
+          </label>
         </div>
         <label className="edit-lock">
           <input type="checkbox" checked={locked} onChange={(e) => setLocked(e.target.checked)} /> Lock analysis: keep
@@ -107,7 +146,7 @@ export function EditTracks({
           <button type="button" onClick={onCancel}>
             Cancel
           </button>
-          <button type="submit" className="primary" disabled={touched.size === 0 && locked === allLocked}>
+          <button type="submit" className="primary" disabled={touched.size === 0 && locked === allLocked && rating === undefined && color === undefined}>
             Save
           </button>
         </div>

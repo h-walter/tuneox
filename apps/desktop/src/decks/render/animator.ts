@@ -164,7 +164,7 @@ class Animator {
         ? null
         : resolved.loading
           ? "Loading waveform…"
-          : "No waveform: the track hasn't been analysed by rekordbox";
+          : "No waveform yet: right-click the track and choose Analyze";
     // The track under a slip move runs at the deck's tempo while it plays
     // (and through a slip pause).
     const slipMoving = state.playing || (state.loop == null && !state.reverse && !state.scrubbing);

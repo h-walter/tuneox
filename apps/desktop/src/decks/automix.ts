@@ -2,7 +2,7 @@
 
 import { run } from "../api";
 import { store } from "./store";
-import { toast } from "./toast";
+import { toastError } from "./toast";
 
 export interface AutomixState {
   on: boolean;
@@ -39,7 +39,7 @@ function set(next: AutomixState) {
   for (const listener of listeners) listener();
 }
 
-const call = (name: string, input: object = {}) => run<AutomixState>(name, input).then(set, toast);
+const call = (name: string, input: object = {}) => run<AutomixState>(name, input).then(set, toastError);
 
 export const automixStore = {
   get: () => state,
@@ -71,7 +71,7 @@ export const automixStore = {
     const fromDeck = from === a ? 1 : 2;
     const out = from.memory_cues.map((c) => c.start_us).find((us) => us > from.position_us);
     if (out == null || to.track_id == null) {
-      toast(new Error("For MIX POINT LINK, cue the next track where it should come in, and put a memory cue at the mix-out point on the other deck"));
+      toastError(new Error("For MIX POINT LINK, cue the next track where it should come in, and put a memory cue at the mix-out point on the other deck"));
       return Promise.resolve();
     }
     return call("player_mix_point_link", { from_deck: fromDeck, out_us: out, to_deck: 3 - fromDeck, in_us: to.position_us, sync: state.sync });

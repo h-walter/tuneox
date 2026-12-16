@@ -6,7 +6,7 @@
 import { positionAt } from "./clock";
 import { commands } from "./commands";
 import { store } from "./store";
-import { toast } from "./toast";
+import { toastError } from "./toast";
 import { idlePreview, type PreviewState } from "./types";
 
 type Listener = () => void;
@@ -14,6 +14,8 @@ type Listener = () => void;
 /** What a table row needs to re-render: which track previews, and whether it plays. */
 export interface PreviewView {
   trackId: number | null;
+  /** The file previewing, when it isn't a library track (the Explorer). */
+  file: string | null;
   playing: boolean;
 }
 
@@ -21,7 +23,8 @@ class PreviewStore {
   private auth: PreviewState = idlePreview();
   private optimistic: PreviewState | null = null;
   private guessId = 0;
-  private viewValue: PreviewView = { trackId: null, playing: false };
+  private viewValue: PreviewView = { trackId: null, file: null, playing: false };
+  private filePath: string | null = null;
   private listeners = new Set<Listener>();
 
   get state(): PreviewState {
@@ -56,10 +59,18 @@ class PreviewStore {
     this.changed();
   }
 
+  /** The file `preview_file` was asked for: its states name no track. */
+  setFile(path: string): void {
+    this.filePath = path;
+    this.changed();
+  }
+
   private changed(): void {
     const s = this.state;
-    if (s.track_id !== this.viewValue.trackId || s.playing !== this.viewValue.playing) {
-      this.viewValue = { trackId: s.track_id, playing: s.playing };
+    const file = s.track_id === null ? this.filePath : null;
+    const v = this.viewValue;
+    if (s.track_id !== v.trackId || s.playing !== v.playing || file !== v.file) {
+      this.viewValue = { trackId: s.track_id, file, playing: s.playing };
     }
     for (const listener of this.listeners) listener();
   }
@@ -96,7 +107,20 @@ export function previewPlay(trackId: number, positionUs: number, durationUs: num
   commands
     .previewPlay(trackId, position)
     .then((state) => preview.apply(state))
-    .catch(toast)
+    .catch(toastError)
+    .finally(() => preview.forget(id));
+}
+
+/** The Explorer's play/stop button: previews a file without adding it. */
+export function previewFileToggle(path: string): void {
+  const { file, playing } = preview.view;
+  if (playing && file === path) return previewStop();
+  const id = preview.guess({ ...preview.state, track_id: null, playing: true, error: null, position_us: 0, at_ms: engineNow(), rate: 1 });
+  preview.setFile(path);
+  commands
+    .previewFile(path)
+    .then((state) => preview.apply(state))
+    .catch(toastError)
     .finally(() => preview.forget(id));
 }
 
@@ -105,7 +129,7 @@ export function previewStop(): void {
   commands
     .previewStop()
     .then((state) => preview.apply(state))
-    .catch(toast)
+    .catch(toastError)
     .finally(() => preview.forget(id));
 }
 

@@ -9,7 +9,7 @@ import { meterFill } from "../../decks/meter";
 import { commands, type BeatFxInput, type LinkStatus, type Recording } from "../../decks/commands";
 import { api, run } from "../../api";
 import { askName, ContextMenu } from "./Overlays";
-import { toast } from "../../decks/toast";
+import { toast, toastError } from "../../decks/toast";
 import { useLevels, useMixer, useTrackData, useDeck } from "../../decks/hooks";
 import type { BeatFx, ColorFx, DeckId, FxChannel } from "../../decks/types";
 import { DeckButton, Fader, Knob } from "./controls";
@@ -43,7 +43,7 @@ export function ChannelStrip({ deck }: { deck: DeckId }) {
         max={GAIN_DB}
         bipolar
         size={34}
-        title="A-GAIN: drag to trim, double-click for the track's own gain"
+        title={`A-GAIN ${channel.auto_gain_db >= 0 ? "+" : "−"}${Math.abs(channel.auto_gain_db).toFixed(1)} dB · double-click for the track's own gain`}
         onChange={(db) => mixerSet({ deck, auto_gain_db: Math.round(db * 10) / 10 })}
         onReset={() => mixerSet({ deck, auto_gain_db: Math.round(trackGain * 10) / 10 })}
       />
@@ -69,7 +69,7 @@ export function Crossfader() {
         min={-1}
         max={1}
         inverted
-        title="Crossfader: double-click to centre"
+        title={`Crossfader ${mixer.crossfader === 0 ? "centred" : `${Math.round(Math.abs(mixer.crossfader) * 100)} % towards ${mixer.crossfader < 0 ? "A" : "B"}`} · double-click to centre`}
         onChange={(v) => mixerSet({ crossfader: Math.abs(v) < 0.03 ? 0 : Math.round(v * 1000) / 1000 })}
         onReset={() => mixerSet({ crossfader: 0 })}
       >
@@ -198,7 +198,7 @@ const BEAT_FX: Record<BeatFx, string> = {
 const FX_BEATS = [1 / 16, 1 / 8, 1 / 4, 1 / 2, 3 / 4, 1, 2, 4, 8, 16];
 const beatLabel = (b: number) => (b >= 1 ? String(b) : b === 0.75 ? "3/4" : `1/${Math.round(1 / b)}`);
 
-const fxSet = (input: BeatFxInput) => commands.fxSet(input).then(applyEngineMixer, toast);
+const fxSet = (input: BeatFxInput) => commands.fxSet(input).then(applyEngineMixer, toastError);
 
 /** Beat FX: effect, time in beats, channel, level and ON, as a DJM's Beat FX section. */
 function BeatFxPanel() {
@@ -245,20 +245,20 @@ function BeatFxPanel() {
         className="fx-on"
         active={fx.on}
         title="Beat FX on/off"
-        onClick={() => commands.fxEnable(!fx.on).then(applyEngineMixer, toast)}
+        onClick={() => commands.fxEnable(!fx.on).then(applyEngineMixer, toastError)}
       >
         ON
       </DeckButton>
       {([1, 2] as DeckId[]).map((deck) => (
         <span key={deck} className="release-fx" title="Release FX: vinyl brake, backspin, echo out">
           {deck}
-          <DeckButton title={`Vinyl brake deck ${deck}`} onClick={() => commands.fxRelease(deck, "vinyl_brake").catch(toast)}>
+          <DeckButton title={`Vinyl brake deck ${deck}`} onClick={() => commands.fxRelease(deck, "vinyl_brake").catch(toastError)}>
             BRK
           </DeckButton>
-          <DeckButton title={`Backspin deck ${deck}`} onClick={() => commands.fxRelease(deck, "backspin").catch(toast)}>
+          <DeckButton title={`Backspin deck ${deck}`} onClick={() => commands.fxRelease(deck, "backspin").catch(toastError)}>
             SPIN
           </DeckButton>
-          <DeckButton title={`Echo out deck ${deck}`} onClick={() => commands.fxRelease(deck, "echo_out").catch(toast)}>
+          <DeckButton title={`Echo out deck ${deck}`} onClick={() => commands.fxRelease(deck, "echo_out").catch(toastError)}>
             ECHO
           </DeckButton>
         </span>
@@ -279,9 +279,9 @@ async function saveStemCue(trackId: number | null, levels: number[]) {
   });
   if (pad == null) return;
   const slot = /^[a-p]$/i.test(pad) ? pad.toUpperCase().charCodeAt(0) - 65 : -1;
-  if (slot < 0) return toast(new Error("A hot cue is a letter from A to P"));
+  if (slot < 0) return toastError(new Error("A hot cue is a letter from A to P"));
   const [vocals, drums, bass, other] = levels;
-  run("set_stem_cue", { track_id: trackId, slot, vocals, drums, bass, other }).catch(toast);
+  run("set_stem_cue", { track_id: trackId, slot, vocals, drums, bass, other }).catch(toastError);
 }
 
 /** Stem mutes for one deck: click a stem to mute or bring it back. */
@@ -296,7 +296,7 @@ function StemButtons({ deck }: { deck: DeckId }) {
           active={levels[i] > 0}
           disabled={state.track_id == null}
           title={`${levels[i] > 0 ? "Mute" : "Bring back"} the ${name} on deck ${deck}`}
-          onClick={() => run("deck_stem_set", { deck, [name]: levels[i] > 0 ? 0 : 1 }).catch(toast)}
+          onClick={() => run("deck_stem_set", { deck, [name]: levels[i] > 0 ? 0 : 1 }).catch(toastError)}
         >
           {name.slice(0, 3).toUpperCase()}
         </DeckButton>
@@ -340,7 +340,7 @@ function RecordButton() {
     if (!going) warned.current = false;
     else if (low && !warned.current) {
       warned.current = true;
-      toast(`Disk almost full: about ${Math.max(0, Math.floor(minutesLeft!))} min of recording left`);
+      toastError(`Disk almost full: about ${Math.max(0, Math.floor(minutesLeft!))} min of recording left`);
     }
   }, [going, low, minutesLeft]);
   useEffect(() => {
@@ -354,17 +354,19 @@ function RecordButton() {
         const done = await commands.recordStop();
         setRecording(null);
         setLast(done);
-        if (done.error) toast(`Recording stopped early: ${done.error}`);
+        if (done.error) toastError(`Recording stopped early: ${done.error}`);
         // Auto split / normalize / import, as the recording options say.
         api.processRecording(done.path).then((r) => {
           if (r.files.length) toast(`Recording: wrote ${r.files.length} file${r.files.length > 1 ? "s" : ""} beside it`);
-          if (r.track_ids.length) toast(`Recording: added ${r.track_ids.length} to the collection`);
-        }, toast);
+          if (!r.track_ids.length) return;
+          toast(`Recording: added ${r.track_ids.length} to the collection`);
+          window.dispatchEvent(new CustomEvent("tuneox-recorded", { detail: r.track_ids })); // App lists and analyses them
+        }, toastError);
       } else {
         setRecording(await commands.recordStart());
       }
     } catch (e) {
-      toast(e);
+      toastError(e);
     }
   };
   return (
@@ -373,7 +375,7 @@ function RecordButton() {
         e.preventDefault();
         run<{ settings: Record<string, unknown> }>("get_settings").then(
           (r) => setOptions({ x: e.clientX, y: e.clientY, settings: r.settings }),
-          toast,
+          toastError,
         );
       }}
     >
@@ -384,7 +386,7 @@ function RecordButton() {
         onClose={() => setOptions(null)}
         items={RECORDING_OPTIONS.map(([key, label]) => ({
           label: `${options.settings[key] === true ? "✓ " : "   "}${label}`,
-          onSelect: () => run("set_settings", { settings: { [key]: options.settings[key] !== true } }).catch(toast),
+          onSelect: () => run("set_settings", { settings: { [key]: options.settings[key] !== true } }).catch(toastError),
         }))}
       />
     )}
@@ -418,7 +420,7 @@ function LinkButton() {
     const timer = setInterval(() => commands.linkStatus().then(setLink, () => {}), 1000);
     return () => clearInterval(timer);
   }, [on]);
-  const toggle = () => commands.linkEnable(!on).then(setLink, toast);
+  const toggle = () => commands.linkEnable(!on).then(setLink, toastError);
   return (
     <DeckButton
       className="link-btn"
@@ -452,7 +454,7 @@ export function MixerExtras() {
           value={mixer.master_volume}
           min={0}
           max={1}
-          title="Master volume"
+          title={`Master volume ${Math.round(mixer.master_volume * 100)} %`}
           onChange={(v) => mixerSet({ master_volume: Math.round(v * 1000) / 1000 })}
         />
         <div className="master-meters">
@@ -474,7 +476,7 @@ export function MixerExtras() {
             value={mixer.cue_mix}
             min={0}
             max={1}
-            title="Headphones: cue … master"
+            title={`Headphone mix: ${Math.round((1 - mixer.cue_mix) * 100)} % cue, ${Math.round(mixer.cue_mix * 100)} % master`}
             onChange={(v) => mixerSet({ cue_mix: Math.round(v * 100) / 100 })}
             onReset={() => mixerSet({ cue_mix: 0.5 })}
           />

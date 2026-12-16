@@ -73,6 +73,9 @@ impl Contexts {
             }
         }
         let background = BACKGROUND.contains(&name);
+        // The Export window's size check: quick, and it writes nothing.
+        let dry_run = input.get("dry_run").and_then(Value::as_bool) == Some(true);
+        let writes = background && !dry_run;
         let ctx = if background || OFF_LIBRARY.contains(&name) {
             &self.background
         } else if self.player_commands.contains(name) {
@@ -90,9 +93,9 @@ impl Contexts {
         // it's written, naming TuneOx as the app using it.
         let _hold = stick
             .as_ref()
-            .filter(|_| background)
+            .filter(|_| writes)
             .and_then(|p| std::fs::File::open(p).ok());
-        if background {
+        if writes {
             let command = name.to_string();
             let path = stick.clone();
             let mut report = progress;
@@ -110,7 +113,7 @@ impl Contexts {
             .lock()
             .map_err(|_| "the library is unavailable after an earlier crash".to_string())
             .and_then(|mut ctx| ctx.run(name, input, progress));
-        if background {
+        if writes {
             busy(Value::Null);
         }
         out
@@ -250,6 +253,32 @@ fn busy(state: Value) {
     }
 }
 
+/// The window's size in points, kept for the next launch. Not while it's
+/// full screen or zoomed: that isn't a size someone chose.
+static WINDOW_SIZE: Mutex<Option<(f64, f64)>> = Mutex::new(None);
+
+/// Where the window's size is kept: beside the library.
+fn window_file(app: &AppHandle) -> Option<std::path::PathBuf> {
+    let contexts = app.state::<Core>().0.as_ref().ok()?.path.clone();
+    Some(contexts.with_file_name("window.json"))
+}
+
+/// Gives the window the size it had last time, cut to fit the screen.
+fn restore_window_size(app: &AppHandle) {
+    let saved = window_file(app)
+        .and_then(|f| std::fs::read(f).ok())
+        .and_then(|b| serde_json::from_slice::<(f64, f64)>(&b).ok());
+    let (Some((mut width, mut height)), Some(window)) = (saved, app.get_webview_window("main"))
+    else {
+        return;
+    };
+    if let Ok(Some(screen)) = window.current_monitor() {
+        let size = screen.size().to_logical::<f64>(screen.scale_factor());
+        (width, height) = (width.min(size.width), height.min(size.height));
+    }
+    let _ = window.set_size(tauri::LogicalSize::new(width, height));
+}
+
 /// Forwards engine events to the window.
 fn forward_events(app: &AppHandle, engine: &Engine) {
     let app = app.clone();
@@ -279,6 +308,7 @@ pub fn run() {
         .manage(Arc::new(agent::Panel::default()))
         .setup(move |app| {
             let _ = APP.set(app.handle().clone());
+            restore_window_size(app.handle());
             if let Some(engine) = &engine {
                 forward_events(app.handle(), engine);
                 // For testing without sound: TUNEOX_MUTED=1 starts with the
@@ -292,6 +322,17 @@ pub fn run() {
             }
             Ok(())
         })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Resized(size) = event
+                && !window.is_fullscreen().unwrap_or(false)
+                && !window.is_maximized().unwrap_or(false)
+                && let Ok(scale) = window.scale_factor()
+                && let Ok(mut kept) = WINDOW_SIZE.lock()
+            {
+                let size = size.to_logical::<f64>(scale);
+                *kept = Some((size.width, size.height));
+            }
+        })
         .invoke_handler(tauri::generate_handler![run_command, agent::agent])
         .build(tauri::generate_context!())
         .expect("error while building TuneOx")
@@ -302,6 +343,13 @@ pub fn run() {
                 && let Ok(player) = contexts.player.lock()
             {
                 player.flush_saves();
+            }
+            if let RunEvent::Exit = event
+                && let Some(size) = WINDOW_SIZE.lock().ok().and_then(|s| *s)
+                && let Some(file) = window_file(app)
+                && let Ok(json) = serde_json::to_vec(&size)
+            {
+                let _ = std::fs::write(file, json);
             }
             if let RunEvent::Exit = event
                 && let Some(socket) = SERVING.get()

@@ -66,8 +66,12 @@ interface Props {
   filter: { view: string; query: string };
   /** Mouse down on a row: may become a drag of the selected rows (in view order). */
   onRowMouseDown?: (items: Item[], event: MouseEvent) => void;
-  /** Rows accept dropped tracks (reordering the open playlist). */
-  dropRows?: boolean;
+  /** What dropping tracks on a row does: reorder the open playlist, or say why it can't now. */
+  dropRows?: "row" | "row-sorted";
+  /** Shown in place of the rows when there are none. */
+  empty?: string;
+  /** A star was clicked: 0–5. */
+  onRate?: (id: number, rating: number) => void;
   onRowDoubleClick?: (id: number) => void;
   onRowContextMenu?: (id: number, x: number, y: number) => void;
   /** What's wrong with a track: shown as a warning icon with a tooltip. */
@@ -86,6 +90,8 @@ export function TrackTable({
   filter,
   onRowMouseDown,
   dropRows,
+  empty,
+  onRate,
   onRowDoubleClick,
   onRowContextMenu,
   issues,
@@ -388,7 +394,7 @@ export function TrackTable({
         onKeyDown={onKeyDown}
       >
         {items.length === 0 ? (
-          <div className="table-empty">No tracks match.</div>
+          <div className="table-empty">{empty ?? "No tracks match."}</div>
         ) : (
           <div
             style={{ height: virtualizer.getTotalSize(), position: "relative" }}
@@ -405,7 +411,8 @@ export function TrackTable({
                     height: ROW_HEIGHT,
                     transform: `translateY(${virtual.start}px)`,
                   }}
-                  data-track-drop={dropRows ? "row" : undefined}
+                  data-track-drop={dropRows}
+                  data-track-id={row.id}
                   data-position={dropRows ? item.position - 1 : undefined}
                   onMouseDown={(e) => {
                     if (e.button !== 0) return;
@@ -469,7 +476,7 @@ export function TrackTable({
                     }}
                   />
                   {warning(row)}
-                  {columns.map((column) => cell(column, item))}
+                  {columns.map((column) => cell(column, item, onRate))}
                 </div>
               );
             })}
@@ -480,7 +487,7 @@ export function TrackTable({
   );
 }
 
-function cell(column: Column, { row, position }: Item) {
+function cell(column: Column, { row, position }: Item, onRate?: (id: number, rating: number) => void) {
   const align = column.align ? ` align-${column.align}` : "";
   const span = (
     className: string,
@@ -529,7 +536,26 @@ function cell(column: Column, { row, position }: Item) {
     case "duration":
       return span("mono muted", formatDuration(row.duration_secs));
     case "rating":
-      return span("rating", row.rating > 0 ? "★".repeat(row.rating) : "");
+      if (!onRate) return span("rating", "★".repeat(row.rating));
+      return span(
+        "rating",
+        [1, 2, 3, 4, 5].map((n) => (
+          <button
+            key={n}
+            className={n <= row.rating ? "on" : ""}
+            tabIndex={-1}
+            aria-label={`${n} ${n === 1 ? "star" : "stars"}`}
+            onMouseDown={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              onRate(row.id, n === row.rating ? 0 : n); // the same star again takes them off
+            }}
+          >
+            ★
+          </button>
+        )),
+      );
     case "added":
       return span("mono muted", row.date_added);
     case "label":

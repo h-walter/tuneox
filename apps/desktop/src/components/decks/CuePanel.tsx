@@ -43,7 +43,7 @@ function EditButton({ title, onEdit, label = "✎" }: { title: string; onEdit: (
     <button
       type="button"
       tabIndex={-1}
-      className="cue-delete cue-edit-btn"
+      className={`cue-delete ${label === "✎" ? "cue-edit-btn" : "cue-convert"}`}
       title={title}
       aria-label={title}
       onMouseDown={noFocus}
@@ -141,7 +141,16 @@ function InfoPanel({ deck }: { deck: DeckId }) {
           ))}
         </ul>
       ) : (
-        <div className="phrase-none">No phrases: rekordbox's phrase analysis hasn't been run on this track</div>
+        <div className="phrase-none">
+          No phrases yet.{" "}
+          <button
+            className="link-inline"
+            onClick={() => window.dispatchEvent(new CustomEvent("tuneox-analyze", { detail: [state.track_id] }))}
+          >
+            Analyze this track
+          </button>{" "}
+          to find them.
+        </div>
       )}
     </div>
   );

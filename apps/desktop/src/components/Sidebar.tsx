@@ -104,6 +104,9 @@ interface Props {
   devices: Device[];
   /** The open stick's contents, once read. */
   usb: { path: string; library: UsbLibrary } | null;
+  /** The stick whose playlists show, whatever list is open. */
+  openStick: string | null;
+  onToggleStick: (path: string) => void;
   view: View;
   onSelect: (view: View) => void;
   edits: PlaylistEdits;
@@ -113,8 +116,10 @@ interface Props {
   onSmart: (target: { parent: number | null } | { playlist: Playlist }) => void;
   /** Import an .m3u/.m3u8 into a folder (or the top level), or export a playlist to a file. */
   onPlaylistFile: (action: { importInto: number | null } | { export: Playlist; as: "m3u8" | "txt" }) => void;
-  /** Open Export to USB with the whole collection ticked. */
-  onExportAllTracks: () => void;
+  /** Open Export to USB, on a stick if given. */
+  onExport: (path: string | null) => void;
+  /** A folder just made: open the tree to it and select it. */
+  revealed: { id: number } | null;
 }
 
 
@@ -161,6 +166,8 @@ export function Sidebar({
   myTagEdits,
   devices,
   usb,
+  openStick,
+  onToggleStick,
   view,
   onSelect,
   edits,
@@ -168,7 +175,8 @@ export function Sidebar({
   footer,
   onSmart,
   onPlaylistFile,
-  onExportAllTracks,
+  onExport,
+  revealed,
 }: Props) {
   const children = useMemo(() => {
     const map = new Map<number | null, Playlist[]>();
@@ -192,10 +200,16 @@ export function Sidebar({
   });
   useEffect(() => localStorage.setItem("sidebar-source", source), [source]);
   // Something chosen elsewhere (a link, a shortcut) brings its source forward.
+  // By what it shows: a refresh hands over a new object for the same view.
+  // Not at launch, where the saved source counts.
+  const shown = JSON.stringify(view);
+  const lastShown = useRef(shown);
   useEffect(() => {
+    if (shown === lastShown.current) return;
+    lastShown.current = shown;
     const s = sourceOf(view);
     if (s) setSource(s);
-  }, [view]);
+  }, [shown]);
   /** The "+ New" menu or a device's right-click menu. */
   const [collectionMenu, setCollectionMenu] = useState<{ x: number; y: number } | null>(null);
   const [newMenu, setNewMenu] = useState<{ x: number; y: number; parent: number | null } | null>(null);
@@ -255,6 +269,18 @@ export function Sidebar({
     else setPicked((p) => (p.size > 0 && !p.has(String(view.id)) ? new Set() : p));
   }, [view.kind, view.kind === "playlist" ? view.id : null]);
 
+  useEffect(() => {
+    if (!revealed) return;
+    setSource("playlists");
+    const above = new Set<number>();
+    for (let up = byId.get(revealed.id)?.parent_id; up != null; up = byId.get(up)?.parent_id) above.add(up);
+    setCollapsed((c) => new Set([...c].filter((id) => !above.has(id))));
+    setPicked(new Set([String(revealed.id)]));
+    // Once the tree has drawn it.
+    const timer = setTimeout(() => navRef.current?.querySelector(`[data-tree-drop="${revealed.id}"]`)?.scrollIntoView({ block: "nearest" }), 50);
+    return () => clearTimeout(timer);
+  }, [revealed]);
+
   const toggle = (id: number) =>
     setCollapsed((current) => {
       const next = new Set(current);
@@ -301,7 +327,33 @@ export function Sidebar({
 
   // Enter renames, Delete asks to delete, while the tree has focus.
   const onTreeKey = (e: React.KeyboardEvent) => {
-    if (editing !== null || (e.target as HTMLElement).closest("input")) return;
+    if (editing !== null || (e.target as HTMLElement).closest("input, select")) return;
+    const row = (e.target as HTMLElement).closest<HTMLElement>(".tree-item");
+    // Up and down move through the panel's rows; a playlist row is picked too,
+    // for Enter and Delete. Space opens. Left and right close and open a folder.
+    if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      const rows = [...navRef.current!.querySelectorAll<HTMLElement>(".sidebar-panel .tree-item:not(:disabled)")];
+      const at = row ? rows.indexOf(row) : rows.findIndex((r) => r.classList.contains("selected"));
+      const next = rows[Math.max(0, Math.min(rows.length - 1, at + (e.key === "ArrowDown" ? 1 : -1)))];
+      if (!next) return;
+      e.preventDefault();
+      e.stopPropagation(); // not the track list's keys too
+      next.focus();
+      const id = next.dataset.playlistId;
+      if (id && next.dataset.treeDrop) {
+        anchor.current = visible.indexOf(Number(id));
+        setPicked(new Set([id]));
+      }
+      return;
+    }
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      const folder = row?.dataset.treeDrop ? byId.get(Number(row.dataset.treeDrop)) : undefined;
+      if (folder?.kind !== "folder") return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (collapsed.has(folder.id) === (e.key === "ArrowRight")) toggle(folder.id);
+      return;
+    }
     const ids = pickedIds();
     if (ids.length === 0) return;
     if (e.key === "Enter" && ids.length === 1) {
@@ -394,7 +446,8 @@ export function Sidebar({
       onSelect: () => {},
       submenu: [
         ...PLAYLIST_COLORS.map((c) => ({
-          label: `● ${c.name[0].toUpperCase()}${c.name.slice(1)}`,
+          label: `${c.name[0].toUpperCase()}${c.name.slice(1)}`,
+          color: c.hex,
           onSelect: () => edits.setColor(ids, c.id),
         })),
         { label: "None", onSelect: () => edits.setColor(ids, null) },
@@ -410,6 +463,7 @@ export function Sidebar({
     return items;
   };
 
+  const tabRow = view.kind === "playlist" && visible.includes(view.id) ? view.id : visible[0];
   const renderLevel = (parent: number | null, depth: number): React.ReactNode =>
     (children.get(parent) ?? []).map((p) => {
       const isFolder = p.kind === "folder";
@@ -443,10 +497,11 @@ export function Sidebar({
             <button
               className={`tree-item${selected ? " selected" : ""}${isOpen ? " open" : ""}${dragging?.has(p.id) ? " dragging" : ""}`}
               style={{ paddingLeft: 12 + depth * 14 }}
-              tabIndex={-1}
+              // Tab reaches one row of the tree, the open one or the first; arrows do the rest.
+              tabIndex={p.id === tabRow ? 0 : -1}
               data-tree-drop={p.id}
               data-spring={isFolder && !open ? "" : undefined}
-              data-track-drop={p.kind === "playlist" ? "playlist" : undefined}
+              data-track-drop={p.kind === "folder" ? undefined : p.kind}
               data-playlist-id={p.id}
               onMouseDown={(e) => onItemMouseDown(p, e)}
               onClick={(e) => onItemClick(p, e)}
@@ -469,7 +524,9 @@ export function Sidebar({
               >
                 {isFolder ? (open ? "▾" : "▸") : p.kind === "smart" ? "✦" : "♪"}
               </span>
-              <span className="tree-name">{p.name}</span>
+              <span className="tree-name" style={p.color ? { color: PLAYLIST_COLORS[p.color - 1]?.hex } : undefined}>
+                {p.name}
+              </span>
               {!isFolder && <span className="tree-count">{p.track_count}</span>}
               {p.group_by && (
                 <span className="tree-count" title={`Smart folder: a playlist for each ${p.group_by === "bpm" ? "BPM range" : p.group_by}, kept up to date`}>
@@ -605,7 +662,9 @@ export function Sidebar({
           ) : (
             <ul className="tree">
               {devices.map((d) => {
-                const open = view.kind === "device" && view.path === d.path;
+                const open = openStick === d.path;
+                const shown = view.kind === "device" && view.path === d.path;
+                const readable = d.device_library || d.onelibrary;
                 const deviceContextMenu = (e: React.MouseEvent, playlist: UsbPlaylist | null) => {
                   e.preventDefault();
                   e.stopPropagation();
@@ -620,16 +679,30 @@ export function Sidebar({
                       onContextMenu={(e) => deviceContextMenu(e, null)}
                     >
                       <button
-                        className={`tree-item device${open && view.playlist === null ? " selected" : ""}`}
-                        onClick={() => onSelect({ kind: "device", path: d.path, playlist: null })}
-                        title={
-                          d.device_library || d.onelibrary ? `${d.name}: all tracks` : `${d.name}: no rekordbox library to read`
-                        }
-                        disabled={!d.device_library && !d.onelibrary}
+                        className="device-toggle"
+                        aria-label={open ? `Close ${d.name}` : `Show ${d.name}'s playlists`}
+                        aria-expanded={open}
+                        title={open ? "Close" : "Show its playlists, e.g. to drag tracks onto them"}
+                        data-spring={open ? undefined : ""}
+                        disabled={!readable}
+                        onClick={() => onToggleStick(d.path)}
                       >
-                        <span className="tree-icon" aria-hidden>
-                          {open ? "▾" : "▸"}
-                        </span>
+                        {open ? "▾" : "▸"}
+                      </button>
+                      <button
+                        className={`tree-item device${shown && view.playlist === null ? " selected" : ""}`}
+                        data-spring={open ? undefined : ""}
+                        onClick={() =>
+                          // Waited over with tracks: open it, and keep the list they come from.
+                          document.body.matches(".dragging-track, .dragging-tree")
+                            ? onToggleStick(d.path)
+                            : onSelect({ kind: "device", path: d.path, playlist: null })
+                        }
+                        title={
+                          readable ? `${d.name}: all tracks` : `${d.name}: no rekordbox library to read`
+                        }
+                        disabled={!readable}
+                      >
                         <span className="tree-name">{d.name}</span>
                         {open && usb?.path === d.path && (
                           <span className="tree-count">{usb.library.tracks.length.toLocaleString()}</span>
@@ -640,6 +713,7 @@ export function Sidebar({
                         onOpen={(x, y) => setDeviceMenu({ x, y, device: d, playlist: null })}
                       />
                     </div>
+                    {open && usb?.path !== d.path && <p className="sidebar-empty">Reading the stick…</p>}
                     {open && usb?.path === d.path && (
                       <UsbTree
                         library={usb.library}
@@ -684,7 +758,7 @@ export function Sidebar({
           items={[
             groupMenu("Smart playlists by", edits.group),
             devices.length
-              ? { label: "Export to USB…", onSelect: onExportAllTracks }
+              ? { label: "Export to USB…", onSelect: () => onExport(null) }
               : { label: "Export to USB: plug in a stick first", disabled: true, onSelect: () => {} },
           ]}
         />
@@ -707,6 +781,7 @@ export function Sidebar({
           y={deviceMenu.y}
           onClose={() => setDeviceMenu(null)}
           items={[
+            ...(deviceMenu.playlist ? [] : [{ label: "Export to this stick…", onSelect: () => onExport(deviceMenu.device.path) }]),
             ...deviceMenuItems(deviceMenu.device, deviceMenu.playlist, setDeviceAsk, deviceEdits),
             ...(deviceMenu.playlist ? [] : backupMenuItems(deviceMenu.device, backups, setDeviceAsk, deviceEdits)),
           ]}
@@ -841,8 +916,7 @@ function deviceMenuItems(d: Device, p: UsbPlaylist | null, ask: (a: DeviceAsk) =
     p || !(d.device_library || d.onelibrary)
       ? []
       : [{ label: "Import into the collection", onSelect: () => edits.importAll(d.path) }];
-  if (!d.device_library)
-    return [...importAll, { label: "Export to this stick first to edit it", disabled: true, onSelect: () => {} }];
+  if (!d.device_library) return importAll; // nothing on it to edit until something's exported
   if (p?.format === "onelibrary")
     return [{ label: "Only on newer players (OneLibrary): can't edit yet", disabled: true, onSelect: () => {} }];
   const parent = p ? (p.is_folder ? p.id : p.parent_id) : null;
@@ -1036,6 +1110,11 @@ function MyTagTree({
               ))}
             </div>
           </div>
+        )}
+        {tags.every((t) => t.parent_id == null) && (
+          <p className="sidebar-empty">
+            Your own tags, such as a mood or a part of the night, in columns. Right-click tracks to tag them, then click a tag here to see its tracks.
+          </p>
         )}
         <ul className="tree">
           {columns.length === 0 && (

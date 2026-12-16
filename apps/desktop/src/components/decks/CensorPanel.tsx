@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { run } from "../../api";
 import { formatClock } from "../../decks/render/animator";
 import { useDeck } from "../../decks/hooks";
-import { toast } from "../../decks/toast";
+import { toastError } from "../../decks/toast";
 import type { DeckId } from "../../decks/types";
 
 interface Region {
@@ -23,17 +23,17 @@ export function CensorPanel({ deck }: { deck: DeckId }) {
   const shown = JSON.stringify(state.censors ?? []);
   useEffect(() => {
     if (track == null) return setRegions([]);
-    run<{ censors: Region[] }>("list_censors", { track_id: track }).then((r) => setRegions(r.censors), toast);
+    run<{ censors: Region[] }>("list_censors", { track_id: track }).then((r) => setRegions(r.censors), toastError);
   }, [track, shown]);
   const range = state.loop ?? state.last_loop;
   const add = (mode: Region["mode"]) =>
     range &&
     run<{ censors: Region[] }>("add_censor", { track_id: track, start_us: range.start_us, end_us: range.end_us, mode }).then(
       (r) => setRegions(r.censors),
-      toast,
+      toastError,
     );
   const remove = (id: number) =>
-    run<{ censors: Region[] }>("remove_censor", { track_id: track, id }).then((r) => setRegions(r.censors), toast);
+    run<{ censors: Region[] }>("remove_censor", { track_id: track, id }).then((r) => setRegions(r.censors), toastError);
 
   return (
     <div className="cue-list bank">
@@ -44,7 +44,7 @@ export function CensorPanel({ deck }: { deck: DeckId }) {
           className={state.censor_off ? "" : "on"}
           title="Censoring on this deck: off plays the regions as they are"
           disabled={track == null}
-          onClick={() => run("deck_censor", { deck, on: !!state.censor_off }).catch(toast)}
+          onClick={() => run("deck_censor", { deck, on: !!state.censor_off }).catch(toastError)}
         >
           {state.censor_off ? "Off" : "On"}
         </button>

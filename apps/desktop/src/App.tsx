@@ -15,6 +15,7 @@ import {
   type UsbLibrary,
   type MissingFile,
   type DuplicateGroup,
+  type TrackColor,
 } from "./api";
 import {
   ISSUE_COMMANDS,
@@ -27,6 +28,7 @@ import {
   isLowQuality,
   trackIssues,
   combineTagTracks,
+  PLAYLIST_COLORS,
   viewTags,
   type ColumnId,
   type Issue,
@@ -60,7 +62,7 @@ import { SmartPlaylistDialog } from "./components/SmartPlaylistDialog";
 import { Splitter } from "./components/Splitter";
 import { ContextMenu, Dialog, NamePrompt, Toasts, type MenuItem } from "./components/decks/Overlays";
 import { store } from "./decks/store";
-import { toast } from "./decks/toast";
+import { toast, toastError } from "./decks/toast";
 import { previewSkip, previewToggle } from "./decks/preview";
 import { isTextEntry } from "./decks/keymap";
 import { closeDialogOnEscape, dialogOpen } from "./dialogs";
@@ -82,7 +84,7 @@ import {
   setSyncPhase,
   refreshDecks,
 } from "./decks/actions";
-import { AUTO_CUE_LEVELS, DECKS, type AutoCue } from "./decks/types";
+import { AUTO_CUE_LEVELS, DECKS, type AutoCue, type DeckId } from "./decks/types";
 
 const AUTO_CUE_NEXT: Record<AutoCue, AutoCue> = { off: "first_beat", first_beat: "memory_cue", memory_cue: "first_sound", first_sound: "off" };
 const AUTO_CUE_LABEL: Record<AutoCue, string> = {
@@ -91,7 +93,7 @@ const AUTO_CUE_LABEL: Record<AutoCue, string> = {
   memory_cue: "Auto Cue: memory",
   first_sound: "Auto Cue: sound",
 };
-import { beginTrackDrag, setTrackDropHandler } from "./decks/drag";
+import { beginTrackDrag, dropAt, dropTracks, endDrag, setTrackDropHandler, showDrag } from "./decks/drag";
 import { samplerStore } from "./decks/sampler";
 import { useDeckEngine, useSettings } from "./decks/hooks";
 import { useDeckKeys } from "./decks/keyboard";
@@ -116,6 +118,9 @@ const QUANTIZE_LABELS: [QuantizeValue, string][] = [
   [0.5, "1/2"],
   [1, "1"],
 ];
+
+/** Where files from Finder were dropped: on a deck, or on a drop target. */
+type FileDrop = { deck: DeckId | null; target?: DOMStringMap };
 
 type Loading = { loaded: number; total: number } | null;
 
@@ -155,8 +160,18 @@ export default function App() {
   >(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const [devices, setDevices] = useState<Device[]>([]);
-  const [usb, setUsb] = useState<{ path: string; library: UsbLibrary } | null>(null);
-  const [exporting, setExporting] = useState(false);
+  const [usb, setUsb] = useState<{
+    path: string;
+    library: UsbLibrary;
+    /** The stick's own ID of each track, by its ID in the library, which is what the window uses. */
+    stickIds: Map<number, number>;
+  } | null>(null);
+  /** The stick whose playlists show in the sidebar, whatever list is open. */
+  const [openStick, setOpenStick] = useState<string | null>(null);
+  /** Export to USB is open, on this stick (null: the first one). */
+  const [exporting, setExporting] = useState<{ path: string | null } | null>(null);
+  /** A folder just made, for the sidebar to show. */
+  const [revealed, setRevealed] = useState<{ id: number } | null>(null);
   // Change sets an agent staged for review.
   const [staged, setStaged] = useState(0);
   const [reviewing, setReviewing] = useState(false);
@@ -332,7 +347,7 @@ export default function App() {
               load();
               setView((v) => ({ ...v }));
             } catch (e) {
-              toast(e);
+              toastError(e);
             }
           },
         });
@@ -479,6 +494,7 @@ export default function App() {
       const r = await attempt(api.groupIntoPlaylists(field, options));
       if (!r) return;
       setPlaylists(await api.playlists());
+      setRevealed({ id: r.folder_id });
       const by = field === "bpm" ? "BPM" : field;
       pushUndo(r.existed ? `Smart playlists by ${by} brought up to date` : `Smart playlists by ${by}: ${r.playlists} made`, [
         "group_into_playlists",
@@ -500,10 +516,13 @@ export default function App() {
   };
 
   // Adding tracks to a playlist: asks first when some are already in it.
-  const addTracks = async (playlistId: number, given: number[], skipCheck = false) => {
+  // `note` goes after what was added, e.g. files that couldn't be read.
+  const addTracks = async (playlistId: number, given: number[], skipCheck = false, note = "") => {
     const playlist = playlists.find((p) => p.id === playlistId);
     if (!playlist) return;
-    const trackIds = await toMac(given);
+    // Already checked: tracks just added here or copied off the stick, which
+    // `tracks` may not list yet.
+    const trackIds = skipCheck ? given : await toMac(given);
     if (!trackIds) return;
     const existing = await attempt(api.playlistTrackIds(playlistId));
     if (existing === null) return;
@@ -519,7 +538,7 @@ export default function App() {
     if (!r) return;
     afterEdit(r);
     const n = trackIds.length;
-    pushUndo(`Added ${n} ${n === 1 ? "track" : "tracks"} to "${playlist.name}"`, ["add_to_playlist"]);
+    pushUndo(`Added ${n} ${n === 1 ? "track" : "tracks"} to "${playlist.name}"${note}`, ["add_to_playlist"]);
   };
   const addTracksRef = useRef(addTracks);
   addTracksRef.current = addTracks;
@@ -543,18 +562,23 @@ export default function App() {
     [attempt],
   );
   /** A stick edit, undone by putting the stick's previous export.pdb back. */
-  const stickStep = <T,>(path: string, label: string, edit: Promise<T>) =>
-    stickEdit(edit).then((r) => {
-      if (r !== null) pushStickUndo(label, () => api.undoDeviceEdit(path));
-      return r;
+  const stickStep = <T,>(path: string, label: string | ((r: T) => string), edit: Promise<T>) =>
+    // Wrapped: some edits answer with nothing, which isn't a failure.
+    stickEdit(edit.then((r) => ({ r }))).then((done) => {
+      if (!done) return null;
+      pushStickUndo(typeof label === "string" ? label : label(done.r), () => api.undoDeviceEdit(path));
+      return done.r;
     });
   const deviceEdits: DeviceEdits = {
     create: (path, parent, folder, name) =>
       stickStep(path, `Created "${name}" on the stick`, api.createDevicePlaylist(path, name, parent, folder)),
     rename: (path, id, name) => stickStep(path, `Renamed to "${name}"`, api.renameDevicePlaylist(path, id, name)),
     group: (path, field) => {
-      const label = `Grouped by ${field === "bpm" ? "BPM" : field} on the stick`;
-      stickStep(path, label, api.groupIntoPlaylists(field, { path })).then((r) => r && toast(`${label}: ${r.playlists} playlists`));
+      stickStep(
+        path,
+        (r) => `Grouped by ${field === "bpm" ? "BPM" : field} on the stick: ${r.playlists} playlists`,
+        api.groupIntoPlaylists(field, { path }),
+      );
       setView((v) => (v.kind === "device" && v.path === path && !v.history ? { ...v, playlist: null } : v));
     },
     move: (path, id, parent, position) =>
@@ -594,7 +618,7 @@ export default function App() {
     },
   };
   const addToStick = useCallback(
-    async (path: string, id: number, trackIds: number[]) => {
+    async (path: string, id: number, trackIds: number[], note = "") => {
       // Shown in the playlist at once; the copy carries on behind it. Not
       // the stick's All tracks: with ids its track list doesn't have yet it
       // would stop being recognised and show as a second playlist.
@@ -618,8 +642,8 @@ export default function App() {
       const parts = [r.added ? `Added ${n(r.added)} to ${stick}` : `Nothing new for ${stick}`];
       if (r.already_there) parts.push(`${n(r.already_there)} already on it`);
       if (r.missing.length) parts.push(`${r.missing.length} missing their audio file`);
-      if (r.added) pushStickUndo(parts.join(" · "), () => api.undoDeviceEdit(path));
-      else toast(parts.join(" · "));
+      if (r.added) pushStickUndo(parts.join(" · ") + note, () => api.undoDeviceEdit(path));
+      else toast(parts.join(" · ") + note);
     },
     [stickEdit, devices],
   );
@@ -642,6 +666,10 @@ export default function App() {
         removeTracks(trackIds);
       } else if (target.trackDrop === "new") {
         setAsk({ kind: "new", trackIds });
+      } else if (target.trackDrop === "smart") {
+        toast("A smart playlist fills itself from its rules. Right-click it to edit them.");
+      } else if (target.trackDrop === "row-sorted" && !trackIds.includes(Number(target.trackId))) {
+        toast("Clear the search and the sort to put this playlist in your own order.");
       } else if (target.trackDrop === "row" && from && from.playlistId === openPlaylist) {
         const to = reorderTarget(from.positions, Number(target.position));
         attempt(api.reorderPlaylist(from.playlistId, from.positions, to)).then((r) => {
@@ -768,7 +796,10 @@ export default function App() {
               .catch((e) => console.warn(`changes from ${d.path}:`, e));
           }
           setDevices((old) => (JSON.stringify(old) === JSON.stringify(list) ? old : list));
-          setView((v) => (v.kind === "device" && !list.some((d) => d.path === v.path) ? { kind: "collection" } : v));
+          const gone = (path: string) => !list.some((d) => d.path === path);
+          setView((v) => (v.kind === "device" && gone(v.path) ? { kind: "collection" } : v));
+          setOpenStick((path) => (path && gone(path) ? null : path));
+          setUsb((u) => (u && gone(u.path) ? null : u));
         })
         .catch(() => {});
     poll();
@@ -782,7 +813,7 @@ export default function App() {
   // Read a stick when it's opened, and import its tracks so preview, waveforms,
   // drag and the detail panel work on them like on any library track. The
   // library keeps stick-only tracks out of the collection.
-  const devicePath = view.kind === "device" ? view.path : null;
+  const devicePath = view.kind === "device" ? view.path : openStick;
   useEffect(() => {
     if (devicePath === null) return;
     let current = true;
@@ -798,7 +829,7 @@ export default function App() {
         histories: library.histories.map((h) => ({ ...h, track_ids: h.track_ids.flatMap((id) => toLibrary.get(id) ?? []) })),
       };
       rememberStickTracks(ids);
-      if (current) setUsb({ path: devicePath, library: mapped });
+      if (current) setUsb({ path: devicePath, library: mapped, stickIds: new Map(library.tracks.map((t, i) => [ids[i], t.id])) });
     })().catch((e) => current && setError(`Couldn't read the USB stick: ${e}`));
     return () => {
       current = false;
@@ -933,7 +964,12 @@ export default function App() {
   };
   // The Tag List: edited from the track menu or by dropping tracks on it.
   const editTagList = (edit: { add?: number[]; remove?: number[] }) =>
-    api.editTagList(edit).then(() => setView((v) => (v.kind === "tag_list" ? { ...v } : v)), toast);
+    api.editTagList(edit).then(() => {
+      setView((v) => (v.kind === "tag_list" ? { ...v } : v));
+      const n = (edit.add ?? edit.remove ?? []).length;
+      const what = `${n} ${n === 1 ? "track" : "tracks"}`;
+      pushUndo(edit.add ? `Added ${what} to the Tag List` : `Took ${what} off the Tag List`, ["set_tag_list"]);
+    }, toastError);
 
   const removeTracks = async (ids: number[]) => {
     const r = await attempt(api.removeTracks(ids));
@@ -970,9 +1006,12 @@ export default function App() {
     setEditing(null);
     const { analysis_locked, ...tags } = changes;
     const ids = rows.map((row) => row.id);
-    if (analysis_locked !== undefined && (await attempt(api.setAnalysisLock(ids, analysis_locked))) === null) return;
+    // The lock keeps the grid from following a new BPM: unlock before the
+    // tags change, lock after.
+    const lock = async (on: boolean) => analysis_locked !== on || (await attempt(api.setAnalysisLock(ids, on))) !== null;
+    if (!(await lock(false))) return;
     const r = await attempt(api.updateTracks(ids, tags));
-    if (!r) return;
+    if (!r || !(await lock(true))) return;
     if (tags.key !== undefined || tags.bpm !== undefined || analysis_locked !== undefined) {
       // Read back: the key is stored as entered in either notation.
       const fresh = await Promise.all(ids.map((id) => api.track(id)));
@@ -993,6 +1032,19 @@ export default function App() {
       return next;
     });
     tracksEdited(ids);
+  };
+  /** Stars or colour, from the list or its menu: shown at once. */
+  const setMarks = async (ids: number[], changes: { rating: number } | { color: TrackColor | null }) => {
+    setTracks((current) => {
+      const next = new Map(current);
+      for (const id of ids) {
+        const row = next.get(id);
+        if (row) next.set(id, { ...row, ...changes });
+      }
+      return next;
+    });
+    await attempt(api.updateTracks(ids, changes));
+    tracksEdited(ids); // what was saved, also when that failed
   };
   const selectedRows = () => {
     const ids = new Set(base.filter((item) => selectedKeys.has(itemKey(item))).map((item) => item.row.id));
@@ -1081,9 +1133,30 @@ export default function App() {
   useEffect(() => {
     analyze();
   }, [analyze]);
+  // A recording was added to the collection (MixerPanel's REC).
+  useEffect(() => {
+    const onRecorded = (e: Event) => {
+      load();
+      analyze((e as CustomEvent<number[]>).detail);
+    };
+    const onAnalyze = (e: Event) => {
+      const ids = (e as CustomEvent<number[]>).detail;
+      analyze(ids).then((n) => toast(n ? "Analysing the track…" : "Its analysis is locked"));
+    };
+    const onLocate = () => setRelocating(true);
+    window.addEventListener("tuneox-recorded", onRecorded);
+    window.addEventListener("tuneox-analyze", onAnalyze);
+    window.addEventListener("tuneox-locate", onLocate);
+    return () => {
+      window.removeEventListener("tuneox-recorded", onRecorded);
+      window.removeEventListener("tuneox-analyze", onAnalyze);
+      window.removeEventListener("tuneox-locate", onLocate);
+    };
+  }, [load, analyze]);
   // Adding audio files and folders (dropped on the window or picked).
   const [adding, setAdding] = useState(false);
-  const [dropping, setDropping] = useState(false);
+  /** What dropping files from Finder here would do, while they're over the window. */
+  const [dropping, setDropping] = useState<string | null>(null);
   const [addMenu, setAddMenu] = useState<{ x: number; y: number } | null>(null);
   const [backupMenu, setBackupMenu] = useState<{ x: number; y: number } | null>(null);
   const [audioOpen, setAudioOpen] = useState(false);
@@ -1097,7 +1170,7 @@ export default function App() {
       .catch(() => {});
   }, []);
   const saveWatchFolders = (folders: string[]) =>
-    run<{ folders: string[] }>("set_watch_folders", { folders }).then((r) => setWatchFolders(r.folders), toast);
+    run<{ folders: string[] }>("set_watch_folders", { folders }).then((r) => setWatchFolders(r.folders), toastError);
   const watchFolder = async () => {
     const picked = await openDialog({ directory: true, title: "Watch a folder: new music in it joins the collection" });
     if (typeof picked === "string") saveWatchFolders([...watchFolders, picked]);
@@ -1151,7 +1224,7 @@ export default function App() {
     if (!path) return;
     api.exportRekordboxXml(path).then(
       (r) => toast(`Exported ${r.tracks.toLocaleString()} tracks and ${r.playlists} playlists to ${path.split("/").pop()}`),
-      toast,
+      toastError,
     );
   };
   const playlistFile = async (action: { importInto: number | null } | { export: Playlist; as: "m3u8" | "txt" }) => {
@@ -1168,7 +1241,7 @@ export default function App() {
       if (!path) return;
       api.exportPlaylistFile(action.export.id, path).then(
         (r) => toast(`Exported ${r.tracks.toLocaleString()} tracks to ${path.split("/").pop()}`),
-        toast,
+        toastError,
       );
       return;
     }
@@ -1194,7 +1267,7 @@ export default function App() {
   const backUp = () =>
     run<{ path: string }>("backup_library", {}).then(
       (r) => toast(`Backed up to ${r.path.split("/").slice(-2).join("/")}`),
-      toast,
+      toastError,
     );
   const pickBackup = async () => {
     const picked = await openDialog({
@@ -1210,44 +1283,71 @@ export default function App() {
       if (undo) toast("Library restored", { label: "Undo", run: () => restore(before, false) });
       else toast("Library put back as it was");
     } catch (e) {
-      toast(e);
+      toastError(e);
     }
   };
   // Added files also go into the playlist they were dropped on, or else the open one.
   // Says whether they went somewhere besides the collection.
-  const placeAdded = useRef((_ids: number[], _target?: DOMStringMap): boolean => false);
-  placeAdded.current = (ids, target) => {
+  const placeAdded = useRef((_ids: number[], _drop: FileDrop | undefined, _note: string): boolean => false);
+  placeAdded.current = (ids, drop, note) => {
     if (ids.length === 0) return false;
-    if (target?.trackDrop === "playlist") addTracks(Number(target.playlistId), ids, true);
-    else if (target?.trackDrop === "device-playlist") addToStick(target.devicePath!, Number(target.playlistId), ids);
-    else if (editablePlaylist && openPlaylist !== null) addTracks(openPlaylist, ids, true);
+    const target = drop?.target;
+    if (drop?.deck) {
+      loadTrack(drop.deck, ids[0]);
+      return false;
+    }
+    if (target?.trackDrop === "playlist") addTracks(Number(target.playlistId), ids, true, note);
+    else if (target?.trackDrop === "device-playlist") addToStick(target.devicePath!, Number(target.playlistId), ids, note);
+    else if (target && ["sampler", "my_tag", "tag_list", "new", "smart"].includes(target.trackDrop!)) {
+      dropTracks(ids, target);
+      return false;
+    } else if (editablePlaylist && openPlaylist !== null) addTracks(openPlaylist, ids, true, note);
     else if (view.kind === "device" && !view.history && usb?.path === view.path) {
       // Dropped on a stick's open track list: its playlist, or its All tracks.
       const id = view.playlist ?? usb.library.playlists.find((p) => isStickAllTracks(p, usb.library.tracks))?.id;
       if (id === undefined) return false;
-      addToStick(view.path, id, ids);
+      addToStick(view.path, id, ids, note);
     } else return false;
     return true;
   };
+  // The same choices as placeAdded, in words.
+  const describeDrop = useRef((_drop: FileDrop): string => "");
+  describeDrop.current = ({ deck, target }) => {
+    if (deck) return `Add to your collection and load on deck ${"ABCD"[deck - 1]}`;
+    const stick = (path: string) => devices.find((d) => d.path === path)?.name ?? "the stick";
+    switch (target?.trackDrop) {
+      case "playlist":
+        return `Add to "${playlists.find((p) => p.id === Number(target.playlistId))?.name ?? "playlist"}"`;
+      case "device-playlist":
+        return `Add to "${usb?.library.playlists.find((p) => p.id === Number(target.playlistId))?.name ?? "playlist"}" on ${stick(target.devicePath!)}`;
+      case "my_tag":
+        return `Add, tagged ${myTags.find((t) => t.id === Number(target.myTagId))?.name ?? ""}`;
+      case "tag_list":
+        return "Add to the Tag List";
+      case "new":
+        return "Add to a new playlist";
+      case "sampler":
+        return `Load on sampler pad ${target.slot}`;
+    }
+    if (view.kind === "device" && !view.history) return `Add to ${view.playlist === null ? `${stick(view.path)} › All tracks` : title}`;
+    return editablePlaylist ? `Add to "${title}"` : "Add to your collection";
+  };
   const addMusic = useCallback(
-    async (paths: string[], target?: DOMStringMap) => {
+    async (paths: string[], drop?: FileDrop) => {
       if (paths.length === 0) return;
       setAdding(true);
       try {
         const r = await api.addFiles(paths);
         await load();
-        const placed = placeAdded.current(r.track_ids, target);
         const n = r.added.length;
-        // Dropped on a playlist or stick, that add says what happened; this
-        // one only mentions tracks new to the collection.
-        const parts = placed
-          ? n
-            ? [`${n} new ${n === 1 ? "track" : "tracks"} in your collection too`]
-            : []
-          : [`Added ${n} ${n === 1 ? "track" : "tracks"}`];
-        if (!placed && r.already_in_library) parts.push(`${r.already_in_library} already in the collection`);
-        if (r.failed_count) parts.push(unreadable(r));
-        if (parts.length) toast(parts.join(" · "));
+        const failed = r.failed_count ? [unreadable(r)] : [];
+        // Dropped on a playlist or stick, that add says it all in one message.
+        const note = [...(n ? [`${n} new to your collection`] : []), ...failed].map((s) => ` · ${s}`).join("");
+        if (!placeAdded.current(r.track_ids, drop, note)) {
+          const parts = [`Added ${n} ${n === 1 ? "track" : "tracks"} to your collection`];
+          if (r.already_in_library) parts.push(`${r.already_in_library} already there`);
+          toast([...parts, ...failed].join(" · "));
+        }
         if (r.added.length) analyze();
         if (r.failed.length) console.warn("Files TuneOx couldn't read:", r.failed);
       } catch (e) {
@@ -1268,15 +1368,26 @@ export default function App() {
   };
   useEffect(() => {
     const unlisten = getCurrentWebview().onDragDropEvent(({ payload }) => {
-      if (payload.type === "over" || payload.type === "enter") setDropping(true);
-      else setDropping(false);
-      if (payload.type === "drop") {
-        const { x, y } = payload.position;
-        const at = document.elementFromPoint(x / devicePixelRatio, y / devicePixelRatio);
-        addMusic(payload.paths, at?.closest<HTMLElement>("[data-track-drop]")?.dataset);
+      if (payload.type === "leave") {
+        setDropping(null);
+        endDrag();
+        return;
       }
+      // Window points on a Mac; only Windows sends physical pixels.
+      const scale = navigator.userAgent.includes("Windows") ? devicePixelRatio : 1;
+      const [x, y] = [payload.position.x / scale, payload.position.y / scale];
+      if (payload.type === "drop") {
+        setDropping(null);
+        endDrag();
+        const { deck, target } = dropAt(x, y);
+        addMusic(payload.paths, { deck, target: target?.dataset });
+        return;
+      }
+      const { deck, target } = showDrag(x, y);
+      setDropping(describeDrop.current({ deck, target: target?.dataset }));
     });
     return () => {
+      endDrag();
       unlisten.then((stop) => stop());
     };
   }, [addMusic]);
@@ -1419,7 +1530,7 @@ export default function App() {
     const next = new Map<number, TrackRow>();
     loadAllTracks((page) => {
       for (const track of page) next.set(track.id, toRow(track));
-    }).then(() => setTracks(next), toast);
+    }).then(() => setTracks(next), toastError);
   };
   useEffect(() => {
     run<{ settings: { myTagsInComment?: boolean } }>("get_settings", {}).then(
@@ -1505,8 +1616,9 @@ export default function App() {
     const walk = (parent: number | null, depth: number) => {
       for (const p of playlists.filter((x) => x.parent_id === parent)) {
         if (p.kind === "folder") {
-          targets.push({ label: p.name, disabled: true, indent: depth, onSelect: () => {} });
+          const heading = targets.push({ label: p.name, disabled: true, indent: depth, onSelect: () => {} });
           walk(p.id, depth + 1);
+          if (targets.length === heading) targets.pop(); // nothing in it takes tracks
         } else if (p.kind === "playlist") {
           targets.push({ label: p.name, indent: depth, onSelect: () => addTracks(p.id, chosen) });
         }
@@ -1520,12 +1632,14 @@ export default function App() {
       targets.push({ label: stick, disabled: true, onSelect: () => {} });
       const usbWalk = (parent: number | null, depth: number) => {
         for (const p of usb.library.playlists.filter((x) => x.parent_id === parent)) {
-          targets.push(
+          const heading = targets.push(
             p.is_folder
               ? { label: p.name, disabled: true, indent: depth, onSelect: () => {} }
               : { label: p.name, indent: depth, onSelect: () => addToStick(usb.path, p.id, chosen) },
           );
-          if (p.is_folder) usbWalk(p.id, depth + 1);
+          if (!p.is_folder) continue;
+          usbWalk(p.id, depth + 1);
+          if (targets.length === heading) targets.pop();
         }
       };
       usbWalk(null, 1);
@@ -1561,23 +1675,43 @@ export default function App() {
         label: `Generate cues${plural}`,
         onSelect: async () => {
           let [added, removed] = [0, 0];
+          const failed: { id: number; error: string }[] = [];
           for (const id of chosen) {
             const r = await run<{ added: number; removed: number }>("generate_cues", { track_id: id, apply: true }).catch(
-              (e) => (toast(e), null),
+              (e) => (failed.push({ id, error: String(e) }), null),
             );
             added += r?.added ?? 0;
             removed += r?.removed ?? 0;
           }
-          toast(
-            added
-              ? `Generated ${added} cue${added > 1 ? "s" : ""} at phrase changes, drops, breaks and vocals${removed ? ` (replacing ${removed})` : ""}`
-              : "No cues to generate",
-          );
-          if (added || removed) tracksEdited(chosen);
+          if (added || removed) {
+            tracksEdited(chosen);
+            pushUndo(
+              `Generated ${added} cue${added === 1 ? "" : "s"} at phrase changes, drops, breaks and vocals${removed ? ` (replacing ${removed})` : ""}`,
+              ["generate_cues"],
+            );
+          } else if (failed.length === 0) toast("No cues to generate");
+          if (failed.length === 0) return;
+          const named = failed.slice(0, 3).map((f) => `"${tracks.get(f.id)?.title ?? usbRows.get(f.id)?.title ?? f.id}"`);
+          const who = named.join(", ") + (failed.length > 3 ? ` and ${failed.length - 3} more` : "");
+          const unanalysed = failed.every((f) => f.error.includes("analyze it first"));
+          if (unanalysed) {
+            toastError(`No cues for ${who}: ${failed.length === 1 ? "it needs" : "they need"} analysing first`, {
+              label: "Analyze…",
+              run: () => setAnalysisSettings(failed.map((f) => f.id)),
+            });
+          } else toastError(`No cues for ${who}: ${failed[0].error}`);
         },
       },
     ];
-    if (chosen.length === 1) cueItems.push({ label: "Copy cues", onSelect: () => (cueSource.current = chosen[0]) });
+    if (chosen.length === 1) {
+      cueItems.push({
+        label: "Copy cues",
+        onSelect: () => {
+          cueSource.current = chosen[0];
+          toast(`Copied the cues of "${tracks.get(chosen[0])?.title ?? "the track"}". Right-click other tracks and choose Cues › Paste cues.`);
+        },
+      });
+    }
     const from = cueSource.current;
     const onto = chosen.filter((id) => id !== from);
     if (from != null && onto.length) {
@@ -1624,7 +1758,7 @@ export default function App() {
           run<{ updated: number; failed: unknown[] }>("reload_tags", { ids: chosen }).then((r) => {
             toast(`Tags reloaded: ${r.updated} changed${r.failed.length ? `, ${r.failed.length} unreadable` : ""}`);
             if (r.updated) load();
-          }, toast),
+          }, toastError),
       },
       {
         label: "Copy into TuneOx folder",
@@ -1642,10 +1776,10 @@ export default function App() {
       {
         label: "Separate stems",
         onSelect: () =>
-          run("separate_stems", { track_ids: chosen }).then(
-            () => toast(`Separating stems of ${chosen.length} track${chosen.length > 1 ? "s" : ""}…`),
-            toast,
-          ),
+          run("separate_stems", { track_ids: chosen }).then(() => {
+            toast(`Separating stems of ${chosen.length} track${chosen.length > 1 ? "s" : ""}…`);
+            return followStems(chosen);
+          }, toastError).catch(toastError),
       },
     ];
     const addItems: MenuItem[] = [
@@ -1654,7 +1788,29 @@ export default function App() {
       ...targets,
     ];
     // A stick track's edits are saved on the stick (stickEdits.ts).
-    items.push({ label: `Edit info${plural}…`, onSelect: () => editSelected.current() });
+    items.push(
+      { label: `Edit info${plural}…`, onSelect: () => editSelected.current() },
+      {
+        label: `Rating${plural}`,
+        onSelect: () => {},
+        submenu: [5, 4, 3, 2, 1, 0].map((rating) => ({
+          label: rating ? "★".repeat(rating) : "None",
+          onSelect: () => setMarks(chosen, { rating }),
+        })),
+      },
+      {
+        label: `Colour${plural}`,
+        onSelect: () => {},
+        submenu: [
+          ...PLAYLIST_COLORS.map((c) => ({
+            label: capitalize(c.name),
+            color: c.hex,
+            onSelect: () => setMarks(chosen, { color: c.name as TrackColor }),
+          })),
+          { label: "None", onSelect: () => setMarks(chosen, { color: null }) },
+        ],
+      },
+    );
     if (!onDevice && chosen.length === 1) {
       items.push({ label: "Edit mode…", onSelect: () => setEditMode({ id: chosen[0], title: tracks.get(chosen[0])?.title ?? "" }) });
     }
@@ -1692,6 +1848,24 @@ export default function App() {
     items.push({ label: `Remove from collection${plural}`, danger: true, onSelect: () => removeTracks(chosen) });
     return items;
   };
+  const reading = view.kind === "device" && usb?.path !== view.path;
+  const emptyText = reading
+    ? "Reading the stick…"
+    : base.length > 0
+      ? `No tracks match "${deferredQuery.trim()}".`
+      : view.kind === "trash"
+        ? "The Trash is empty."
+        : view.kind === "tag_list"
+          ? "The Tag List is empty. Drag tracks onto it to put them aside for the set."
+          : view.kind === "playlist" && playlistIds === null
+            ? ""
+            : editablePlaylist || stickPlaylist
+              ? "This playlist is empty. Drag tracks onto its name in the sidebar, or drop music files here."
+              : view.kind === "playlist"
+                ? "No tracks match this playlist's rules yet."
+                : view.kind === "my_tag"
+                  ? "No tracks have this tag yet. Drag tracks onto it, or right-click them and choose My Tags."
+                  : "No tracks here.";
   const playlistLength =
     view.kind === "playlist" ? formatLength(base.reduce((sum, item) => sum + (item.row.duration_secs ?? 0), 0)) : null;
 
@@ -1710,12 +1884,12 @@ export default function App() {
         </div>
         {busy && (
           <div className="toolbar-busy" title="TuneOx carries on while this runs. Loading tracks from that stick is slow until it's done.">
-            <span className="spinner" aria-hidden /> {describeBusy(busy)}
+            <span className="spinner" aria-hidden /> <span>{describeBusy(busy)}</span>
             {["export_usb", "sync_usb_sticks", "add_to_device_playlist"].includes(busy.command) && (
               <button
                 className="link-button"
                 data-tip="Stop before the next track: the stick keeps its last library, and what's copied isn't copied again"
-                onClick={() => run("cancel_export", {}).catch(toast)}
+                onClick={() => run("cancel_export", {}).catch(toastError)}
               >
                 Cancel
               </button>
@@ -1851,7 +2025,7 @@ export default function App() {
       {decks.decksVisible && (
         <>
           <DualPlayer />
-          <Splitter name="decks-h" axis="y" resizes="before" min={260} max={900} />
+          <Splitter name={decks.fourDecks ? "decks-h4" : "decks-h"} axis="y" resizes="before" min={300} max={900} />
         </>
       )}
 
@@ -1865,8 +2039,17 @@ export default function App() {
           myTagEdits={myTagEdits}
           devices={devices}
           usb={usb}
+          openStick={openStick}
+          onToggleStick={(path) => {
+            if (document.body.classList.contains("dragging-tree")) return;
+            setOpenStick((open) => (open === path ? null : path));
+            // One stick is read at a time.
+            if (view.kind === "device" && view.path !== path) setView({ kind: "device", path, playlist: null });
+          }}
+          revealed={revealed}
           view={view}
           onSelect={(v) => {
+            if (v.kind === "device") setOpenStick(v.path);
             setView(v);
             setSelectedKeys(new Set());
             setSort(null);
@@ -1874,7 +2057,7 @@ export default function App() {
           edits={edits}
           deviceEdits={deviceEdits}
           onSmart={setSmart}
-          onExportAllTracks={() => setExporting(true)}
+          onExport={(path) => setExporting({ path })}
           onPlaylistFile={playlistFile}
           footer={
             <>
@@ -1894,7 +2077,7 @@ export default function App() {
                 className="icon-button"
                 data-tip="Export to USB…"
                 aria-label="Export to USB"
-                onClick={() => setExporting(true)}
+                onClick={() => setExporting({ path: null })}
               >
                 <ExportIcon />
               </button>
@@ -1993,7 +2176,7 @@ export default function App() {
                 )}
                 {onDevice && (
                   <span className="muted">
-                    {usb
+                    {usb?.path === view.path
                       ? "Drag a track to a deck, or double-click it. Drag tracks onto a stick playlist to add them."
                       : "Reading the stick…"}
                   </span>
@@ -2061,13 +2244,16 @@ export default function App() {
                       : undefined,
                   )
                 }
-                dropRows={reorderable}
+                dropRows={reorderable ? "row" : editablePlaylist ? "row-sorted" : undefined}
+                empty={emptyText}
+                onRate={(id, rating) => setMarks([id], { rating })}
                 onRowDoubleClick={loadToFreeDeck}
                 onRowContextMenu={(_trackId, x, y) => setMenu({ x, y })}
               />
               )}
             </>
           )}
+          <Toasts />
         </main>
         {!empty && (
           <>
@@ -2097,7 +2283,8 @@ export default function App() {
           danger
           onCancel={() => setStickDeleteAsk(null)}
           onSubmit={() => {
-            const [path, ids] = [view.path, stickDeleteAsk];
+            // The list has the tracks' IDs in the library; the stick knows its own.
+            const [path, ids] = [view.path, stickDeleteAsk.flatMap((id) => usb?.stickIds.get(id) ?? [])];
             setStickDeleteAsk(null);
             stickEdit(api.deleteDeviceTracks(path, ids)).then((r) => {
               if (!r) return;
@@ -2180,24 +2367,7 @@ export default function App() {
           onCancel={() => setRestoring(null)}
         />
       )}
-      {dropping && (
-        <div className="drop-overlay">
-          <div>
-            Drop to add to{" "}
-            {view.kind === "device" && !view.history
-              ? view.playlist === null
-                ? `${deviceName} › All tracks`
-                : title
-              : editablePlaylist
-                ? title
-                : "your collection"}
-          </div>
-          <p>
-            Files and folders; their tags fill in the track info.
-            {(view.kind === "device" && !view.history) || editablePlaylist ? " They go into your collection too." : ""}
-          </p>
-        </div>
-      )}
+      {dropping && <div className="drop-banner">{dropping}</div>}
       {ask?.kind === "new" && (
         <Dialog
           title={`New playlist with ${ask.trackIds.length} ${ask.trackIds.length === 1 ? "track" : "tracks"}`}
@@ -2246,10 +2416,10 @@ export default function App() {
         <ExportDialog
           devices={devices}
           playlists={playlists}
-          initialPath={view.kind === "device" ? view.path : null}
+          initialPath={exporting.path ?? devicePath}
           trackCount={tracks.size}
-          onClose={() => setExporting(false)}
-          onError={(e) => toast(`Export failed: ${e}`)}
+          onClose={() => setExporting(null)}
+          onError={(e) => toastError(e)}
           onDone={(path, report) => {
             setStickVersion((v) => v + 1);
             toast(exportSummary(stickName(path), report));
@@ -2335,10 +2505,28 @@ export default function App() {
           }}
         />
       )}
-      <Toasts />
       <NamePrompt />
     </div>
   );
+}
+
+type StemState = { track_id: number; state: "none" | "separating" | "done" | "failed"; error?: string };
+
+/** Says how a stem separation went, once its last track is done. */
+async function followStems(ids: number[]): Promise<void> {
+  for (;;) {
+    const tracks = await run<StemState[]>("stems_status", { track_ids: ids });
+    if (!tracks.some((t) => t.state === "separating")) {
+      const done = tracks.filter((t) => t.state === "done").length;
+      const failed = tracks.filter((t) => t.state === "failed");
+      if (done) toast(`Stems ready for ${done} ${done === 1 ? "track" : "tracks"}`);
+      if (failed.length) {
+        toastError(`Stems failed for ${failed.length} ${failed.length === 1 ? "track" : "tracks"}: ${failed[0].error}`);
+      }
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 2000));
+  }
 }
 
 function progressLabel(p: Progress | "starting"): string {
@@ -2379,11 +2567,11 @@ function Welcome({
       </button>
       <p className="muted">
         No rekordbox?{" "}
-        <button className="link-button" onClick={() => onAddMusic(false)}>
+        <button className="link-inline" onClick={() => onAddMusic(false)}>
           Add music files
         </button>
         ,{" "}
-        <button className="link-button" onClick={() => onAddMusic(true)}>
+        <button className="link-inline" onClick={() => onAddMusic(true)}>
           a whole folder
         </button>{" "}
         or drop them here.

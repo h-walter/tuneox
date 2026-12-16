@@ -80,7 +80,7 @@ export function MissingFilesDialog({
         <p className="muted">
           {missing.length === 0
             ? "Every track's file is where TuneOx expects it."
-            : `${missing.length} ${missing.length === 1 ? "track's file isn't" : "tracks' files aren't"} where TuneOx expects. Moved them? Show TuneOx where they are; tags, cues and playlists stay.`}
+            : `${missing.length} ${missing.length === 1 ? "track's file isn't" : "tracks' files aren't"} where TuneOx expects. Moved them? Search the folder they're in now to find them all, or locate one by picking its file. Tags, cues and playlists stay.`}
         </p>
         {note && <p className="dialog-warning">{note}</p>}
         <ul className="missing-list">
@@ -92,7 +92,7 @@ export function MissingFilesDialog({
                   {m.path}
                 </div>
               </div>
-              <button onClick={() => locate(m)}>Locate…</button>
+              <button onClick={() => locate(m)}>Locate file…</button>
             </li>
           ))}
         </ul>

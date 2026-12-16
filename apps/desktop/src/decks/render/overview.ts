@@ -151,7 +151,7 @@ export class OverviewView {
   }
 
   private imageOf(wf: Waveform | null, style: WaveformStyle, w: number, h: number): HTMLCanvasElement | null {
-    if (!wf) return null;
+    if (!wf || h < 1) return null; // no room while the deck is squeezed
     const [cwf, cstyle, cw, ch] = this.imageFor;
     if (this.image && cwf === wf && cstyle === style && cw === w && ch === h) return this.image;
     const image = this.image ?? document.createElement("canvas");

@@ -40,8 +40,10 @@ pub struct AudioFile {
     pub key: Option<String>,
     pub duration_secs: Option<f64>,
     pub file_type: Option<FileType>,
-    /// The collection track with this path, if it's in the library.
+    /// The collection track using this file, or added from it before.
     pub track_id: Option<TrackId>,
+    /// False if it can't be read as audio (damaged, or an unsupported codec).
+    pub readable: bool,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -108,9 +110,17 @@ impl Command for ListDirectory {
 
 fn audio_file(ctx: &Context, path: &Path, name: String, file_type: FileType) -> Result<AudioFile> {
     let text = path.display().to_string();
-    let tags = tuneox_audio::read_tags(path).unwrap_or_default();
+    let tags = tuneox_audio::read_tags(path);
+    let readable = tags.is_some();
+    let tags = tags.unwrap_or_default();
     Ok(AudioFile {
-        track_id: ctx.library.track_by_path(&text)?,
+        // As add_files sees it: a copy since deleted is added again.
+        track_id: ctx
+            .library
+            .track_from_file(&text)?
+            .filter(|(_, at)| *at == text || Path::new(at).is_file())
+            .map(|(id, _)| id),
+        readable,
         title: if tags.title.is_empty() {
             name.clone()
         } else {
@@ -228,17 +238,25 @@ mod tests {
         std::fs::create_dir(dir.path().join("Sets")).unwrap();
         std::fs::create_dir(dir.path().join(".hidden")).unwrap();
         crate::add_files::tests::write_wav(&dir.path().join("b.wav"));
+        std::fs::write(dir.path().join("broken.mp3"), "not audio").unwrap();
         crate::add_files::tests::write_wav(&dir.path().join(".a.wav"));
         std::fs::write(dir.path().join("notes.txt"), "x").unwrap();
         let mut ctx = Context::new(Library::open_in_memory().unwrap(), None)
             .with_engine(Engine::offline(48_000));
+        // Added files are copied here, so the original's path isn't a track's.
+        let music = tempfile::tempdir().unwrap();
+        ctx.music_folder = Some(music.path().into());
 
         let root = dir.path().display().to_string();
         let out = run_json(&mut ctx, "list_directory", json!({ "path": root })).unwrap();
         assert_eq!(out["folders"].as_array().unwrap().len(), 1);
         assert_eq!(out["folders"][0]["name"], "Sets");
         let files = out["files"].as_array().unwrap();
-        assert_eq!(files.len(), 1, "hidden and non-audio files skipped");
+        assert_eq!(files.len(), 2, "hidden and non-audio files skipped");
+        assert_eq!(
+            (&files[0]["readable"], &files[1]["readable"]),
+            (&json!(true), &json!(false))
+        );
         assert_eq!(files[0]["title"], "b", "untagged: the file name");
         assert!(files[0]["track_id"].is_null());
         assert_eq!(
