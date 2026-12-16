@@ -7,8 +7,8 @@ use rusqlite::{
     Connection, OptionalExtension, Row, ToSql, Transaction, TransactionBehavior, params,
 };
 use tuneox_core::{
-    BeatGrid, Cue, FileType, MusicalKey, Playlist, PlaylistId, PlaylistKind, Track, TrackColor,
-    TrackId, TrackInfo,
+    BeatGrid, Cue, FileType, MusicalKey, Playlist, PlaylistId, PlaylistKind, SmartFolder, Track,
+    TrackColor, TrackId, TrackInfo,
 };
 
 const SCHEMA: &str = include_str!("schema.sql");
@@ -266,6 +266,8 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 pub struct Library {
     conn: Connection,
+    /// What smart playlists pick from, kept until the library changes.
+    smart: std::cell::RefCell<Option<smart::Index>>,
 }
 
 /// In the collection: not trashed, and not a track that's only on a stick
@@ -375,7 +377,10 @@ impl Library {
             }
             newer => return Err(Error::NewerSchema(newer)),
         }
-        Ok(Self { conn })
+        Ok(Self {
+            conn,
+            smart: Default::default(),
+        })
     }
 
     /// How long a write waits for another connection's lock (e.g. an import
@@ -436,7 +441,8 @@ impl Library {
                  FROM playlist p JOIN tree ON p.parent_id = tree.id
              )
              SELECT p.id, p.parent_id, p.name, p.kind, p.position,
-                    (SELECT count(*) FROM playlist_track pt WHERE pt.playlist_id = p.id), p.color
+                    (SELECT count(*) FROM playlist_track pt WHERE pt.playlist_id = p.id), p.color,
+                    CASE p.kind WHEN 'folder' THEN p.smart_rules END
              FROM playlist p JOIN tree ON tree.id = p.id
              ORDER BY tree.sort",
         )?;
@@ -450,12 +456,17 @@ impl Library {
                 position: r.get(4)?,
                 track_count: r.get(5)?,
                 color: r.get(6)?,
+                group_by: r
+                    .get::<_, Option<String>>(7)?
+                    .and_then(|f| SmartFolder::parse(&f))
+                    .map(|f| f.group_by),
             })
         })?;
         let mut lists: Vec<Playlist> = rows.collect::<rusqlite::Result<_>>()?;
         for p in lists.iter_mut().filter(|p| p.kind == PlaylistKind::Smart) {
             p.track_count = self.playlist_tracks(p.id)?.len() as u32;
         }
+        self.order_groups(&mut lists)?;
         Ok(lists)
     }
 

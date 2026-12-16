@@ -87,6 +87,14 @@ impl Command for CreatePlaylist {
     }
 }
 
+/// Only smart folders make playlists that come and go.
+fn by_hand(rules: SmartRules) -> SmartRules {
+    SmartRules {
+        auto: false,
+        ..rules
+    }
+}
+
 pub struct CreateSmartPlaylist;
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -100,15 +108,17 @@ pub struct CreateSmartPlaylistInput {
 
 impl Command for CreateSmartPlaylist {
     const NAME: &'static str = "create_smart_playlist";
-    const DESCRIPTION: &'static str = "Creates a smart playlist: its tracks are the collection tracks matching its rules, worked out whenever it's read (so it stays up to date). Each rule is a field (title, artist, album, genre, label, remixer, comment, key, bpm, rating, color, year, plays, added, format, my_tag), an op (is, is_not, contains, not_contains, at_least, at_most, between with value2, in_last_days) and a value. All rules must match, or any with any: true; limit keeps the most recently added.";
+    const DESCRIPTION: &'static str = "Creates a smart playlist: its tracks are the collection tracks matching its rules, worked out whenever it's read (so it stays up to date). Each rule is a field (title, artist, album, genre, label, remixer, comment, key, bpm, rating, color, year, plays, added, format, my_tag), an op (is, is_not, contains, not_contains, at_least, at_most, less_than, between with value2, in_last_days, empty) and a value. For a playlist per genre, artist, key and so on, see group_into_playlists. All rules must match, or any with any: true; limit keeps the most recently added.";
     const EFFECT: Effect = Effect::Edit;
     type Input = CreateSmartPlaylistInput;
     type Output = Playlist;
 
     fn run(ctx: &mut Context, input: CreateSmartPlaylistInput) -> Result<Playlist> {
-        let id = ctx
-            .library
-            .create_smart_playlist(input.parent_id, &input.name, &input.rules)?;
+        let id = ctx.library.create_smart_playlist(
+            input.parent_id,
+            &input.name,
+            &by_hand(input.rules),
+        )?;
         playlist(ctx, id)
     }
 }
@@ -130,7 +140,13 @@ impl Command for UpdateSmartPlaylist {
     type Output = Playlist;
 
     fn run(ctx: &mut Context, input: UpdateSmartPlaylistInput) -> Result<Playlist> {
-        ctx.library.set_smart_rules(input.id, &input.rules)?;
+        let mut rules = by_hand(input.rules);
+        // Saved as they were (a new limit, say), its smart folder still has it.
+        rules.auto = ctx
+            .library
+            .smart_rules(input.id)?
+            .is_some_and(|r| r.auto && r.rules == rules.rules);
+        ctx.library.set_smart_rules(input.id, &rules)?;
         playlist(ctx, input.id)
     }
 }

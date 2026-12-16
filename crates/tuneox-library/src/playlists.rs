@@ -18,7 +18,7 @@ impl Library {
     ) -> Result<PlaylistId> {
         if kind == PlaylistKind::Smart {
             return Err(Error::InvalidEdit(
-                "smart playlists can't be created yet; create a playlist or a folder".into(),
+                "a smart playlist needs rules: use create_smart_playlist".into(),
             ));
         }
         let name = check_name(name)?;
@@ -100,6 +100,9 @@ impl Library {
             tx.query_row("SELECT parent_id FROM playlist WHERE id = ?1", [id], |r| {
                 r.get(0)
             })?;
+        if old_parent != parent {
+            crate::smart::hide_group(&tx, id)?;
+        }
         // Out of the old siblings, then a gap at the new position.
         tx.execute(
             "UPDATE playlist SET parent_id = ?2, position = -1, edited = 1 WHERE id = ?1",
@@ -149,6 +152,7 @@ impl Library {
             tx.query_row(&format!("{tree} SELECT count(*) FROM sub"), [id], |r| {
                 r.get(0)
             })?;
+        crate::smart::hide_group(&tx, id)?;
         // Everything under it goes with it (ON DELETE CASCADE).
         tx.execute("DELETE FROM playlist WHERE id = ?1", [id])?;
         renumber(&tx, parent)?;

@@ -602,6 +602,11 @@ pub fn read_tags(path: &Path) -> Option<tuneox_core::TrackInfo> {
                 Some(T::Bpm(bpm)) if *bpm > 0 => info.bpm = Some(*bpm as f64),
                 Some(T::TrackNumber(n)) => info.track_number = u32::try_from(*n).ok(),
                 Some(T::RecordingYear(y) | T::ReleaseYear(y)) => info.year = info.year.or(Some(*y)),
+                // ID3v2.4, FLAC and MP4 hold a date, maybe just its year.
+                Some(T::RecordingDate(d) | T::ReleaseDate(d)) => {
+                    let year = d.trim().get(..4).and_then(|y| y.parse().ok());
+                    info.year = info.year.or(year);
+                }
                 _ => {}
             }
         }

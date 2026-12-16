@@ -472,6 +472,7 @@ fn export(ctx: &mut Context, input: ExportUsbInput) -> Result<ExportUsbOutput> {
             position: 0,
             track_count: 0,
             color: None,
+            group_by: None,
         };
         if input.all_tracks {
             selected.insert(0, &all_list);

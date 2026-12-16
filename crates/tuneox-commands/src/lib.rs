@@ -158,9 +158,7 @@ pub use grid_edit::{
     GridShiftBars, GridShiftInput, GridStretch, GridStretchInput, SetBeatGrid, SetBeatGridInput,
     SetBeatGridOutput,
 };
-pub use group_playlists::{
-    GroupField, GroupIntoPlaylists, GroupIntoPlaylistsInput, GroupIntoPlaylistsOutput,
-};
+pub use group_playlists::{GroupIntoPlaylists, GroupIntoPlaylistsInput, GroupIntoPlaylistsOutput};
 pub use history::{
     GetHistory, GetHistoryInput, GetHistoryOutput, HistoryPlay, HistorySession, ImportUsbHistory,
     ImportUsbHistoryOutput, ListHistory, ListHistoryOutput,
@@ -516,6 +514,8 @@ fn run_typed<C: Command>(ctx: &mut Context, input: Value) -> Result<Value> {
         decks::push_deck_views(engine, &ctx.library, before);
     }
     if let Some(recording) = recording {
+        // New genres, keys and so on get their playlist, as part of the edit.
+        ctx.library.refresh_smart_folders(true)?;
         // A command that failed part way still keeps what it changed undoable.
         ctx.library.finish(recording, C::NAME)?;
     }

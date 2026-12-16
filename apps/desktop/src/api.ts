@@ -59,6 +59,8 @@ export interface Playlist {
   track_count: number;
   /** Icon colour, rekordbox's palette: 1 pink … 8 purple; absent for none. */
   color?: number;
+  /** Set on a smart folder: it keeps a smart playlist per value of this. */
+  group_by?: GroupField;
 }
 
 /** EDIT mode: a track's arrangement (`get_track_edit`). */
@@ -159,7 +161,7 @@ export interface ExportReport {
 }
 
 /** A My Tag column (parent_id null) or a tag in one, from rekordbox. */
-export type GroupField = "genre" | "artist" | "label" | "key" | "bpm";
+export type GroupField = "genre" | "artist" | "label" | "key" | "bpm" | "year";
 
 export type SmartField =
   | "title"
@@ -178,7 +180,7 @@ export type SmartField =
   | "added"
   | "format"
   | "my_tag";
-export type SmartOp = "is" | "is_not" | "contains" | "not_contains" | "at_least" | "at_most" | "between" | "in_last_days";
+export type SmartOp = "is" | "is_not" | "contains" | "not_contains" | "at_least" | "at_most" | "less_than" | "between" | "in_last_days" | "empty";
 export interface SmartRule {
   field: SmartField;
   op: SmartOp;
@@ -417,8 +419,9 @@ export const api = {
   removeFromPlaylist: (id: number, positions: number[]) =>
     run<PlaylistTracks>("remove_from_playlist", { id, positions }),
   /** One playlist per value of `field`, in a top-level "By …" folder (replaced if there); on a stick with `path`. */
-  groupIntoPlaylists: (field: GroupField, path?: string) =>
-    run<{ folder_id: number; playlists: number }>("group_into_playlists", { field, path }),
+  /** On a stick (`path`), plain playlists; else a smart folder, `name`d in `parentId` if it's new. */
+  groupIntoPlaylists: (field: GroupField, { path, name, parentId }: { path?: string; name?: string; parentId?: number | null } = {}) =>
+    run<{ folder_id: number; playlists: number; existed: boolean }>("group_into_playlists", { field, path, name, parent_id: parentId }),
   mergePlaylists: (ids: number[], name: string) => run<PlaylistTracks>("merge_playlists", { ids, name }),
   reorderPlaylist: (id: number, positions: number[], to: number) =>
     run<PlaylistTracks>("reorder_playlist", { id, positions, to }),

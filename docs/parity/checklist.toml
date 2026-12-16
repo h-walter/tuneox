@@ -536,9 +536,9 @@ area = "Playlists"
 feature = "Smart playlists: create/edit rules and evaluate them live"
 rekordbox = "Intelligent Playlist; modifySmartPlaylistCriteria"
 priority = "P1"
-commands = ["create_smart_playlist", "update_smart_playlist"]
-tests = ["smart_playlists_evaluate_their_rules", "rules_match_tracks"]
-notes = "Rules on title, artist, album, genre, label, remixer, comment, key, BPM, rating, colour, year, plays, date added, format and My Tag (is, is not, contains, doesn't contain, at least, at most, between, in the last n days); all or any; optional limit, newest first. Worked out whenever the playlist is read, inside the library's playlist_tracks, so the playlist view, USB export and everything else see the current tracks. Smart playlists imported from rekordbox keep rekordbox's rules but hold nothing until rules are set in TuneOx (rekordbox's rule format isn't translated)."
+commands = ["create_smart_playlist", "update_smart_playlist", "group_into_playlists"]
+tests = ["smart_playlists_evaluate_their_rules", "rules_match_tracks", "each_track_matches_only_its_own_group", "a_smart_folder_keeps_up_with_the_collection", "a_key_found_by_analysis_gets_its_playlist"]
+notes = "Rules on title, artist, album, genre, label, remixer, comment, key, BPM, rating, colour, year, plays, date added, format and My Tag (is, is not, contains, doesn't contain, at least, at most, between, in the last n days); all or any; optional limit, newest first. Worked out whenever the playlist is read, inside the library's playlist_tracks, so the playlist view, USB export and everything else see the current tracks. Smart playlists imported from rekordbox keep rekordbox's rules but hold nothing until rules are set in TuneOx (rekordbox's rule format isn't translated). One dialog (New playlist…) makes plain and smart playlists (user's ask 2026-12-16), and a smart one can be a folder that keeps a playlist per genre, artist, label, key, BPM range or year: new tracks land in theirs, a new value gets its own, an emptied one goes, and those deleted, moved out or given other rules aren't made again until asked for. The changes are part of the edit that caused them, so undo takes both back. Sticks hold no rules, so grouping a stick still makes plain playlists. rekordbox has no such folder."
 
 [[item]]
 id = "P04"

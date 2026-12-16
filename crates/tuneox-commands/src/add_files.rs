@@ -469,9 +469,13 @@ pub(crate) mod tests {
 
     /// An ID3v2.3 title and artist, then a few silent MPEG-1 Layer III frames.
     pub(crate) fn write_tagged_mp3(path: &Path, title: &str, artist: &str) {
+        write_mp3(path, &[(b"TIT2", title), (b"TPE1", artist)]);
+    }
+
+    fn write_mp3(path: &Path, tags: &[(&[u8; 4], &str)]) {
         let mut frames = Vec::new();
-        for (id, text) in [(b"TIT2", title), (b"TPE1", artist)] {
-            frames.extend_from_slice(id);
+        for (id, text) in tags {
+            frames.extend_from_slice(*id);
             frames.extend((text.len() as u32 + 1).to_be_bytes());
             frames.extend([0, 0, 0]); // flags, then ISO-8859-1
             frames.extend(text.as_bytes());
@@ -490,6 +494,14 @@ pub(crate) mod tests {
 
     fn run(ctx: &mut Context, name: &str, input: Value) -> Value {
         run_json(ctx, name, input).unwrap_or_else(|e| panic!("{name}: {e}"))
+    }
+
+    #[test]
+    fn a_year_is_read_from_a_full_date() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.mp3");
+        write_mp3(&path, &[(b"TDRC", "1987-05-01")]);
+        assert_eq!(tuneox_audio::read_tags(&path).unwrap().year, Some(1987));
     }
 
     #[test]
