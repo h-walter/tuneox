@@ -49,6 +49,9 @@ button {
   display: flex;
   flex-direction: column;
   height: 100vh;
+  /* Not hidden: that still scrolls when something off its edge is focused,
+     sliding the whole window sideways. */
+  overflow: clip;
 }
 
 /* Toolbar */

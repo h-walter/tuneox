@@ -5,6 +5,7 @@
 
 import { useEffect } from "react";
 import * as act from "./actions";
+import { dialogOpen } from "../dialogs";
 import { bindKey, isTextEntry, type KeyBinding } from "./keymap";
 import { settings } from "./settings";
 
@@ -78,7 +79,7 @@ export function useDeckKeys(): void {
         settings.update((s) => ({ hud: !s.hud }));
         return;
       }
-      if (isTextEntry(e.target)) return;
+      if (isTextEntry(e.target) || dialogOpen()) return;
       const binding = bindKey(e.code, e, settings.get().keys);
       if (!binding) return;
       e.preventDefault();

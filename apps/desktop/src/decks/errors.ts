@@ -20,6 +20,13 @@ function sentence(text: string): string {
 export function friendlyError(raw: string): string {
   let message = raw.replace(/^Error:\s*/, "").replace(/^invalid input:\s*/, "");
 
+  // These name ids and commands for API callers.
+  if (/^track \d+ has no stems yet/.test(message)) {
+    return "This track has no stems yet. Right-click it in the list and choose Separate stems.";
+  }
+  const gone = /^not found: the audio file of (".*": .+)$/.exec(message);
+  if (gone) return `Can't find the audio file of ${gone[1]}`;
+
   // Tempo changes on a synced deck (tuneox_audio::Error::FollowsMaster).
   const synced = /^deck ([12]) is synced to the master, deck ([12]): change the tempo on deck \2 or turn sync off on deck \1$/.exec(message);
   if (synced) {

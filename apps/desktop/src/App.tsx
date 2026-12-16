@@ -8,13 +8,13 @@ import {
   type Device,
   type HistorySession,
   type MyTag,
+  type AddFilesReport,
   type ImportReport,
   type Playlist,
   type Progress,
   type UsbLibrary,
   type MissingFile,
   type DuplicateGroup,
-  type SmartRules,
 } from "./api";
 import {
   ISSUE_COMMANDS,
@@ -62,7 +62,9 @@ import { ContextMenu, Dialog, NamePrompt, Toasts, type MenuItem } from "./compon
 import { store } from "./decks/store";
 import { toast } from "./decks/toast";
 import { previewSkip, previewToggle } from "./decks/preview";
-import { onUndone, pushUndo, undoLast } from "./undo";
+import { isTextEntry } from "./decks/keymap";
+import { closeDialogOnEscape, dialogOpen } from "./dialogs";
+import { onUndone, pushStickUndo, pushUndo, undoLast } from "./undo";
 import { forgetThumbnail, refreshThumbnailMarks } from "./decks/thumbnails";
 import { onTracksEdited, trackData, tracksEdited } from "./decks/trackData";
 import { onStickSaved, rememberStickTracks, saveStickEdits } from "./stickEdits";
@@ -78,6 +80,7 @@ import {
   setQuantizeValue,
   setSmartCue,
   setSyncPhase,
+  refreshDecks,
 } from "./decks/actions";
 import { AUTO_CUE_LEVELS, DECKS, type AutoCue } from "./decks/types";
 
@@ -389,62 +392,25 @@ export default function App() {
       }),
     [],
   );
-  // Playlists (with their tracks) as they were, so a delete can be undone.
-  const snapshot = async (ids: number[]) => {
-    const nodes: { p: Playlist; tracks: number[]; rules?: SmartRules | null }[] = [];
-    const walk = async (p: Playlist) => {
-      nodes.push({
-        p,
-        tracks: p.kind === "playlist" ? await api.playlistTrackIds(p.id) : [],
-        rules: p.kind === "smart" ? await api.smartPlaylist(p.id) : undefined,
-      });
-      const kids = playlists.filter((c) => c.parent_id === p.id).sort((x, y) => x.position - y.position);
-      for (const c of kids) await walk(c);
-    };
-    for (const id of ids) {
-      const p = playlists.find((x) => x.id === id);
-      if (p) await walk(p);
-    }
-    return nodes;
-  };
-  // ponytail: a smart playlist with rekordbox's rules (unreadable here) isn't recreated.
-  const recreate = async (nodes: { p: Playlist; tracks: number[]; rules?: SmartRules | null }[]) => {
-    const made = new Map<number, number>();
-    for (const { p, tracks, rules } of nodes) {
-      if (p.kind === "smart" && !rules) continue;
-      const parent = p.parent_id === null ? null : (made.get(p.parent_id) ?? p.parent_id);
-      const created = rules
-        ? await api.createSmartPlaylist(p.name, parent, rules)
-        : await api.createPlaylist(p.name, parent, p.kind === "folder");
-      made.set(p.id, created.id);
-      await api.movePlaylist(created.id, parent, p.position);
-      if (tracks.length) await api.setPlaylistTracks(created.id, tracks);
-    }
-  };
   const edits: PlaylistEdits = {
     create: async (parent, folder) => {
       const created = await attempt(api.createPlaylist(folder ? "New folder" : "New playlist", parent, folder));
       await afterEdit();
-      if (created) pushUndo(`Created ${created.name}`, () => api.deletePlaylist(created.id));
+      if (created) pushUndo(`Created ${created.name}`, ["create_playlist"]);
       return created?.id ?? null;
     },
     rename: (id, name) => {
-      const old = playlists.find((p) => p.id === id)?.name;
       attempt(api.renamePlaylist(id, name)).then((r) => {
         afterEdit();
-        if (r && old !== undefined) pushUndo(`Renamed to "${name}"`, () => api.renamePlaylist(id, old));
+        if (r) pushUndo(`Renamed to "${name}"`, ["rename_playlist"]);
       });
     },
     setColor: async (ids, color) => {
-      const old = playlists.filter((p) => ids.includes(p.id)).map((p) => [p.id, p.color ?? null] as const);
       for (const id of ids) if ((await attempt(api.setPlaylistColor(id, color))) === null) break;
       await afterEdit();
-      pushUndo(color ? "Coloured playlist" : "Cleared playlist colour", async () => {
-        for (const [id, c] of old) await api.setPlaylistColor(id, c);
-      });
+      pushUndo(color ? "Coloured playlist" : "Cleared playlist colour", ["set_playlist_color"]);
     },
     move: async (ids, target) => {
-      const before = playlists.filter((p) => ids.includes(p.id)).sort((x, y) => x.position - y.position);
       try {
         if (target !== "top" && "into" in target) {
           for (const id of ids) await api.movePlaylist(id, target.into, null);
@@ -470,29 +436,23 @@ export default function App() {
         setError(String(e));
       }
       await afterEdit();
-      pushUndo(ids.length === 1 ? "Moved playlist" : `Moved ${ids.length} items`, async () => {
-        for (const p of before) await api.movePlaylist(p.id, p.parent_id, p.position);
-      });
+      pushUndo(ids.length === 1 ? "Moved playlist" : `Moved ${ids.length} items`, ["move_playlist"]);
     },
     remove: async (ids) => {
-      const saved = await attempt(snapshot(ids));
+      const name = playlists.find((p) => p.id === ids[0])?.name;
       for (const id of ids) if ((await attempt(api.deletePlaylist(id))) === null) break;
       const remaining = await api.playlists();
       setPlaylists(remaining);
       if (openPlaylist !== null && !remaining.some((p) => p.id === openPlaylist)) setView({ kind: "collection" });
-      if (!saved?.length) return;
       // Its tracks stay in the collection, which holds every track: only
       // deleting them from the collection sends them to the Trash.
-      const what = ids.length === 1 ? `"${saved[0].p.name}"` : `${ids.length} items`;
-      pushUndo(`Deleted ${what}`, async () => {
-        await recreate(saved);
-        await load();
-      });
+      const what = ids.length === 1 ? `"${name}"` : `${ids.length} items`;
+      pushUndo(`Deleted ${what}`, ["delete_playlist"]);
     },
     merge: async (ids, name) => {
       const merged = await attempt(api.mergePlaylists(ids, name));
       await afterEdit();
-      if (merged) pushUndo(`Merged into "${name}"`, () => api.deletePlaylist(merged.playlist.id));
+      if (merged) pushUndo(`Merged into "${name}"`, ["merge_playlists"]);
       return merged?.playlist.id ?? null;
     },
     group: async (field) => {
@@ -502,14 +462,7 @@ export default function App() {
       const all = await api.playlists();
       setPlaylists(all);
       if (openPlaylist !== null && !all.some((p) => p.id === openPlaylist)) setView({ kind: "collection" });
-      const [edit] = await api.listEdits(1).catch(() => []);
-      const label = `Grouped by ${field === "bpm" ? "BPM" : field}`;
-      toast(`${label}: ${r.playlists} playlists`);
-      if (edit && !edit.undone)
-        pushUndo(label, async () => {
-          await api.undoEdit(edit.id);
-          await load();
-        });
+      pushUndo(`Grouped by ${field === "bpm" ? "BPM" : field}: ${r.playlists} playlists`, ["group_into_playlists"]);
     },
   };
 
@@ -546,9 +499,7 @@ export default function App() {
     if (!r) return;
     afterEdit(r);
     const n = trackIds.length;
-    pushUndo(`Added ${n} ${n === 1 ? "track" : "tracks"} to "${playlist.name}"`, () =>
-      api.setPlaylistTracks(playlistId, existing),
-    );
+    pushUndo(`Added ${n} ${n === 1 ? "track" : "tracks"} to "${playlist.name}"`, ["add_to_playlist"]);
   };
   const addTracksRef = useRef(addTracks);
   addTracksRef.current = addTracks;
@@ -559,7 +510,7 @@ export default function App() {
     if (!created) return;
     const r = await attempt(api.addToPlaylist(created.id, trackIds));
     await afterEdit(r ?? undefined);
-    pushUndo(`Created "${name}"`, () => api.deletePlaylist(created.id));
+    pushUndo(`Created "${name}"`, ["add_to_playlist", "create_playlist"]);
   };
 
   // Stick playlist edits patch the stick's export.pdb, then re-read the stick.
@@ -574,7 +525,7 @@ export default function App() {
   /** A stick edit, undone by putting the stick's previous export.pdb back. */
   const stickStep = <T,>(path: string, label: string, edit: Promise<T>) =>
     stickEdit(edit).then((r) => {
-      if (r !== null) pushUndo(label, () => api.undoDeviceEdit(path));
+      if (r !== null) pushStickUndo(label, () => api.undoDeviceEdit(path));
       return r;
     });
   const deviceEdits: DeviceEdits = {
@@ -647,7 +598,7 @@ export default function App() {
       const parts = [r.added ? `Added ${n(r.added)} to ${stick}` : `Nothing new for ${stick}`];
       if (r.already_there) parts.push(`${n(r.already_there)} already on it`);
       if (r.missing.length) parts.push(`${r.missing.length} missing their audio file`);
-      if (r.added) pushUndo(parts.join(" · "), () => api.undoDeviceEdit(path));
+      if (r.added) pushStickUndo(parts.join(" · "), () => api.undoDeviceEdit(path));
       else toast(parts.join(" · "));
     },
     [stickEdit, devices],
@@ -673,11 +624,10 @@ export default function App() {
         setAsk({ kind: "new", trackIds });
       } else if (target.trackDrop === "row" && from && from.playlistId === openPlaylist) {
         const to = reorderTarget(from.positions, Number(target.position));
-        const before = playlistIdsRef.current ?? [];
         attempt(api.reorderPlaylist(from.playlistId, from.positions, to)).then((r) => {
           if (!r) return;
           afterEdit(r);
-          pushUndo("Reordered", () => api.setPlaylistTracks(from.playlistId, before));
+          pushUndo("Reordered", ["reorder_playlist"]);
           // The moved entries are now at to, to + 1, …: keep them selected.
           setSelectedKeys(new Set(from.positions.map((_, i) => `${r.track_ids[to + i]}:${to + i + 1}`)));
         });
@@ -727,32 +677,35 @@ export default function App() {
   removeSelected.current = () => {
     if (openPlaylist === null) return;
     const positions = [...selectedKeys].map((key) => Number(key.split(":")[1]) - 1);
-    const before = playlistIds ?? [];
     const id = openPlaylist;
     attempt(api.removeFromPlaylist(id, positions)).then((r) => {
       if (!r) return;
       afterEdit(r);
       const n = positions.length;
-      pushUndo(`Removed ${n} ${n === 1 ? "track" : "tracks"} from the playlist`, () => api.setPlaylistTracks(id, before));
+      pushUndo(`Removed ${n} ${n === 1 ? "track" : "tracks"} from the playlist`, ["remove_from_playlist"]);
       setSelectedKeys(new Set());
     });
   };
 
+  useEffect(closeDialogOnEscape, []);
+
   // ⌘Z undoes the last edit; afterwards everything on screen is re-read.
   useEffect(() => {
-    onUndone(async () => {
-      setPlaylists(await api.playlists());
-      refreshTrash();
+    onUndone((library) => {
+      if (library) {
+        load();
+        refreshDecks();
+      }
       setStickVersion((v) => v + 1);
-      const open = openPlaylistRef.current;
-      if (open !== null) setPlaylistIds(await api.playlistTrackIds(open).catch(() => null));
     });
     const onKey = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.code !== "KeyZ") return;
-      // A text field with typing in it keeps ⌘Z for the text; an untouched one
-      // (the name box after creating a playlist) doesn't.
+      if (dialogOpen()) return;
+      // A text field keeps ⌘Z for its text, except the name box a new playlist
+      // opens in, until something is typed there.
       const field = e.target as HTMLInputElement;
-      if (field.matches?.("input, textarea") && field.value !== field.defaultValue) return;
+      const untouchedName = field.matches?.(".tree-rename") && field.value === field.defaultValue;
+      if (isTextEntry(field) && !untouchedName) return;
       e.preventDefault();
       undoLast();
     };
@@ -840,7 +793,7 @@ export default function App() {
   const previewTarget = useRef<{ id: number | null; durationUs: number }>({ id: null, durationUs: 0 });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || dialogOpen()) return;
       if (e.key.toLowerCase() === "f") {
         e.preventDefault();
         searchRef.current?.focus();
@@ -971,10 +924,7 @@ export default function App() {
       return next;
     });
     await afterTrashChange();
-    pushUndo(`Moved ${r.count} ${r.count === 1 ? "track" : "tracks"} to the Trash`, async () => {
-      await api.restoreFromTrash(ids);
-      await load();
-    });
+    pushUndo(`Moved ${r.count} ${r.count === 1 ? "track" : "tracks"} to the Trash`, ["remove_tracks"]);
   };
   const restoreTracks = async (ids: number[]) => {
     const r = await attempt(api.restoreFromTrash(ids));
@@ -1046,7 +996,7 @@ export default function App() {
   };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.code !== "KeyI" || e.shiftKey || e.altKey) return;
+      if (!(e.metaKey || e.ctrlKey) || e.code !== "KeyI" || e.shiftKey || e.altKey || dialogOpen()) return;
       if ((e.target as HTMLElement).closest("input, textarea")) return;
       e.preventDefault();
       editSelected.current();
@@ -1184,14 +1134,15 @@ export default function App() {
       toast,
     );
   };
-  const playlistFile = async (action: { importInto: number | null } | { export: Playlist }) => {
+  const playlistFile = async (action: { importInto: number | null } | { export: Playlist; as: "m3u8" | "txt" }) => {
     if ("export" in action) {
       const path = await saveDialog({
         title: `Export "${action.export.name}"`,
-        defaultPath: `${action.export.name.replace(/[/:]/g, "-")}.m3u8`,
+        defaultPath: `${action.export.name.replace(/[/:]/g, "-")}.${action.as}`,
         filters: [
-          { name: "Playlist (m3u8)", extensions: ["m3u8"] },
-          { name: "Track list (tab-separated text)", extensions: ["txt"] },
+          action.as === "m3u8"
+            ? { name: "Playlist (m3u8)", extensions: ["m3u8"] }
+            : { name: "Track list (tab-separated text)", extensions: ["txt"] },
         ],
       });
       if (!path) return;
@@ -1210,7 +1161,7 @@ export default function App() {
     if (!r) return;
     await load();
     setView({ kind: "playlist", id: r.playlist_id });
-    pushUndo(`Imported "${r.name}"`, () => api.deletePlaylist(r.playlist_id));
+    pushUndo(`Imported "${r.name}"`, ["import_m3u"]);
     const gone = r.missing.length ? ` · ${r.missing.length} not found` : "";
     toast(`"${r.name}": ${r.tracks} tracks${r.added ? `, ${r.added} new to the collection` : ""}${gone}`);
   };
@@ -1274,8 +1225,8 @@ export default function App() {
             ? [`${n} new ${n === 1 ? "track" : "tracks"} in your collection too`]
             : []
           : [`Added ${n} ${n === 1 ? "track" : "tracks"}`];
-        if (!placed && r.already_in_library) parts.push(`${r.already_in_library} already in the library`);
-        if (r.failed_count) parts.push(`${r.failed_count} couldn't be read`);
+        if (!placed && r.already_in_library) parts.push(`${r.already_in_library} already in the collection`);
+        if (r.failed_count) parts.push(unreadable(r));
         if (parts.length) toast(parts.join(" · "));
         if (r.added.length) analyze();
         if (r.failed.length) console.warn("Files TuneOx couldn't read:", r.failed);
@@ -1439,16 +1390,9 @@ export default function App() {
       current = false;
     };
   }, [menu, onDevice, myTags, menuChosen]);
-  /** Offers Cmd+Z for the My Tag edit just made: the core recorded it. */
-  const undoableTagEdit = async (label: string) => {
-    const [edit] = await api.listEdits(1).catch(() => []);
-    if (!edit || edit.undone) return;
-    pushUndo(label, async () => {
-      await api.undoEdit(edit.id);
-      await refreshMyTags();
-      setView((v) => ({ ...v }));
-    });
-  };
+  /** Offers Cmd+Z for the My Tag edit just made. */
+  const undoableTagEdit = (label: string) =>
+    pushUndo(label, ["create_my_tag", "rename_my_tag", "move_my_tag", "delete_my_tag", "tag_tracks", "untag_tracks"]);
   // Quietly, once the pages are in: no decks, artwork or My Tags (which
   // would call back here).
   reloadRef.current = () => {
@@ -1590,10 +1534,7 @@ export default function App() {
       if (!r) return;
       await load();
       const failed = r.failed.length ? ` · ${r.failed.length} failed: ${r.failed[0].error}` : "";
-      toast(`Converted ${r.converted.length} to ${format.toUpperCase()}; the originals are kept${failed}`, {
-        label: "Undo",
-        run: () => run("undo", {}).then(load, toast),
-      });
+      pushUndo(`Converted ${r.converted.length} to ${format.toUpperCase()}; the originals are kept${failed}`, ["convert_files"]);
     };
     const cueItems: MenuItem[] = [
       {
@@ -1939,8 +1880,8 @@ export default function App() {
               </button>
               <button
                 className="icon-button"
-                data-tip={importing ? progressLabel(importing) : "Import from or export to rekordbox…"}
-                aria-label="Import from rekordbox"
+                data-tip={importing ? progressLabel(importing) : "Import, watch folders, export to rekordbox…"}
+                aria-label="Import"
                 onClick={(e) => {
                   const rect = e.currentTarget.getBoundingClientRect();
                   setImportMenu({ x: rect.left, y: rect.top - 70 });
@@ -2039,7 +1980,7 @@ export default function App() {
                 )}
                 {!onDevice && !playlistLength && lastImport && (
                   <span className="muted">
-                    Imported {lastImport.tracks.found.toLocaleString()} tracks, {lastImport.playlists.found} playlists and{" "}
+                    Imported {lastImport.tracks.found.toLocaleString()} tracks ({lastImport.tracks.created.toLocaleString()} new), {lastImport.playlists.found} playlists and{" "}
                     {lastImport.cues.toLocaleString()} cues in {(lastImport.elapsed_ms / 1000).toFixed(1)} s
                   </span>
                 )}
@@ -2065,7 +2006,10 @@ export default function App() {
                     const r = await attempt(api.addFiles(paths));
                     if (!r) return [];
                     await load();
-                    toast(`Added ${r.added.length} ${r.added.length === 1 ? "track" : "tracks"}`);
+                    const parts = [`Added ${r.added.length} ${r.added.length === 1 ? "track" : "tracks"}`];
+                    if (r.already_in_library) parts.push(`${r.already_in_library} already in the collection`);
+                    if (r.failed_count) parts.push(unreadable(r));
+                    toast(parts.join(" · "));
                     if (r.added.length) analyze();
                     return r.track_ids;
                   }}
@@ -2332,10 +2276,7 @@ export default function App() {
           tracks={tracks}
           playlists={playlists}
           onMerged={(n) => {
-            toast(`Merged ${n} duplicate ${n === 1 ? "track" : "tracks"} (they're in the trash)`, {
-              label: "Undo",
-              run: () => run("undo", {}).then(load, toast),
-            });
+            pushUndo(`Merged ${n} duplicate ${n === 1 ? "track" : "tracks"} (they're in the trash)`, ["merge_duplicate_tracks"]);
             load();
           }}
           onClose={() => setDeduping(false)}
@@ -2359,18 +2300,7 @@ export default function App() {
             refreshStaged().catch(() => {});
           }}
           onApplied={(title) => {
-            toast(`Applied: ${title}`, {
-              label: "Undo",
-              run: async () => {
-                try {
-                  await run("undo", {});
-                  toast(`Undone: ${title}`);
-                  load();
-                } catch (e) {
-                  toast(e);
-                }
-              },
-            });
+            pushUndo(`Applied: ${title}`, ["apply_change_set"]);
             load();
           }}
         />
@@ -2388,6 +2318,13 @@ function progressLabel(p: Progress | "starting"): string {
 
 function capitalize(text: string) {
   return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** "2 couldn't be read: a.mp3, b.wav", naming the first three. */
+function unreadable(r: AddFilesReport): string {
+  const names = r.failed.slice(0, 3).map((f) => f.path.split("/").pop());
+  const more = r.failed_count - names.length;
+  return `${r.failed_count} couldn't be read: ${names.join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
 }
 
 function Welcome({

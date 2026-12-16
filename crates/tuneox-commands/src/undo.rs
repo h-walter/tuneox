@@ -47,12 +47,15 @@ pub struct Edit {
     pub files: u32,
     /// Undone, and waiting to be redone.
     pub undone: bool,
+    /// TuneOx made it by itself (a stick plugged in, a watched folder).
+    pub background: bool,
 }
 
 impl From<tuneox_library::Edit> for Edit {
     fn from(e: tuneox_library::Edit) -> Self {
         Self {
             id: e.id,
+            background: tuneox_library::BACKGROUND.contains(&e.command.as_str()),
             command: e.command,
             made_at: e.made_at,
             rows: e.rows,
@@ -109,7 +112,7 @@ pub struct Undo;
 
 impl Command for Undo {
     const NAME: &'static str = "undo";
-    const DESCRIPTION: &'static str = "Undoes the newest library edit not yet undone, whoever made it (the app, the CLI or an MCP client): tags, playlists, trash, grids, imports, and tags it wrote into audio files. Edits undo newest first; pass id to undo only that edit. Fails, changing nothing, if the same values were changed since outside the record (e.g. on a deck). Doesn't touch USB sticks (see undo_device_edit).";
+    const DESCRIPTION: &'static str = "Undoes the newest library edit not yet undone, whoever made it (the app, the CLI or an MCP client): tags, playlists, trash, cues (the decks' too), grids, imports, and tags it wrote into audio files. Edits undo newest first; pass id to undo only that edit (it may be under edits marked background). Fails, changing nothing, if the same values were changed since outside the record. Doesn't touch USB sticks (see undo_device_edit).";
     const EFFECT: Effect = Effect::Edit;
     type Input = StepInput;
     type Output = StepOutput;

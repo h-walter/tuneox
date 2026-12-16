@@ -151,11 +151,6 @@ export function Dialog({
   onSubmit: (value: string) => void;
   onCancel: () => void;
 }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onCancel();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onCancel]);
   return (
     <div className="dialog-backdrop" onMouseDown={onCancel}>
       <form

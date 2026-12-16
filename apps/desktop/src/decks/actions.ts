@@ -421,35 +421,33 @@ export function applyPlayerSettings(status: {
 // ── Cue colours and names ───────────────────────────────────────────────────
 
 /** Sets the colour (palette index, null = the slot's default) of a cue on
- *  `deck`'s track; Undo puts the old one back. */
+ *  `deck`'s track. */
 export function cueColor(deck: DeckId, target: CueTarget, color: number | null): void {
   const track = store.deck(deck).track_id;
   if (track == null) return;
   commands
     .setCueColor(track, target, color)
-    .then((r) => {
+    .then(() => {
       refreshDecks();
-      const old = r.previous[0]?.color ?? null;
-      pushUndo("Cue colour changed", () => commands.setCueColor(track, target, old).then(refreshDecks));
+      pushUndo("Cue colour changed", ["set_cue_color"]);
     })
     .catch(toast);
 }
 
-/** Names a cue on `deck`'s track (empty removes the name); Undo restores it. */
+/** Names a cue on `deck`'s track (empty removes the name). */
 export function cueComment(deck: DeckId, target: CueTarget, comment: string): void {
   const track = store.deck(deck).track_id;
   if (track == null) return;
   commands
     .setCueComment(track, target, comment.trim() || null)
-    .then((r) => {
+    .then(() => {
       refreshDecks();
-      const old = r.previous[0]?.comment ?? null;
-      pushUndo("Cue renamed", () => commands.setCueComment(track, target, old).then(refreshDecks));
+      pushUndo("Cue renamed", ["set_cue_comment"]);
     })
     .catch(toast);
 }
 
-/** Flags or unflags a memory loop as an active loop; Undo flips it back. */
+/** Flags or unflags a memory loop as an active loop. */
 export function activeLoop(deck: DeckId, startUs: number, active: boolean): void {
   const track = store.deck(deck).track_id;
   if (track == null) return;
@@ -457,12 +455,12 @@ export function activeLoop(deck: DeckId, startUs: number, active: boolean): void
     .setActiveLoop(track, startUs, active)
     .then(() => {
       refreshDecks();
-      pushUndo(active ? "Active loop on" : "Active loop off", () => commands.setActiveLoop(track, startUs, !active).then(refreshDecks));
+      pushUndo(active ? "Active loop on" : "Active loop off", ["set_active_loop"]);
     })
     .catch(toast);
 }
 
-/** Turns hot cues into memory cues or back, or sorts the hot cues A, B, C… by time; Undo restores the cues. */
+/** Turns hot cues into memory cues or back, or sorts the hot cues A, B, C… by time. */
 export function convertCues(
   deck: DeckId,
   change: { hot_cues?: number[]; memory_cues?: number[]; sort_hot_cues?: boolean },
@@ -472,14 +470,14 @@ export function convertCues(
   if (track == null) return;
   commands
     .convertCues(track, change)
-    .then((r) => {
+    .then(() => {
       refreshDecks();
-      pushUndo(what, () => commands.setCues(track, r.previous).then(refreshDecks));
+      pushUndo(what, ["convert_cues"]);
     })
     .catch(toast);
 }
 
-/** Copies one track's cues onto others (replacing theirs); Undo restores them. */
+/** Copies one track's cues onto others (replacing theirs). */
 export function copyCues(from: number, to: number[]): void {
   commands
     .copyCues(from, to)
@@ -488,39 +486,28 @@ export function copyCues(from: number, to: number[]): void {
       const ids = r.tracks.map((t) => t.track_id);
       tracksEdited(ids);
       const n = r.tracks.length;
-      toast(`Cues pasted onto ${n} track${n === 1 ? "" : "s"}`);
-      pushUndo("Cues pasted", () =>
-        Promise.all(r.tracks.map((t) => commands.setCues(t.track_id, t.previous))).then(() => {
-          refreshDecks();
-          tracksEdited(ids);
-        }),
-      );
+      pushUndo(`Cues pasted onto ${n} track${n === 1 ? "" : "s"}`, ["copy_cues"]);
     })
     .catch(toast);
 }
 
 // ── Beat grid edits ─────────────────────────────────────────────────────────
 
-/** Runs a grid edit on `deck`'s track: the waveform and BPM update at once,
- *  and Undo puts the old grid back. */
+/** Runs a grid edit on `deck`'s track: the waveform and BPM update at once. */
 async function gridEdit(label: string, edit: Promise<GridEdit>): Promise<void> {
   try {
     const r = await edit;
     trackData.setGrid(r.track_id, r.beats);
     refreshDecks();
     tracksEdited([r.track_id]); // the row's BPM and the detail pane
-    pushUndo(label, async () => {
-      await commands.setBeatGrid(r.track_id, r.previous);
-      trackData.setGrid(r.track_id, r.previous);
-      refreshDecks();
-      tracksEdited([r.track_id]);
-    });
+    pushUndo(label, ["grid_"]);
   } catch (e) {
     toast(e);
   }
 }
 
-function refreshDecks() {
+/** Shows the decks as the engine has them, e.g. after cues changed in the library. */
+export function refreshDecks() {
   commands
     .status()
     .then((s) => s.decks.forEach((d) => store.applyDeck(d)))

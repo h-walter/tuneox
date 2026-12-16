@@ -285,6 +285,8 @@ export interface LibraryEdit {
   made_at: number;
   rows: number;
   undone: boolean;
+  /** TuneOx made it by itself (a stick plugged in, a watched folder). */
+  background: boolean;
 }
 
 export function run<T>(name: string, input: object = {}): Promise<T> {
@@ -477,7 +479,7 @@ export const api = {
   /** Recent library edits, newest first, from anyone (the app, CLI, MCP). */
   listEdits: (limit = 20) => run<{ edits: LibraryEdit[] }>("list_history_of_edits", { limit }).then((r) => r.edits),
   /** Undoes library edit `id`, if it's still the newest. */
-  undoEdit: (id: number) => run<{ edit: LibraryEdit | null }>("undo", { id }),
+  undoEdit: (id: number) => run<{ edit: LibraryEdit | null; file_errors: string[] }>("undo", { id }),
   undoDeviceEdit: (path: string) => run<{ undone: boolean }>("undo_device_edit", { path }),
   /** Copies stick tracks (library ids) to this Mac's collection; returns the copies' ids. */
   copyUsbTracks: (path: string, trackIds: number[]) =>

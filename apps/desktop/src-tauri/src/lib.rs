@@ -64,6 +64,14 @@ impl Contexts {
         if name == "subscribe_events" {
             return tuneox_commands::events::run_json(input);
         }
+        // These look at the newest edit, which may be a cue still on its way
+        // from a deck. Waited for without the player's lock: decks play on.
+        if matches!(name, "undo" | "redo" | "list_history_of_edits") {
+            let saves = self.player.lock().ok().and_then(|p| p.pending_saves());
+            if let Some(saves) = saves {
+                saves.wait();
+            }
+        }
         let background = BACKGROUND.contains(&name);
         let ctx = if background || OFF_LIBRARY.contains(&name) {
             &self.background

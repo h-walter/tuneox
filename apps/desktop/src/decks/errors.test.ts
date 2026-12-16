@@ -26,8 +26,8 @@ describe("friendlyError", () => {
   });
 
   test("other messages pass through, minus API prefixes", () => {
-    expect(friendlyError("Error: not found: the audio file of track 5: /Music/a.mp3")).toBe(
-      "not found: the audio file of track 5: /Music/a.mp3",
+    expect(friendlyError("Error: not found: the audio file of \"A: B\": /Music/a.mp3")).toBe(
+      'Can\'t find the audio file of "A: B": /Music/a.mp3',
     );
     expect(friendlyError("invalid input: a scrub \"move\" needs position_us")).toBe('a scrub "move" needs position_us');
     expect(friendlyError("130.00 BPM is +4.00 % from the track's 125.00 BPM, outside the ±6 % tempo range")).toBe(

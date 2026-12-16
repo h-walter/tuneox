@@ -56,6 +56,7 @@ export function Explorer({ path, onOpen, onAdd, onLoad }: Props) {
     const id = f.track_id ?? (await add([f.path]))[0];
     if (id != null) onLoad(id);
   };
+  const fresh = listing?.files.filter((f) => f.track_id == null) ?? [];
   if (!listing) return <p className="muted explorer-empty">Reading…</p>;
   return (
     <div className="explorer">
@@ -66,9 +67,9 @@ export function Explorer({ path, onOpen, onAdd, onLoad }: Props) {
         <span className="muted explorer-path" title={listing.path ?? ""}>
           {listing.path ?? "Places"}
         </span>
-        {listing.files.length > 0 && (
-          <button className="link-button" onClick={() => add(listing.files.map((f) => f.path))}>
-            Add all {listing.files.length} to the collection
+        {fresh.length > 0 && (
+          <button className="link-button" onClick={() => add(fresh.map((f) => f.path))}>
+            {fresh.length === listing.files.length ? `Add all ${fresh.length}` : `Add the ${fresh.length} new`} to the collection
           </button>
         )}
       </div>

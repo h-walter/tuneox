@@ -43,6 +43,14 @@ const TRACKED: &[&str] = &[
 const KEPT: i64 = 100;
 const KEPT_BYTES: i64 = 256 << 20;
 
+/// Edits TuneOx makes by itself (a stick plugged in, a watched folder).
+/// They don't stand in the way of undoing an older edit by id.
+pub const BACKGROUND: &[&str] = &[
+    "import_usb_changes",
+    "import_usb_history",
+    "scan_watch_folders",
+];
+
 /// One recorded edit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Edit {
@@ -94,12 +102,27 @@ impl Library {
     /// undone edits (they can't be redone after a new one). Returns it, or
     /// `None` if nothing changed.
     pub fn finish(&self, recording: Recording, command: &str) -> Result<Option<Edit>> {
+        self.store(recording, command, true)
+    }
+
+    /// [`finish`](Self::finish) for an edit made beside the command running
+    /// on another connection (a deck's save): the file writes waiting for
+    /// their edit are that command's, and are left to it.
+    pub fn finish_beside(&self, recording: Recording, command: &str) -> Result<Option<Edit>> {
+        self.store(recording, command, false)
+    }
+
+    fn store(&self, recording: Recording, command: &str, take_files: bool) -> Result<Option<Edit>> {
         let mut session = recording.0;
-        let files: u32 = self.conn.query_row(
-            "SELECT count(*) FROM file_write WHERE edit_id IS NULL",
-            [],
-            |r| r.get(0),
-        )?;
+        let files: u32 = if take_files {
+            self.conn.query_row(
+                "SELECT count(*) FROM file_write WHERE edit_id IS NULL",
+                [],
+                |r| r.get(0),
+            )?
+        } else {
+            0
+        };
         if session.is_empty() && files == 0 {
             return Ok(None);
         }
@@ -114,6 +137,10 @@ impl Library {
             }
         }
         drop(session);
+        // Rows changed and put back, e.g. files that turned out unreadable.
+        if rows == 0 && files == 0 {
+            return Ok(None);
+        }
         let made_at = now_ms();
         let tx = self.conn.unchecked_transaction()?;
         tx.execute("DELETE FROM edit_log WHERE undone = 1", [])?;
@@ -135,10 +162,12 @@ impl Library {
                  WHERE kept > ?2 AND id <> ?3)",
             params![id - KEPT, KEPT_BYTES, id],
         )?;
-        tx.execute(
-            "UPDATE file_write SET edit_id = ?1 WHERE edit_id IS NULL",
-            [id],
-        )?;
+        if take_files {
+            tx.execute(
+                "UPDATE file_write SET edit_id = ?1 WHERE edit_id IS NULL",
+                [id],
+            )?;
+        }
         tx.execute(
             "DELETE FROM file_write WHERE edit_id NOT IN (SELECT id FROM edit_log)",
             [],
@@ -206,7 +235,8 @@ impl Library {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Undoes the newest edit that isn't undone (it must be `id`, if given).
+    /// Undoes the newest edit that isn't undone (it must be `id`, if given,
+    /// with nothing newer but [`BACKGROUND`] edits).
     /// Returns it, or `None` if there's nothing to undo.
     pub fn undo(&self, id: Option<i64>) -> Result<Option<Edit>> {
         self.step(id, true)
@@ -218,14 +248,22 @@ impl Library {
     }
 
     fn step(&self, id: Option<i64>, undo: bool) -> Result<Option<Edit>> {
+        const COLUMNS: &str = "SELECT id, command, made_at, rows, changes, (SELECT count(*) FROM file_write WHERE edit_id = edit_log.id) FROM edit_log";
+        let background = BACKGROUND
+            .iter()
+            .map(|c| format!("'{c}'"))
+            .collect::<Vec<_>>()
+            .join(", ");
         let next = if undo {
-            "SELECT id, command, made_at, rows, changes, (SELECT count(*) FROM file_write WHERE edit_id = edit_log.id) FROM edit_log WHERE undone = 0 ORDER BY id DESC LIMIT 1"
+            format!(
+                "{COLUMNS} WHERE undone = 0 AND (?1 IS NULL OR id = ?1 OR command NOT IN ({background})) ORDER BY id DESC LIMIT 1"
+            )
         } else {
-            "SELECT id, command, made_at, rows, changes, (SELECT count(*) FROM file_write WHERE edit_id = edit_log.id) FROM edit_log WHERE undone = 1 ORDER BY id LIMIT 1"
+            format!("{COLUMNS} WHERE undone = 1 AND (?1 IS NULL OR 1) ORDER BY id LIMIT 1")
         };
         let Some((edit, changes)) = self
             .conn
-            .query_row(next, [], |r| {
+            .query_row(&next, [id], |r| {
                 Ok((
                     Edit {
                         id: r.get(0)?,
@@ -257,18 +295,25 @@ impl Library {
         } else {
             changes
         };
+        let stamps = self.stamp_columns()?;
         let tx = self.conn.unchecked_transaction()?;
         let applied = tx.apply_strm(
             &mut changes.as_slice(),
             None::<fn(&str) -> bool>,
-            |conflict, item: ChangesetItem| {
+            move |conflict, item: ChangesetItem| {
                 // A row to delete that's already gone went with its parent
-                // (ON DELETE CASCADE): skip it. Any other conflict means the
-                // library changed since, and stops the whole step.
+                // (ON DELETE CASCADE): skip it. One analysis has since filled
+                // in still goes, and so does a change whose only difference
+                // is when the row was last touched. Any other conflict means
+                // the library changed since, and stops the whole step.
                 let gone = conflict == ConflictType::SQLITE_CHANGESET_NOTFOUND
                     && item.op().is_ok_and(|op| op.code() == Action::SQLITE_DELETE);
                 if gone {
                     ConflictAction::SQLITE_CHANGESET_OMIT
+                } else if conflict == ConflictType::SQLITE_CHANGESET_DATA
+                    && harmless(&item, &stamps)
+                {
+                    ConflictAction::SQLITE_CHANGESET_REPLACE
                 } else {
                     ConflictAction::SQLITE_CHANGESET_ABORT
                 }
@@ -286,5 +331,44 @@ impl Library {
         )?;
         tx.commit()?;
         Ok(Some(edit))
+    }
+
+    /// Each tracked table's `updated_at` column, by position.
+    fn stamp_columns(&self) -> Result<Vec<(&'static str, usize)>> {
+        let mut out = Vec::new();
+        for table in TRACKED {
+            let at: Option<usize> = self
+                .conn
+                .query_row(
+                    "SELECT cid FROM pragma_table_info(?1) WHERE name = 'updated_at'",
+                    [table],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            out.extend(at.map(|at| (*table, at)));
+        }
+        Ok(out)
+    }
+}
+
+/// Whether a row that isn't as the edit left it can still be stepped: an
+/// added track (or its analysis) being taken out again, or an update where
+/// only `updated_at` moved.
+fn harmless(item: &ChangesetItem, stamps: &[(&str, usize)]) -> bool {
+    let Ok(op) = item.op() else { return false };
+    match op.code() {
+        Action::SQLITE_DELETE => {
+            ["track", "beat_grid", "analysis", "track_phrase"].contains(&op.table_name())
+        }
+        Action::SQLITE_UPDATE => (0..op.number_of_columns() as usize).all(|col| {
+            stamps.contains(&(op.table_name(), col))
+                || match (item.old_value(col), item.conflict(col)) {
+                    (Ok(old), Ok(now)) => old == now,
+                    // Not a column the edit changed.
+                    (Err(_), _) => true,
+                    _ => false,
+                }
+        }),
+        _ => false,
     }
 }
