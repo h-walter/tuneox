@@ -3,14 +3,17 @@
 // names shown for them, and the stick edits, which the library doesn't record.
 
 import { api, type LibraryEdit } from "./api";
-import { toast } from "./decks/toast";
+import { dismissToast, toast, toastError } from "./decks/toast";
 
 interface LibraryStep {
   label: string;
+  /** Its message, which goes once the step is undone. */
+  toast?: number;
   edits: LibraryEdit[];
 }
 interface StickStep {
   label: string;
+  toast?: number;
   at: number;
   undo: () => Promise<unknown>;
 }
@@ -50,14 +53,22 @@ export async function pushUndo(label: string, commands: string[]): Promise<void>
     toast(label); // nothing changed
     return;
   }
-  steps = [...steps, { label, edits }].slice(-LIMIT);
-  toast(label, { label: "Undo", run: undoLast });
+  const step: LibraryStep = { label, edits };
+  steps = [...steps, step].slice(-LIMIT);
+  offer(step);
+}
+
+/** Shows a step with its own Undo button, in place of the step before's. */
+function offer(step: LibraryStep | StickStep): void {
+  for (const s of [...steps, ...stickSteps]) if (s.toast !== undefined) dismissToast(s.toast);
+  step.toast = toast(step.label, { label: "Undo", run: () => undoLast(step) });
 }
 
 /** Records a stick edit and how to reverse it, and shows it with an Undo button. */
 export function pushStickUndo(label: string, undo: () => Promise<unknown>): void {
-  stickSteps = [...stickSteps, { label, at: Date.now(), undo }].slice(-LIMIT);
-  toast(label, { label: "Undo", run: undoLast });
+  const step: StickStep = { label, at: Date.now(), undo };
+  stickSteps = [...stickSteps, step].slice(-LIMIT);
+  offer(step);
 }
 
 /** Edits without a label of their own. */
@@ -79,15 +90,21 @@ const nameOf = (command: string) => {
   return NAMES[command] ?? words[0].toUpperCase() + words.slice(1);
 };
 
-/** Undoes the newest edit, library or stick. */
-export async function undoLast(): Promise<void> {
+/** Undoes the newest edit, library or stick. With `only`, just that step: not whatever was done since. */
+export async function undoLast(only?: LibraryStep | StickStep): Promise<void> {
   if (busy) return;
   busy = true;
   let library = false;
   try {
     const edits = await undoable();
     const stick = stickSteps[stickSteps.length - 1];
-    if (stick && (edits.length === 0 || stick.at >= edits[0].made_at)) {
+    const newest = stick && (edits.length === 0 || stick.at >= edits[0].made_at) ? stick : edits[0] && stepOf(edits[0]);
+    if (only && newest !== only) {
+      toast("Something else has changed since. ⌘Z undoes the newest change first.");
+      return;
+    }
+    if (newest?.toast !== undefined) dismissToast(newest.toast);
+    if (stick && newest === stick) {
       stickSteps = stickSteps.slice(0, -1);
       await stick.undo();
       toast(`Undone: ${stick.label}`);
@@ -107,7 +124,7 @@ export async function undoLast(): Promise<void> {
       return;
     }
   } catch (e) {
-    toast(e);
+    toastError(e);
   } finally {
     busy = false;
   }

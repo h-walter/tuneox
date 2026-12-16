@@ -15,6 +15,9 @@ import { run } from "../api";
 export const ZOOM_SPANS = [2, 4, 6, 8, 12, 16, 24, 32];
 export const DEFAULT_ZOOM = 3;
 
+/** Tempo ranges in ± percent, as on the players; 100 is WIDE. */
+export const TEMPO_RANGES = [6, 10, 16, 100] as const;
+
 export type TimeMode = "remaining" | "elapsed";
 
 /** Quantize resolutions in beats (rekordbox EXPORT's "Quantize Beat Value"). */
@@ -41,6 +44,10 @@ export interface Settings {
   quantizeBeats: QuantizeValue;
   syncPhase: SyncPhase;
   masterTempo: PerDeck<boolean>;
+  /** Tempo range per deck, ± percent. */
+  tempoRange: PerDeck<number>;
+  /** A hot cue pressed while its deck is paused plays only until released. */
+  hotCueGate: boolean;
   /** rekordbox's Smart Cue (off by default). */
   smartCue: boolean;
   /** Where decks park on load (off: 0:00). */
@@ -70,6 +77,8 @@ const PERSISTED: (keyof Settings)[] = [
   "quantizeBeats",
   "syncPhase",
   "masterTempo",
+  "tempoRange",
+  "hotCueGate",
   "smartCue",
   "autoCue",
   "autoCueLevel",
@@ -95,6 +104,8 @@ const defaults: Settings = {
   quantizeBeats: 1,
   syncPhase: "beat",
   masterTempo: [false, false, false, false],
+  tempoRange: [10, 10, 10, 10],
+  hotCueGate: false,
   smartCue: false,
   autoCue: "off",
   autoCueLevel: -60,
@@ -126,6 +137,8 @@ function valid(s: Settings): Settings {
     syncPhase: s.syncPhase === "bar" ? "bar" : "beat",
     fourDecks: s.fourDecks === true,
     masterTempo: pair(s.masterTempo, (v) => typeof v === "boolean", defaults.masterTempo),
+    tempoRange: pair(s.tempoRange, (v) => (TEMPO_RANGES as readonly unknown[]).includes(v), defaults.tempoRange),
+    hotCueGate: s.hotCueGate === true,
     smartCue: s.smartCue === true,
     autoCue: s.autoCue === "first_beat" || s.autoCue === "memory_cue" || s.autoCue === "first_sound" ? s.autoCue : "off",
     autoCueLevel: (AUTO_CUE_LEVELS as readonly number[]).includes(s.autoCueLevel) ? s.autoCueLevel : -60,
@@ -198,7 +211,7 @@ class SettingsStore {
   }
 
   /** Replaces one deck's entry of a per-deck pair. */
-  updateDeck<K extends "jump" | "loopBeats" | "timeMode" | "cueTab" | "masterTempo">(key: K, deck: DeckId, value: Settings[K][number]): void {
+  updateDeck<K extends "jump" | "loopBeats" | "timeMode" | "cueTab" | "masterTempo" | "tempoRange">(key: K, deck: DeckId, value: Settings[K][number]): void {
     this.update((s) => {
       const pair = [...s[key]] as Settings[K];
       pair[deck - 1] = value;

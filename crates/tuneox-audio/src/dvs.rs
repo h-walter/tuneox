@@ -700,7 +700,8 @@ fn open_input(config: &DvsConfig, bus: Arc<Bus>) -> std::result::Result<Opened, 
     for d in config.decks.iter().filter(|d| d.mode != DvsMode::Internal) {
         if d.input == 0 || d.input >= channels {
             return Err(format!(
-                "{name} has {channels} inputs; deck {} can't use inputs {}–{}",
+                "{name} has {channels} {}; deck {} can't use inputs {}–{}",
+                if channels == 1 { "input" } else { "inputs" },
                 d.deck,
                 d.input,
                 d.input + 1

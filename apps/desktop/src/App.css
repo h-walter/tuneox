@@ -67,6 +67,35 @@ button {
   flex-shrink: 0;
 }
 
+/* A small window: the toolbar's choices come before its spacing and the count. */
+@media (max-width: 1250px) {
+  .toolbar {
+    gap: 8px;
+    padding: 0 10px;
+  }
+
+  .toolbar-status {
+    display: none;
+  }
+
+  .toolbar .toolbar-decks {
+    gap: 5px;
+    margin-left: auto;
+  }
+
+  .toolbar .segmented button,
+  .toolbar .tool-toggle {
+    padding: 0 6px;
+    letter-spacing: 0;
+    white-space: nowrap;
+  }
+
+  .toolbar .segmented.compact button,
+  .toolbar .segmented .seg-label {
+    padding: 0 4px;
+  }
+}
+
 .brand {
   font-size: 16px;
   font-weight: 700;
@@ -107,12 +136,15 @@ button {
   display: flex;
   align-items: center;
   gap: 6px;
-  max-width: 360px;
-  overflow: hidden;
+  min-width: 0;
   white-space: nowrap;
-  text-overflow: ellipsis;
   color: var(--accent);
   font-variant-numeric: tabular-nums;
+}
+
+.toolbar-busy > span:last-of-type {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .spinner {
@@ -162,6 +194,7 @@ button {
 }
 
 .main {
+  position: relative;
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -211,6 +244,8 @@ button {
   flex-direction: column;
   flex-shrink: 0;
   width: 56px;
+  overflow: hidden auto;
+  scrollbar-width: none;
   padding-top: 6px;
   border-right: 1px solid var(--border);
   background: var(--bg);
@@ -243,6 +278,27 @@ button {
 .rail-button.trash {
   margin-top: auto;
   margin-bottom: 6px;
+}
+
+/* A short window: icons only, so all the sections stay in reach. */
+@media (max-height: 760px) {
+  .rail-button {
+    flex: 1 0 28px;
+    justify-content: center;
+    max-height: 48px;
+    padding: 0;
+    font-size: 0;
+    gap: 0;
+  }
+
+  .rail-button.trash {
+    margin-bottom: 0;
+  }
+
+  .sidebar .sidebar-footer .review-button {
+    width: auto;
+    font-size: 11px;
+  }
 }
 
 .rail-count {
@@ -350,7 +406,6 @@ button {
 }
 
 .link-button {
-  width: 100%;
   padding: 6px 0;
   border: none;
   background: none;
@@ -404,6 +459,13 @@ button {
   letter-spacing: 0.03em;
   text-transform: uppercase;
   cursor: default;
+}
+
+/* Inside the heading, where the row's edge can't cut it off. */
+.th:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: 4px;
 }
 
 .th:hover,
@@ -481,6 +543,16 @@ button {
 
 .align-center {
   text-align: center;
+}
+
+.color-swatch {
+  display: inline-block;
+  flex: none;
+  width: 11px;
+  height: 11px;
+  margin-right: 8px;
+  border-radius: 3px;
+  vertical-align: -1px;
 }
 
 /* Track warnings: an amber ⚠, faint once dismissed, with a tooltip */
@@ -612,7 +684,25 @@ button {
 .rating {
   color: #e8cc2e;
   font-size: 11px;
-  letter-spacing: 1px;
+  text-overflow: clip;
+}
+
+/* Empty stars show while the mouse is on the row. */
+.rating button {
+  padding: 0;
+  border: none;
+  background: none;
+  color: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+.rating button.on {
+  color: inherit;
+}
+
+.tr:hover .rating button:not(.on) {
+  color: var(--faint);
 }
 
 /* Detail panel */
@@ -901,6 +991,27 @@ button {
   padding-right: 8px;
 }
 
+/* Opens a stick's tree without leaving the list that's showing. */
+.device-toggle {
+  flex-shrink: 0;
+  width: 26px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.device-toggle:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.device-row .tree-item {
+  min-width: 0;
+  padding-left: 2px;
+}
+
 .link-export label.tree-item {
   display: flex;
   align-items: center;
@@ -946,15 +1057,12 @@ button {
   color: var(--text, #fff);
 }
 
-/* Instant tooltips (the native title one takes a second or two). */
-[data-tip]:hover::after {
-  content: attr(data-tip);
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 80;
+/* tooltip.ts */
+.tooltip {
+  position: fixed;
+  z-index: 200;
   width: max-content;
-  max-width: 220px;
+  max-width: 260px;
   padding: 5px 8px;
   border: 1px solid var(--border);
   border-radius: 5px;
@@ -962,8 +1070,11 @@ button {
   color: var(--text, #e8e8e8);
   font-size: 11.5px;
   line-height: 1.35;
-  white-space: normal;
   pointer-events: none;
+}
+
+.tooltip[hidden] {
+  display: none;
 }
 
 .tree-rename {
@@ -1066,11 +1177,26 @@ body.dragging-track [data-track-drop="row"].drop-hover {
   height: 30px;
   margin-bottom: 14px;
   padding: 0 8px;
-  border: 1px solid var(--accent);
+  border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--bg, #111);
   color: inherit;
   font: inherit;
+}
+
+.dialog input:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+/* Beside a label or other fields, so in line with them. */
+.dialog .dialog-field input,
+.dialog .smart-rule input {
+  margin-bottom: 0;
+}
+
+.nowrap {
+  white-space: nowrap;
 }
 
 .dialog-buttons {
@@ -1162,27 +1288,20 @@ body.dragging-track .tree-drop-new.drop-hover {
 }
 
 /* Files dragged in from Finder */
-.drop-overlay {
+.drop-banner {
   position: fixed;
-  inset: 12px;
+  bottom: 24px;
+  left: 50%;
   z-index: 90;
-  display: grid;
-  place-content: center;
+  max-width: 90vw;
+  padding: 10px 18px;
   border: 2px dashed var(--accent);
-  border-radius: 12px;
-  background: rgba(15, 16, 19, 0.85);
+  border-radius: 10px;
+  background: rgba(15, 16, 19, 0.95);
   color: #fff;
-  text-align: center;
-  font-size: 18px;
   font-weight: 600;
+  transform: translateX(-50%);
   pointer-events: none;
-}
-
-.drop-overlay p {
-  margin: 6px 0 0;
-  color: var(--muted);
-  font-size: 13px;
-  font-weight: 400;
 }
 
 .sidebar-footer {
@@ -1222,6 +1341,21 @@ body.dragging-track .tree-drop-new.drop-hover {
   height: 28px;
   margin: 0;
   border-color: var(--border);
+}
+
+.edit-grid select {
+  flex: 1;
+  height: 28px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.edit-colour {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .edit-grid input:focus {
@@ -1266,13 +1400,6 @@ body.dragging-track .tree-drop-new.drop-hover {
 }
 
 /* At the bottom of the window, tips open upwards. */
-.sidebar-footer [data-tip]:hover::after {
-  top: auto;
-  right: auto;
-  bottom: calc(100% + 6px);
-  left: 0;
-}
-
 .link-button.danger-link {
   color: #e5736f;
 }
@@ -1374,6 +1501,12 @@ body.dragging-track .tree-drop-new.drop-hover {
   text-transform: none;
   letter-spacing: normal;
   cursor: pointer;
+}
+
+/* Each on its own line under the footer's icons. */
+.sidebar-footer .review-button {
+  width: 100%;
+  text-align: left;
 }
 
 /* Reviewing an agent's staged changes */
@@ -1807,8 +1940,12 @@ body.dragging-track .tree-drop-new.drop-hover {
   gap: 6px;
   margin: 4px 0;
 }
-.smart-rule input {
+.dialog .smart-rule input {
   width: 110px;
+}
+
+.dialog .smart-rule input[type="date"] {
+  width: 150px;
 }
 
 .edit-lock {
@@ -1887,11 +2024,14 @@ body.dragging-track .tree-drop-new.drop-hover {
   flex: 1;
   min-height: 0;
 }
+.explorer-empty {
+  padding: 0 16px;
+}
 .explorer-bar {
   display: flex;
   gap: 12px;
   align-items: center;
-  padding: 4px 0 8px;
+  padding: 4px 16px 8px;
 }
 .explorer-path {
   overflow: hidden;
@@ -1908,7 +2048,7 @@ body.dragging-track .tree-drop-new.drop-hover {
   background: none;
   border: none;
   color: inherit;
-  padding: 3px 4px;
+  padding: 3px 16px;
   cursor: pointer;
   text-align: left;
   width: 100%;
@@ -1916,15 +2056,34 @@ body.dragging-track .tree-drop-new.drop-hover {
 .explorer-folder:hover {
   background: var(--border);
 }
+/* Fixed: long names shorten so Add and Load stay in view. */
 .explorer-files {
   width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
   margin-top: 6px;
+}
+.explorer-files .narrow {
+  width: 54px;
+}
+.explorer-files .play {
+  width: 34px;
+  padding-left: 16px;
+}
+.explorer-files .actions {
+  width: 150px;
+  padding-right: 16px;
+  text-align: right;
+}
+.explorer-files .unreadable {
+  color: var(--faint);
 }
 .explorer-files th,
 .explorer-files td {
   text-align: left;
   padding: 3px 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .explorer-files tbody tr:hover {
@@ -1940,4 +2099,13 @@ body.dragging-track .tree-drop-new.drop-hover {
   margin: 0 12px 6px 26px;
   color: var(--muted);
   font-size: 12px;
+}
+
+/* A small window with the Assistant open: it takes the track panel's place,
+   so the list keeps its room. */
+@media (max-width: 1250px) {
+  .body:has(> .ai-panel:not([hidden])) > .detail,
+  .body:has(> .ai-panel:not([hidden])) > .splitter:has(+ .detail) {
+    display: none;
+  }
 }

@@ -4,7 +4,7 @@
 
 import { api } from "./api";
 import { store } from "./decks/store";
-import { toast } from "./decks/toast";
+import { toastError } from "./decks/toast";
 
 /** Gathers edits made together into one write. */
 const WAIT_MS = 500;
@@ -37,7 +37,7 @@ export function saveStickEdits(ids: number[]): void {
     try {
       if ((await api.saveToStick(batch)).tags > 0) saved();
     } catch (e) {
-      toast(`Not saved on the stick: ${e}`);
+      toastError(`Not saved on the stick: ${e}`);
     }
   }, WAIT_MS);
 }

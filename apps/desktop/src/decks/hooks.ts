@@ -8,7 +8,7 @@ import { saveFailedMessage } from "./errors";
 import { preview } from "./preview";
 import { settings, type Settings } from "./settings";
 import { store, type DeckView } from "./store";
-import { toast, toastStore, type Toast } from "./toast";
+import { toast, toastError, toastStore, type Toast } from "./toast";
 import { trackData, type TrackData } from "./trackData";
 import { DECKS, type DeckId, type MixerState } from "./types";
 
@@ -73,7 +73,7 @@ export function useDeckEngine(): void {
         store.applyDeck(state, sent_at_ms);
       }),
       onMixerEvent(applyEngineMixer),
-      onSaveFailed((failure) => toast(saveFailedMessage(failure))),
+      onSaveFailed((failure) => toastError(saveFailedMessage(failure))),
       onPreviewEvent((event) => {
         const { sent_at_ms, ...state } = event;
         preview.apply(state, sent_at_ms);
@@ -87,10 +87,10 @@ export function useDeckEngine(): void {
         preview.apply(status.preview);
         applyPlayerSettings(status);
         // Without a device the engine still runs, silently.
-        if (status.output?.error) toast(`No audio output: ${status.output.error}`);
+        if (status.output?.error) toastError(`No audio output: ${status.output.error}`);
         else if (status.output?.note) toast(status.output.note);
       })
-      .catch(toast);
+      .catch(toastError);
     const loaded: (number | null)[] = [null, null];
     const follow = (deck: DeckId) => {
       const id = store.view(deck).state.track_id;

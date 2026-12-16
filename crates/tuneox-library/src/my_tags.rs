@@ -348,33 +348,6 @@ fn tag_comment(comment: Option<&str>, tags: Option<&str>) -> Option<String> {
     (!out.is_empty()).then_some(out)
 }
 
-#[cfg(test)]
-mod comment_tests {
-    use super::tag_comment;
-
-    #[test]
-    fn my_tag_block_goes_in_front_and_comes_off() {
-        assert_eq!(
-            tag_comment(Some("great intro"), Some("Techno / Synth")).as_deref(),
-            Some("/* Techno / Synth */ great intro")
-        );
-        assert_eq!(
-            tag_comment(Some("/* Old */ great intro"), Some("New")).as_deref(),
-            Some("/* New */ great intro")
-        );
-        assert_eq!(
-            tag_comment(Some("/* Old */ great intro"), None).as_deref(),
-            Some("great intro")
-        );
-        assert_eq!(tag_comment(None, Some("A")).as_deref(), Some("/* A */"));
-        assert_eq!(tag_comment(Some("/* A */"), None), None);
-        assert_eq!(
-            tag_comment(Some("not /* a block */"), None).as_deref(),
-            Some("not /* a block */")
-        );
-    }
-}
-
 /// A column's parent is `None`; errors if there's no such tag.
 fn parent_of(tx: &Transaction, id: i64) -> Result<Option<i64>> {
     tx.query_row("SELECT parent_id FROM my_tag WHERE id = ?1", [id], |r| {
@@ -441,4 +414,31 @@ fn renumber(tx: &Transaction, parent: Option<i64>) -> Result<()> {
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod comment_tests {
+    use super::tag_comment;
+
+    #[test]
+    fn my_tag_block_goes_in_front_and_comes_off() {
+        assert_eq!(
+            tag_comment(Some("great intro"), Some("Techno / Synth")).as_deref(),
+            Some("/* Techno / Synth */ great intro")
+        );
+        assert_eq!(
+            tag_comment(Some("/* Old */ great intro"), Some("New")).as_deref(),
+            Some("/* New */ great intro")
+        );
+        assert_eq!(
+            tag_comment(Some("/* Old */ great intro"), None).as_deref(),
+            Some("great intro")
+        );
+        assert_eq!(tag_comment(None, Some("A")).as_deref(), Some("/* A */"));
+        assert_eq!(tag_comment(Some("/* A */"), None), None);
+        assert_eq!(
+            tag_comment(Some("not /* a block */"), None).as_deref(),
+            Some("not /* a block */")
+        );
+    }
 }

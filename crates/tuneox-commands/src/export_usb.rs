@@ -111,6 +111,7 @@ pub struct ExportUsbInput {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ExportUsbOutput {
     pub tracks: usize,
+    /// Playlists written, not counting the folders they're in.
     pub playlists: usize,
     /// Audio files copied this time; the rest were already on the stick.
     pub audio_copied: usize,
@@ -512,17 +513,19 @@ fn export(ctx: &mut Context, input: ExportUsbInput) -> Result<ExportUsbOutput> {
                     None => {}
                 }
             }
-            out.playlists = selected.len();
+            out.playlists = selected
+                .iter()
+                .filter(|p| p.kind != PlaylistKind::Folder)
+                .count();
             return Ok(out);
         }
         if let Some(free) = out.free_bytes
             && out.bytes_to_copy + SPACE_MARGIN > free
         {
             return Err(Error::InvalidInput(format!(
-                "{} doesn't have room: this export copies {} MB of audio and {} MB is free. Nothing was written.",
-                input.path,
-                (out.bytes_to_copy + SPACE_MARGIN).div_ceil(1 << 20),
-                free >> 20
+                "the stick doesn't have room: this export copies {:.1} GB of audio and {:.1} GB is free. Nothing was written.",
+                (out.bytes_to_copy + SPACE_MARGIN) as f64 / 1e9,
+                free as f64 / 1e9
             )));
         }
         let mut stick_ids: HashMap<TrackId, u32> = HashMap::new();
@@ -672,7 +675,7 @@ fn export(ctx: &mut Context, input: ExportUsbInput) -> Result<ExportUsbOutput> {
                 track_ids,
             });
         }
-        out.playlists = playlists.len();
+        out.playlists = playlists.iter().filter(|p| !p.is_folder).count();
         let written_playlists = playlists.iter().map(|p| (p.id, p.name.clone())).collect();
         if let (Some(old), Some(before)) = (&old, &before) {
             out.kept_playlists =
@@ -1463,7 +1466,7 @@ pub(crate) mod tests {
         let out = run(&mut ctx);
         assert_eq!(
             (out.tracks, out.playlists, out.audio_copied, out.analysed),
-            (2, 3, 2, 1)
+            (2, 2, 2, 1)
         );
         assert_eq!(out.missing.len(), 1);
 
@@ -1994,7 +1997,7 @@ pub(crate) mod tests {
             },
         )
         .unwrap();
-        assert_eq!((out.tracks, out.playlists), (1, 2));
+        assert_eq!((out.tracks, out.playlists), (1, 1)); // its folder isn't counted
         let lib = pdb::read(stick.join("PIONEER/rekordbox/export.pdb")).unwrap();
         assert_eq!(lib.playlists[1].parent_id, lib.playlists[0].id);
     }
@@ -2230,7 +2233,7 @@ pub(crate) mod tests {
         let (music, stick) = sticks(tmp.path());
         let mut ctx = setup(&music);
         let out = export(&mut ctx, &stick, true).unwrap();
-        assert_eq!((out.tracks, out.playlists, out.missing.len()), (2, 3, 1));
+        assert_eq!((out.tracks, out.playlists, out.missing.len()), (2, 2, 1));
         assert_eq!((out.audio_to_copy, out.bytes_to_copy), (2, 10));
         assert!(is_empty(&stick));
 
@@ -2291,7 +2294,8 @@ pub(crate) mod tests {
                 .unwrap();
         }
         let out = export(&mut ctx, &stick, false).unwrap();
-        assert_eq!(out.playlists, MAX_LISTS);
+        // The folder takes one of the 1,000 places.
+        assert_eq!(out.playlists, MAX_LISTS - 1);
         assert_eq!(out.warnings.len(), 1, "{:?}", out.warnings);
         let lib = pdb::read(stick.join("PIONEER/rekordbox/export.pdb")).unwrap();
         assert_eq!(lib.playlists.len(), MAX_LISTS);

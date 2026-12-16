@@ -6,7 +6,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { api, run, type TrackEdit } from "../api";
-import { toast } from "../decks/toast";
+import { toast, toastError } from "../decks/toast";
 import { duplicate, move, paste, remove, toBlocks, toSegments, type Block } from "../edit/model";
 
 export function EditModeDialog({ trackId, title, onRendered, onClose }: {
@@ -27,7 +27,7 @@ export function EditModeDialog({ trackId, title, onRendered, onClose }: {
     api.trackEdit(trackId).then((e) => {
       setEdit(e);
       setBlocks(toBlocks(e.edit.segments, barPosition(e)));
-    }, (e) => (toast(e), onClose()));
+    }, (e) => (toastError(e), onClose()));
     // A whole-track overview, drawn under each bar.
     run<{ columns: number; bytes_per_column: number; data_base64: string }>("get_waveform", {
       track_id: trackId,
@@ -58,8 +58,8 @@ export function EditModeDialog({ trackId, title, onRendered, onClose }: {
   };
   const at = selected.size ? Math.max(...selected) + 1 : blocks.length;
   const save = async () => {
-    if (blocks.length === 0) return toast("The edit needs at least one bar");
-    const saved = await api.setTrackEdit(trackId, toSegments(blocks)).catch((e) => (toast(e), null));
+    if (blocks.length === 0) return toastError("The edit needs at least one bar");
+    const saved = await api.setTrackEdit(trackId, toSegments(blocks)).catch((e) => (toastError(e), null));
     if (saved) setEdit(saved);
     return saved;
   };
@@ -71,13 +71,13 @@ export function EditModeDialog({ trackId, title, onRendered, onClose }: {
       toast(`Rendered ${Math.round(r.duration_secs)} s to ${r.path.split("/").pop()} · added to the collection`);
       onRendered();
     } catch (e) {
-      toast(e);
+      toastError(e);
     } finally {
       setBusy(false);
     }
   };
   const reset = async () => {
-    const e = await api.clearTrackEdit(trackId).catch((e) => (toast(e), null));
+    const e = await api.clearTrackEdit(trackId).catch((e) => (toastError(e), null));
     if (!e) return;
     setEdit(e);
     setBlocks(toBlocks(e.edit.segments, barPosition(e)));

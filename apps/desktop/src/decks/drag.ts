@@ -54,11 +54,19 @@ export interface DragSource {
   positions: number[];
 }
 
+/** Tracks to drag, or how to get them once they're dropped somewhere (files not added yet). */
+export type Dragged = number[] | (() => Promise<number[]>);
+
 type DropHandler = (trackIds: number[], target: DOMStringMap, from: DragSource | undefined) => void;
 let dropHandler: DropHandler | null = null;
 
 export function setTrackDropHandler(handler: DropHandler | null): void {
   dropHandler = handler;
+}
+
+/** Drops tracks on a target, as letting go of a drag there does. */
+export function dropTracks(trackIds: number[], target: DOMStringMap, from?: DragSource): void {
+  dropHandler?.(trackIds, target, from);
 }
 
 const THRESHOLD_PX = 5;
@@ -73,11 +81,35 @@ function hover(element: HTMLElement | null) {
   hovered = element;
 }
 
+/** What letting go at a point would hit: a deck, or else a drop target. */
+export function dropAt(x: number, y: number): { deck: DeckId | null; target: HTMLElement | null } {
+  const deck = deckAt(x, y);
+  const target = deck ? null : document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-track-drop]");
+  return { deck, target: target ?? null };
+}
+
+/** Marks what's under a drag, of tracks or of files from Finder, and opens what it waits over. */
+export function showDrag(x: number, y: number) {
+  document.body.classList.add("dragging-track");
+  const at = dropAt(x, y);
+  set(true, at.deck);
+  hover(at.target);
+  springHover(document.elementFromPoint(x, y));
+  return at;
+}
+
+export function endDrag(): void {
+  document.body.classList.remove("dragging-track");
+  hover(null);
+  springHover(null);
+  set(false, null);
+}
+
 /**
  * Call on mousedown over a track row; becomes a drag once the mouse moves.
  * A deck takes the first track; a drop target takes them all.
  */
-export function beginTrackDrag(trackIds: number[], label: string, event: MouseEvent, from?: DragSource): void {
+export function beginTrackDrag(tracks: Dragged, label: string, event: MouseEvent, from?: DragSource): void {
   if (event.button !== 0) return;
   const startX = event.clientX;
   const startY = event.clientY;
@@ -90,31 +122,27 @@ export function beginTrackDrag(trackIds: number[], label: string, event: MouseEv
       ghost.className = "drag-ghost";
       ghost.textContent = label;
       document.body.appendChild(ghost);
-      document.body.classList.add("dragging-track");
+      // A selection started in the detail panel would follow the mouse.
+      window.getSelection()?.removeAllRanges();
     }
     ghost.style.transform = `translate(${e.clientX + 12}px, ${e.clientY + 10}px)`;
-    set(true, deckAt(e.clientX, e.clientY));
-    const under = document.elementFromPoint(e.clientX, e.clientY);
-    hover(under?.closest<HTMLElement>("[data-track-drop]") ?? null);
-    springHover(under);
+    showDrag(e.clientX, e.clientY);
   };
-  const up = (e: MouseEvent) => {
+  const up = async (e: MouseEvent) => {
     window.removeEventListener("mousemove", move);
     window.removeEventListener("mouseup", up);
     window.removeEventListener("keydown", cancel);
     if (!ghost) return;
     ghost.remove();
-    document.body.classList.remove("dragging-track");
-    hover(null);
-    springHover(null);
-    const deck = deckAt(e.clientX, e.clientY);
-    set(false, null);
-    if (deck) {
-      loadTrack(deck, trackIds[0]);
-      return;
-    }
-    const drop = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>("[data-track-drop]");
-    if (drop) dropHandler?.(trackIds, drop.dataset, from);
+    endDrag();
+    const { deck, target } = dropAt(e.clientX, e.clientY);
+    if (!deck && !target) return;
+    // Files that aren't in the collection can't go to its Trash.
+    if (typeof tracks === "function" && target?.dataset.trackDrop === "trash") return;
+    const trackIds = typeof tracks === "function" ? await tracks() : tracks;
+    if (trackIds.length === 0) return;
+    if (deck) loadTrack(deck, trackIds[0]);
+    else dropTracks(trackIds, target!.dataset, from);
   };
   const cancel = (e: KeyboardEvent) => {
     if (e.key !== "Escape") return;
@@ -122,10 +150,7 @@ export function beginTrackDrag(trackIds: number[], label: string, event: MouseEv
     window.removeEventListener("mouseup", up);
     window.removeEventListener("keydown", cancel);
     ghost?.remove();
-    document.body.classList.remove("dragging-track");
-    hover(null);
-    springHover(null);
-    set(false, null);
+    endDrag();
   };
   window.addEventListener("mousemove", move);
   window.addEventListener("mouseup", up);

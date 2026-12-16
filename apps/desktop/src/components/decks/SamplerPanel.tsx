@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { run } from "../../api";
-import { toast } from "../../decks/toast";
+import { toastError } from "../../decks/toast";
 import { automixStore, type AutomixState } from "../../decks/automix";
 import { samplerStore, slotName } from "../../decks/sampler";
 import { DeckButton, Knob } from "./controls";
@@ -140,7 +140,7 @@ export function SamplerPanel() {
                 if (s) samplerStore.play(n, !(s.playing && s.mode === "loop"));
               }}
             >
-              {s ? slotName(s).slice(0, 10) : n}
+              {s ? <span>{slotName(s)}</span> : n}
             </button>
           );
         })}
@@ -224,8 +224,8 @@ const QUANTIZE: [number, string][] = [
 function SequencerStrip({ selected }: { selected: number }) {
   const [state, setState] = useState<SequencerState | null>(null);
   const [saved, setSaved] = useState<SavedPattern[]>([]);
-  const call = useCallback((name: string, input: object = {}) => run<SequencerState>(name, input).then(setState, toast), []);
-  const list = useCallback(() => run<{ patterns: SavedPattern[] }>("sequencer_list").then((l) => setSaved(l.patterns), toast), []);
+  const call = useCallback((name: string, input: object = {}) => run<SequencerState>(name, input).then(setState, toastError), []);
+  const list = useCallback(() => run<{ patterns: SavedPattern[] }>("sequencer_list").then((l) => setSaved(l.patterns), toastError), []);
   useEffect(() => {
     call("sequencer_status");
     list();
@@ -246,7 +246,7 @@ function SequencerStrip({ selected }: { selected: number }) {
   const muted = state.muted.includes(selected);
   const save = async () => {
     const name = await askName({ title: "Save the sequence", initial: "Pattern", confirmLabel: "Save" });
-    if (name) run("sequencer_save", { name }).then(list, toast);
+    if (name) run("sequencer_save", { name }).then(list, toastError);
   };
   return (
     <div className="sequencer">
@@ -307,7 +307,7 @@ function SequencerStrip({ selected }: { selected: number }) {
             value=""
             title="Delete a saved sequence"
             onChange={(e) => {
-              if (e.target.value) run<{ patterns: SavedPattern[] }>("sequencer_delete", { id: Number(e.target.value) }).then((l) => setSaved(l.patterns), toast);
+              if (e.target.value) run<{ patterns: SavedPattern[] }>("sequencer_delete", { id: Number(e.target.value) }).then((l) => setSaved(l.patterns), toastError);
             }}
           >
             <option value="">DELETE…</option>

@@ -1,9 +1,12 @@
 import { describe, expect, mock, test } from "bun:test";
 import { emptyMixer, type MixerState } from "./types";
 
-// The engine refuses every mixer change.
+// The engine refuses every mixer change. The rest of the module stays, since
+// the mock also reaches test files that run after this one.
+const real = { ...(await import("./commands")) };
 mock.module("./commands", () => ({
-  commands: { mixer: () => Promise.reject(new Error("invalid input: refused")) },
+  ...real,
+  commands: { ...real.commands, mixer: () => Promise.reject(new Error("invalid input: refused")) },
 }));
 const { mixerSet } = await import("./actions");
 const { store } = await import("./store");

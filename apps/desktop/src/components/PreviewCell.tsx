@@ -95,7 +95,7 @@ export const PreviewCell = memo(function PreviewCell({ trackId, durationSecs }: 
       </button>
       <div
         className={`preview-thumb${thumb === null ? " none" : ""}`}
-        title={thumb === null ? "No waveform: the track hasn't been analysed by rekordbox" : "Click to preview from here"}
+        title={thumb === null ? "No waveform yet: right-click the track and choose Analyze" : "Click to preview from here"}
         onClick={(e) => {
           const rect = e.currentTarget.getBoundingClientRect();
           const fraction = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));

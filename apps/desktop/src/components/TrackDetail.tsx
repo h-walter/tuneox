@@ -26,12 +26,13 @@ export function TrackDetail({
   const [error, setError] = useState<string | null>(null);
   // Cue and A-GAIN edits made on a deck holding this track change what the
   // library has: read it again once they've settled.
-  const decks = [useDeck(1).state, useDeck(2).state];
+  const decks = [useDeck(1).state, useDeck(2).state, useDeck(3).state, useDeck(4).state];
   const mixer = useMixer();
   const edits = decks
     .map((d, i) => (d.track_id === trackId ? JSON.stringify([d.hot_cues, d.memory_cues, mixer.channels[i].auto_gain_db]) : ""))
     .join("|");
   const shownFor = useRef<number | null>(null);
+  const shownVersion = useRef(version);
 
   useEffect(() => {
     if (trackId == null) {
@@ -45,10 +46,13 @@ export function TrackDetail({
         .track(trackId)
         .then((d) => current && (setDetails(d), setError(null)))
         .catch((e) => current && setError(String(e)));
-    // A new selection loads at once; an edit to the shown track waits a moment.
-    const delay = shownFor.current === trackId ? EDIT_SETTLE_MS : 0;
+    // A new selection or changed tags (saved already) load at once; a deck's
+    // edit to the shown track takes a moment to be saved.
+    const same = shownFor.current === trackId;
+    if (!same || shownVersion.current !== version) fetch();
     shownFor.current = trackId;
-    const timer = setTimeout(fetch, delay);
+    shownVersion.current = version;
+    const timer = same ? setTimeout(fetch, EDIT_SETTLE_MS) : undefined;
     return () => {
       current = false;
       clearTimeout(timer);

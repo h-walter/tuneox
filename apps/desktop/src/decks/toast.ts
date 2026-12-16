@@ -6,6 +6,8 @@ import { friendlyError } from "./errors";
 export interface Toast {
   id: number;
   message: string;
+  /** Something failed: shown in red. */
+  error: boolean;
   /** A button on the toast, e.g. Undo. */
   action?: { label: string; run: () => void };
 }
@@ -21,15 +23,25 @@ function emit() {
   for (const listener of listeners) listener();
 }
 
-export function toast(error: unknown, action?: Toast["action"]): void {
-  const message = friendlyError(String(error instanceof Error ? error.message : error));
+/** Says something happened. Returns its id, for `dismissToast`. */
+export function toast(message: string, action?: Toast["action"]): number {
+  return show(message, false, action);
+}
+
+/** Says something failed. Takes whatever a promise was rejected with. */
+export function toastError(error: unknown, action?: Toast["action"]): number {
+  return show(friendlyError(String(error instanceof Error ? error.message : error)), true, action);
+}
+
+function show(message: string, error: boolean, action?: Toast["action"]): number {
   // Holding a key can repeat the same refusal; show it once.
-  const existing = toasts.find((t) => t.message === message);
-  if (existing) toasts = toasts.filter((t) => t !== existing);
-  const item = { id: nextId++, message, action };
-  toasts = [...toasts.slice(-3), item];
+  const others = toasts.filter((t) => t.message !== message);
+  const item = { id: nextId++, message, error, action };
+  // Two at most, so they don't cover what's under them.
+  toasts = [...others.slice(-1), item];
   emit();
-  setTimeout(() => dismissToast(item.id), action ? VISIBLE_MS * 2 : VISIBLE_MS);
+  setTimeout(() => dismissToast(item.id), action || error ? VISIBLE_MS * 2 : VISIBLE_MS);
+  return item.id;
 }
 
 export function dismissToast(id: number): void {

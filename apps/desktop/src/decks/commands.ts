@@ -96,6 +96,7 @@ export const commands = {
     }),
   previewPlay: (trackId: number, positionUs: number) =>
     run<PreviewState>("preview_play", { track_id: trackId, position_us: Math.max(0, Math.round(positionUs)) }),
+  previewFile: (path: string) => run<PreviewState>("preview_file", { path }),
   previewStop: () => run<PreviewState>("preview_stop"),
   beatJump: (d: DeckId, beats: number) => run<DeckState>("deck_beat_jump", { deck: d, beats }),
   loop: (d: DeckId, beats: number) => run<DeckState>("deck_loop", { deck: d, beats }),
@@ -125,6 +126,8 @@ export const commands = {
   status: () => run<PlayerStatus>("player_status"),
   quantizeValue: (beats: number) => run<PlayerStatus>("player_set_quantize_value", { beats }),
   syncPhase: (unit: "beat" | "bar") => run<PlayerStatus>("player_set_sync_phase", { unit }),
+  setTempoRange: (d: DeckId, range: number) => run<DeckState>("deck_set_tempo_range", { deck: d, range }),
+  hotCueGate: (on: boolean) => run<PlayerStatus>("player_set_hot_cue_gate", { on }),
   smartCue: (on: boolean) => run<PlayerStatus>("player_set_smart_cue", { on }),
   autoCue: (mode: AutoCue, level_db: number) => run<PlayerStatus>("player_set_auto_cue", { mode, level_db }),
   hotCueAutoLoad: (on: boolean) => run<PlayerStatus>("player_set_hot_cue_auto_load", { on }),
@@ -147,7 +150,7 @@ export const commands = {
   convertCues: (trackId: number, change: { hot_cues?: number[]; memory_cues?: number[]; sort_hot_cues?: boolean }) =>
     run<{ previous: unknown[]; decks: number[] }>("convert_cues", { track_id: trackId, ...change }),
   copyCues: (from: number, to: number[]) =>
-    run<{ tracks: { track_id: number; previous: unknown[] }[]; decks: number[] }>("copy_cues", { from, to }),
+    run<{ tracks: { track_id: number; previous: unknown[]; past_end: number }[]; decks: number[] }>("copy_cues", { from, to }),
   setCueComment: (trackId: number, target: CueTarget, comment: string | null) =>
     run<CueEdit>("set_cue_comment", { track_id: trackId, ...target, comment }),
 };

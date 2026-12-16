@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { api, run } from "../../api";
 import { formatClock } from "../../decks/render/animator";
 import { useDeck } from "../../decks/hooks";
-import { toast } from "../../decks/toast";
+import { toastError } from "../../decks/toast";
 import type { DeckId } from "../../decks/types";
 import { askName } from "./Overlays";
 
@@ -31,7 +31,7 @@ export function BankPanel({ deck }: { deck: DeckId }) {
     run<{ lists: BankList[] }>("list_hot_cue_bank_lists", {}).then((r) => {
       setLists(r.lists);
       setChosen((c) => (r.lists.some((l) => l.id === c) ? c : (r.lists[0]?.id ?? null)));
-    }, toast);
+    }, toastError);
   useEffect(() => {
     refresh();
   }, []);
@@ -51,7 +51,7 @@ export function BankPanel({ deck }: { deck: DeckId }) {
     run<BankList>("create_hot_cue_bank_list", { name }).then((l) => {
       setChosen(l.id);
       refresh();
-    }, toast);
+    }, toastError);
   };
   const addHotCues = async () => {
     if (!list || state.track_id == null) return;
@@ -59,16 +59,16 @@ export function BankPanel({ deck }: { deck: DeckId }) {
       try {
         await run("add_to_hot_cue_bank_list", { list_id: list.id, track_id: state.track_id, hot_cue: cue.slot });
       } catch (e) {
-        toast(e);
+        toastError(e);
         break;
       }
     }
     refresh();
   };
   const call = (slot: number) =>
-    run("deck_load_hot_cue_bank", { deck, list_id: list?.id, slot }).catch(toast);
+    run("deck_load_hot_cue_bank", { deck, list_id: list?.id, slot }).catch(toastError);
   const clear = (slot: number) =>
-    run("remove_from_hot_cue_bank_list", { list_id: list?.id, slot }).then(refresh, toast);
+    run("remove_from_hot_cue_bank_list", { list_id: list?.id, slot }).then(refresh, toastError);
 
   return (
     <div className="cue-list bank">
@@ -98,7 +98,7 @@ export function BankPanel({ deck }: { deck: DeckId }) {
             type="button"
             tabIndex={-1}
             title={`Delete the bank list "${list.name}" (the tracks keep their cues)`}
-            onClick={() => run("remove_from_hot_cue_bank_list", { list_id: list.id }).then(refresh, toast)}
+            onClick={() => run("remove_from_hot_cue_bank_list", { list_id: list.id }).then(refresh, toastError)}
           >
             Delete
           </button>

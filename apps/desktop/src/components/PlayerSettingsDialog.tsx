@@ -4,7 +4,13 @@
 import { useEffect, useState } from "react";
 import { api, type PlayerSetting } from "../api";
 
-const label = (name: string) => name.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+/** "jog_lcd_brightness" → "Jog LCD brightness". */
+const label = (name: string) =>
+  name
+    .replace(/_/g, " ")
+    .replace(/\b(lcd|eq|fx|midi|cdj)\b/g, (s) => s.toUpperCase())
+    .replace(/^type(?=\d)/, "type ")
+    .replace(/^(?!rekordbox)./, (c) => c.toUpperCase());
 
 export function PlayerSettingsDialog({ onClose }: { onClose: () => void }) {
   const [settings, setSettings] = useState<PlayerSetting[] | null>(null);
@@ -32,7 +38,7 @@ export function PlayerSettingsDialog({ onClose }: { onClose: () => void }) {
             >
               {s.options.map((o) => (
                 <option key={o} value={o}>
-                  {o.replace(/_/g, " ")}
+                  {label(o)}
                 </option>
               ))}
             </select>

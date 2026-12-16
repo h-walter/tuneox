@@ -2,6 +2,7 @@
 // (research/rekordbox-decks.md §1.3).
 
 import { Artwork } from "../Artwork";
+import { TEMPO_RANGES } from "../../decks/settings";
 import { useEffect, useRef, useState } from "react";
 import * as act from "../../decks/actions";
 import { formatBeats } from "../../decks/grid";
@@ -12,7 +13,7 @@ import { keyLabel, shiftKey } from "../../model";
 import { busyStickFor, useBusy } from "../../busy";
 import { DeckButton, HoldButton } from "./controls";
 import { commands, type DvsMode } from "../../decks/commands";
-import { toast } from "../../decks/toast";
+import { toastError } from "../../decks/toast";
 
 export function DeckHeader({ deck }: { deck: DeckId }) {
   const { state } = useDeck(deck);
@@ -28,6 +29,20 @@ export function DeckHeader({ deck }: { deck: DeckId }) {
         <FunctionRow deck={deck} state={state} onGrid={toggleGrid} />
       )}
     </div>
+  );
+}
+
+/** Why a track didn't load; a missing file can be located from here. */
+function DeckError({ error }: { error: string }) {
+  return (
+    <span className="deck-error" title={error}>
+      {/audio file/.test(error) && (
+        <button className="link-inline" onClick={() => window.dispatchEvent(new Event("tuneox-locate"))}>
+          Locate…
+        </button>
+      )}{" "}
+      {error}
+    </span>
   );
 }
 
@@ -56,7 +71,7 @@ function InfoRow({ deck, state }: { deck: DeckId; state: DeckState }) {
               {track?.title ?? "Loading…"}
             </div>
             <div className="artist" title={track?.artist ?? undefined}>
-              {state.error ? <span className="deck-error">{state.error}</span> : (track?.artist ?? "")}
+              {state.error ? <DeckError error={state.error} /> : (track?.artist ?? "")}
               {state.loading && !state.error && (
                 <span className="deck-loading">
                   {slowStick ? `Loading audio… slow while TuneOx writes to ${slowStick}` : "Loading audio…"}
@@ -67,7 +82,7 @@ function InfoRow({ deck, state }: { deck: DeckId; state: DeckState }) {
         ) : (
           <>
             <div className="title muted">No track loaded</div>
-            <div className="artist faint">Drag a track here, or right-click or double-click one</div>
+            <div className="artist faint">{state.error ? <DeckError error={state.error} /> : "Drag a track here, or right-click or double-click one"}</div>
           </>
         )}
       </div>
@@ -102,6 +117,11 @@ function InfoRow({ deck, state }: { deck: DeckId; state: DeckState }) {
 }
 
 const DVS_LABEL: Record<DvsMode, string> = { internal: "INT", relative: "REL", absolute: "ABS" };
+const DVS_NAME: Record<DvsMode, string> = {
+  internal: "Internal, the deck plays by itself",
+  relative: "Relative, the record sets speed and direction",
+  absolute: "Absolute, the record sets speed, direction and position",
+};
 const DVS_NEXT: Record<DvsMode, DvsMode> = { internal: "relative", relative: "absolute", absolute: "internal" };
 
 /** DVS mode: INT (the deck's own transport), REL or ABS (timecode vinyl/CD). */
@@ -112,12 +132,12 @@ function DvsModeButton({ deck }: { deck: DeckId }) {
   }, [deck]);
   const next = DVS_NEXT[mode];
   const choose = () =>
-    commands.dvsEnable({ deck, mode: next }).then((s) => setMode(s.decks.find((d) => d.deck === deck)?.mode ?? "internal"), toast);
+    commands.dvsEnable({ deck, mode: next }).then((s) => setMode(s.decks.find((d) => d.deck === deck)?.mode ?? "internal"), toastError);
   return (
     <DeckButton
       className="dvs-btn"
       active={mode !== "internal"}
-      title={`DVS: ${mode === "internal" ? "the deck plays by itself" : mode === "relative" ? "timecode sets speed and direction" : "timecode sets speed, direction and position"} · click for ${DVS_LABEL[next]} (inputs and timecode in Audio settings)`}
+      title={`Timecode vinyl or CD (DVS): ${DVS_NAME[mode]} · click for ${DVS_NAME[next].split(",")[0]} (inputs and timecode in Audio settings)`}
       onClick={choose}
     >
       {DVS_LABEL[mode]}
@@ -237,9 +257,24 @@ function FunctionRow({ deck, state, onGrid }: { deck: DeckId; state: DeckState; 
         <HoldButton className="arrow" disabled={!loaded} title="Tempo +0.02 % (hold: +0.1 %) (F7)" onPress={() => act.tempoStepPress(deck, 1)} onRelease={() => act.tempoStepRelease(deck)}>
           +
         </HoldButton>
-        <span className={`tempo-pct${percent !== 0 ? " shifted" : ""}`}>
+        <span className={`tempo-pct${percent !== 0 ? " shifted" : ""}`} title={`Tempo range: ±${state.tempo_range} % (click to change)`}>
           {percent > 0 ? "+" : percent < 0 ? "−" : "±"}
           {Math.abs(percent).toFixed(2)}%
+          <select
+            tabIndex={-1}
+            aria-label="Tempo range"
+            value={state.tempo_range}
+            onChange={(e) => {
+              act.setTempoRange(deck, Number(e.target.value));
+              e.target.blur();
+            }}
+          >
+            {TEMPO_RANGES.map((range) => (
+              <option key={range} value={range}>
+                ±{range} %{range === 100 ? " (wide)" : ""}
+              </option>
+            ))}
+          </select>
         </span>
         <DeckButton className="txt mt" active={state.master_tempo} title="Master tempo: tempo changes keep the key" onClick={() => act.toggleMasterTempo(deck)}>
           MT

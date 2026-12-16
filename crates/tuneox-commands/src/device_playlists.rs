@@ -355,7 +355,18 @@ impl Command for DeleteDeviceTracks {
     type Output = DeletedTracks;
 
     fn run(_: &mut Context, i: Self::Input) -> Result<DeletedTracks> {
-        delete_tracks(&i.path, |_| Ok(i.track_ids.into_iter().collect()))
+        delete_tracks(&i.path, |lib| {
+            // Never a guess: library IDs sent here by mistake mean other songs.
+            let there: HashSet<u32> = lib.tracks.iter().map(|t| t.id).collect();
+            if let Some(id) = i.track_ids.iter().find(|id| !there.contains(id)) {
+                return Err(if *id >= onelibrary::ONLY_ONELIBRARY {
+                    Error::InvalidInput("a track is only in the stick's OneLibrary (for newer players); TuneOx can't delete those yet".into())
+                } else {
+                    Error::NotFound(format!("stick track {id}"))
+                });
+            }
+            Ok(i.track_ids.into_iter().collect())
+        })
     }
 }
 
@@ -490,13 +501,20 @@ impl Command for AddToDevicePlaylist {
                 return Err(Error::InvalidInput("can't add tracks to a folder".into()));
             }
             // The stick's All tracks (the whole collection) lists each track
-            // once: dropping tracks it has again mustn't add them twice.
-            let all_tracks = {
-                let listed: HashSet<u32> = target.track_ids.iter().copied().collect();
-                target.parent_id == 0
-                    && target.name == "All tracks"
-                    && listed == lib.tracks.iter().map(|t| t.id).collect()
-            };
+            // once: dropping tracks it has again mustn't add them twice, and
+            // tracks new to the stick go into it too.
+            let every: HashSet<u32> = lib.tracks.iter().map(|t| t.id).collect();
+            let whole = lib
+                .playlists
+                .iter()
+                .find(|p| {
+                    p.parent_id == 0
+                        && !p.is_folder
+                        && p.name == "All tracks"
+                        && p.track_ids.iter().copied().collect::<HashSet<_>>() == every
+                })
+                .map(|p| p.id);
+            let all_tracks = whole == Some(i.id);
             let mut out = AddToDevicePlaylistOutput {
                 added: 0,
                 already_there: 0,
@@ -571,6 +589,10 @@ impl Command for AddToDevicePlaylist {
                 // Also mends one a repeat drop already doubled up.
                 let mut seen = HashSet::new();
                 p.track_ids.retain(|id| seen.insert(*id));
+            } else if let Some(whole) = whole {
+                let new: Vec<u32> = lib.tracks.iter().map(|t| t.id).collect();
+                let new = new.into_iter().filter(|id| !every.contains(id));
+                find(lib, whole)?.track_ids.extend(new);
             }
             Ok(out)
         })
@@ -715,6 +737,17 @@ mod tests {
         let t = before.tracks[0].clone();
         assert!(on_stick(&t.path));
 
+        // An ID the stick doesn't have is refused, and nothing is deleted.
+        let wrong = DeleteDeviceTracks::run(
+            &mut ctx,
+            DeleteDeviceTracksInput {
+                path: path.clone(),
+                track_ids: vec![t.id, 9999],
+            },
+        );
+        assert!(matches!(wrong, Err(Error::NotFound(_))));
+        assert_eq!(read().tracks.len(), before.tracks.len());
+
         let out = DeleteDeviceTracks::run(
             &mut ctx,
             DeleteDeviceTracksInput {
@@ -807,6 +840,36 @@ mod tests {
         let after = read();
         assert_eq!(all(&after).track_ids, all(&before).track_ids);
         assert_eq!(after.tracks.len(), before.tracks.len());
+
+        // New to the stick by way of another playlist: in All tracks too.
+        let file = music.join("new.mp3");
+        std::fs::write(&file, b"new audio").unwrap();
+        let import = ctx.library.import("test", "new").unwrap();
+        let info = tuneox_core::TrackInfo {
+            path: file.display().to_string(),
+            title: "new".into(),
+            ..Default::default()
+        };
+        let new = import.upsert_track("new", &info, None).unwrap().id;
+        import.commit().unwrap();
+        let other = after
+            .playlists
+            .iter()
+            .find(|p| !p.is_folder && p.id != id)
+            .unwrap();
+        AddToDevicePlaylist::run(
+            &mut ctx,
+            AddToDevicePlaylistInput {
+                path: path.clone(),
+                id: other.id,
+                track_ids: vec![new],
+                position: None,
+            },
+        )
+        .unwrap();
+        let grown = read();
+        assert_eq!(grown.tracks.len(), after.tracks.len() + 1);
+        assert_eq!(all(&grown).track_ids.len(), grown.tracks.len());
     }
 
     #[test]

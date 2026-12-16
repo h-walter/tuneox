@@ -732,6 +732,14 @@ mod smart_tests {
         );
         let id = list["id"].as_i64().unwrap();
         assert_eq!(ctx.library.playlist_tracks(id).unwrap(), [a, c]);
+        // Search looks inside it too.
+        let found = run(
+            &mut ctx,
+            "search_tracks",
+            json!({ "playlist_id": id, "bpm_min": 130 }),
+        );
+        assert_eq!(found["tracks"].as_array().unwrap().len(), 1);
+        assert_eq!(found["tracks"][0]["id"], c);
 
         // Live: a new track that matches is in it at once.
         let import = ctx.library.import("files", "local").unwrap();
