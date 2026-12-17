@@ -81,6 +81,22 @@ function hover(element: HTMLElement | null) {
   hovered = element;
 }
 
+/**
+ * A Finder drop's position (Tauri's `onDragDropEvent`) as a point in the page.
+ * Windows sends physical pixels. A Mac sends points measured from the top of
+ * the webview's frame, which runs under the title bar while the page starts
+ * below it, so the difference (`frameHeight`, the webview's height in points,
+ * minus the page's) comes off. In full screen it's 0.
+ */
+export function fileDropPoint(
+  position: { x: number; y: number },
+  win: { userAgent: string; devicePixelRatio: number; frameHeight: number; innerHeight: number },
+): [number, number] {
+  if (win.userAgent.includes("Windows")) return [position.x / win.devicePixelRatio, position.y / win.devicePixelRatio];
+  const inset = win.userAgent.includes("Mac") ? Math.max(0, win.frameHeight - win.innerHeight) : 0;
+  return [position.x, position.y - inset];
+}
+
 /** What letting go at a point would hit: a deck, or else a drop target. */
 export function dropAt(x: number, y: number): { deck: DeckId | null; target: HTMLElement | null } {
   const deck = deckAt(x, y);

@@ -93,7 +93,7 @@ const AUTO_CUE_LABEL: Record<AutoCue, string> = {
   memory_cue: "Auto Cue: memory",
   first_sound: "Auto Cue: sound",
 };
-import { beginTrackDrag, dropAt, dropTracks, endDrag, setTrackDropHandler, showDrag } from "./decks/drag";
+import { beginTrackDrag, dropAt, dropTracks, endDrag, fileDropPoint, setTrackDropHandler, showDrag } from "./decks/drag";
 import { samplerStore } from "./decks/sampler";
 import { useDeckEngine, useSettings } from "./decks/hooks";
 import { useDeckKeys } from "./decks/keyboard";
@@ -1367,15 +1367,25 @@ export default function App() {
     if (picked) addMusic(Array.isArray(picked) ? picked : [picked]);
   };
   useEffect(() => {
-    const unlisten = getCurrentWebview().onDragDropEvent(({ payload }) => {
+    const webview = getCurrentWebview();
+    // The webview's own height, which Finder drops are measured against; re-read as each drag starts.
+    let frameHeight = window.innerHeight;
+    const measure = () =>
+      webview.size().then((size) => (frameHeight = size.height / devicePixelRatio), () => {});
+    measure();
+    const unlisten = webview.onDragDropEvent(({ payload }) => {
       if (payload.type === "leave") {
         setDropping(null);
         endDrag();
         return;
       }
-      // Window points on a Mac; only Windows sends physical pixels.
-      const scale = navigator.userAgent.includes("Windows") ? devicePixelRatio : 1;
-      const [x, y] = [payload.position.x / scale, payload.position.y / scale];
+      if (payload.type === "enter") measure();
+      const [x, y] = fileDropPoint(payload.position, {
+        userAgent: navigator.userAgent,
+        devicePixelRatio,
+        frameHeight,
+        innerHeight: window.innerHeight,
+      });
       if (payload.type === "drop") {
         setDropping(null);
         endDrag();
