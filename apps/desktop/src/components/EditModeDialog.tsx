@@ -8,6 +8,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api, run, type TrackEdit } from "../api";
 import { toast, toastError } from "../decks/toast";
 import { duplicate, move, paste, remove, toBlocks, toSegments, type Block } from "../edit/model";
+import { formatDuration } from "../model";
 
 export function EditModeDialog({ trackId, title, onRendered, onClose }: {
   trackId: number;
@@ -92,7 +93,7 @@ export function EditModeDialog({ trackId, title, onRendered, onClose }: {
         <h2>EDIT · {title}</h2>
         <p className="muted">
           Click a bar, shift-click for a range. {Math.ceil(editedBeats / 4)} bars
-          {bpm ? ` · ${clock((editedBeats * 60) / bpm)}` : ""}. The original file isn't changed.
+          {bpm ? ` · ${formatDuration((editedBeats * 60) / bpm)}` : ""}. The original file isn't changed.
         </p>
         <div className="edit-blocks">
           {blocks.map((b, i) => {
@@ -153,7 +154,6 @@ export function EditModeDialog({ trackId, title, onRendered, onClose }: {
   );
 }
 
-const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
 
 /** Beat i's position in its bar; past the grid's ends the bars carry on. */
 function barPosition(e: TrackEdit) {

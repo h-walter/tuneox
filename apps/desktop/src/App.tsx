@@ -1300,7 +1300,7 @@ export default function App() {
     }
     if (target?.trackDrop === "playlist") addTracks(Number(target.playlistId), ids, true, note);
     else if (target?.trackDrop === "device-playlist") addToStick(target.devicePath!, Number(target.playlistId), ids, note);
-    else if (target && ["sampler", "my_tag", "tag_list", "new", "smart"].includes(target.trackDrop!)) {
+    else if (target && ["sampler", "drum", "my_tag", "tag_list", "new", "smart"].includes(target.trackDrop!)) {
       dropTracks(ids, target);
       return false;
     } else if (editablePlaylist && openPlaylist !== null) addTracks(openPlaylist, ids, true, note);
@@ -1330,6 +1330,8 @@ export default function App() {
         return "Add to a new playlist";
       case "sampler":
         return `Load on sampler pad ${target.slot}`;
+      case "drum":
+        return `Load on drum slot ${target.slot}`;
     }
     if (view.kind === "device" && !view.history) return `Add to ${view.playlist === null ? `${stick(view.path)} › All tracks` : title}`;
     return editablePlaylist ? `Add to "${title}"` : "Add to your collection";

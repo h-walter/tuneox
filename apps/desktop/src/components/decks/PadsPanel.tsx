@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { run } from "../../api";
 import { hotCues } from "../../decks/cues";
-import { useDeck } from "../../decks/hooks";
+import { useDeck, useMixer } from "../../decks/hooks";
 import { choiceLabel, choices, padLabel, PAD_TYPES, type PadAction, type PadFxDef, type PadMode, type PadType } from "../../decks/pads";
 import { toastError } from "../../decks/toast";
 import type { DeckId } from "../../decks/types";
@@ -18,6 +18,7 @@ const SLICER_BEATS = [2, 4, 8, 16, 32, 64];
 
 export function PadsPanel({ deck }: { deck: DeckId }) {
   const { state } = useDeck(deck);
+  const mixer = useMixer();
   const hot = useMemo(() => hotCues(state), [state]);
   const [modes, setModes] = useState<PadMode[]>([]);
   const [modeId, setModeId] = useState("hot_cue");
@@ -43,6 +44,10 @@ export function PadsPanel({ deck }: { deck: DeckId }) {
   const setFx = (fx: PadFxDef) =>
     run<{ banks: PadFxDef[][] }>("pad_fx_set", { deck, bank: (fxBank ?? 0) + 1, pad: selected + 1, fx }).then((r) => setBanks(r.banks), toastError);
   const fxOf = (a: PadAction) => (a.type === "pad_fx" ? banks[a.bank - 1]?.[a.pad - 1] : undefined);
+  // A PAD FX pad is lit while its effect runs, so a HOLD pad shows it's latched.
+  const channel = mixer.channels[deck - 1];
+  const fxOn = (f?: PadFxDef) =>
+    !!f && (f.group === "beat" ? !!channel?.deck_fx?.on && channel.deck_fx.fx === f.fx : channel?.color !== 0 && channel?.color_fx === f.fx);
   const color = (a: PadAction) => (a.type === "hot_cue" && a.slot > 0 ? hot[a.slot - 1]?.color : undefined);
   const action = mode.pads[selected];
   const fx = fxBank !== null ? banks[fxBank][selected] : undefined;
@@ -93,6 +98,7 @@ export function PadsPanel({ deck }: { deck: DeckId }) {
               key={i}
               className="pad"
               disabled={a.type === "empty"}
+              active={fxOn(fxOf(a))}
               title={label ? `Pad ${i + 1}: ${label}` : `Pad ${i + 1}: empty`}
               style={c ? { borderColor: c, color: c } : undefined}
               onPress={() => press(i, "press")}

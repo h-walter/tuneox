@@ -97,11 +97,11 @@ export function fileDropPoint(
   return [position.x, position.y - inset];
 }
 
-/** What letting go at a point would hit: a deck, or else a drop target. */
+/** What letting go at a point would hit: a drop target (a GROOVE slot sits
+ * inside its deck), or else a deck. */
 export function dropAt(x: number, y: number): { deck: DeckId | null; target: HTMLElement | null } {
-  const deck = deckAt(x, y);
-  const target = deck ? null : document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-track-drop]");
-  return { deck, target: target ?? null };
+  const target = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-track-drop]") ?? null;
+  return { deck: target ? null : deckAt(x, y), target };
 }
 
 /** Marks what's under a drag, of tracks or of files from Finder, and opens what it waits over. */
