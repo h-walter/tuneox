@@ -271,6 +271,9 @@ pub struct ChannelState {
     /// Heard in the headphones.
     #[serde(default)]
     pub cue: bool,
+    /// The deck's own Beat FX (its `channel` is unused).
+    #[serde(default)]
+    pub deck_fx: crate::BeatFxSettings,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]

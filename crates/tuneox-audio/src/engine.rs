@@ -495,6 +495,7 @@ pub(crate) fn mixer_state(settings: &MixerSettings) -> MixerState {
             color_fx: c.color_fx,
             color: c.color,
             cue: c.cue,
+            deck_fx: c.deck_fx,
         }
     };
     MixerState {
@@ -1752,6 +1753,7 @@ impl Engine {
         .any(Option::is_some)
             || update.color_fx.is_some()
             || update.cue.is_some()
+            || update.deck_fx != crate::BeatFxUpdate::default()
             || [update.kill_low, update.kill_mid, update.kill_high]
                 .iter()
                 .any(Option::is_some);
@@ -1771,6 +1773,8 @@ impl Engine {
             update.master_volume,
             update.beat_fx.beats,
             update.beat_fx.level,
+            update.deck_fx.beats,
+            update.deck_fx.level,
             update.cue_mix,
             update.phones_level,
             update.booth_level,
@@ -1789,6 +1793,7 @@ impl Engine {
             crossfader: update.crossfader,
             master_volume: update.master_volume,
             beat_fx: update.beat_fx,
+            deck_fx: update.deck_fx,
             cue: update.cue,
             cue_mix: update.cue_mix,
             phones_level: update.phones_level,
@@ -1829,6 +1834,8 @@ pub struct MixerSettingsUpdate {
     pub master_volume: Option<f32>,
     /// Beat FX changes.
     pub beat_fx: crate::BeatFxUpdate,
+    /// The deck's own Beat FX (`channel` is ignored).
+    pub deck_fx: crate::BeatFxUpdate,
     /// The channel's headphone CUE.
     pub cue: Option<bool>,
     /// Headphones: 0 = cue only, 1 = master only.

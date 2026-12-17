@@ -241,6 +241,8 @@ pub struct MixerUpdate {
     pub crossfader: Option<f32>,
     pub master_volume: Option<f32>,
     pub beat_fx: BeatFxUpdate,
+    /// The deck's own Beat FX (`channel` is ignored).
+    pub deck_fx: BeatFxUpdate,
     pub cue: Option<bool>,
     pub cue_mix: Option<f32>,
     pub phones_level: Option<f32>,
@@ -255,6 +257,26 @@ pub struct BeatFxUpdate {
     pub level: Option<f32>,
     pub on: Option<bool>,
     pub channel: Option<crate::FxChannel>,
+}
+
+impl BeatFxUpdate {
+    fn apply(self, fx: &mut crate::BeatFxSettings) {
+        if let Some(kind) = self.fx {
+            fx.fx = kind;
+        }
+        if let Some(beats) = self.beats {
+            fx.beats = beats.clamp(crate::MIN_FX_BEATS, crate::MAX_FX_BEATS);
+        }
+        if let Some(level) = self.level {
+            fx.level = level.clamp(0.0, 1.0);
+        }
+        if let Some(on) = self.on {
+            fx.on = on;
+        }
+        if let Some(channel) = self.channel {
+            fx.channel = channel;
+        }
+    }
 }
 
 /// Things to free off the audio thread.
@@ -904,6 +926,7 @@ impl Core {
             if let Some(cue) = update.cue {
                 channel.cue = cue;
             }
+            update.deck_fx.apply(&mut channel.deck_fx);
         }
         if let Some(x) = update.crossfader {
             settings.crossfader = x.clamp(-1.0, 1.0);
@@ -920,22 +943,7 @@ impl Core {
                 *setting = v.clamp(0.0, 1.0);
             }
         }
-        let (fx, b) = (&mut settings.beat_fx, update.beat_fx);
-        if let Some(kind) = b.fx {
-            fx.fx = kind;
-        }
-        if let Some(beats) = b.beats {
-            fx.beats = beats.clamp(crate::MIN_FX_BEATS, crate::MAX_FX_BEATS);
-        }
-        if let Some(level) = b.level {
-            fx.level = level.clamp(0.0, 1.0);
-        }
-        if let Some(on) = b.on {
-            fx.on = on;
-        }
-        if let Some(channel) = b.channel {
-            fx.channel = channel;
-        }
+        update.beat_fx.apply(&mut settings.beat_fx);
     }
 
     /// Sets each deck's tempo factor: the fader's, or for a synced deck the

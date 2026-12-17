@@ -1229,6 +1229,29 @@ fn four_decks_play_independently() {
     render(&engine, 0.2);
     let muted = left(&render(&engine, 0.5));
     assert!(db(amplitude(&muted, 660.0, RATE) / 0.25) < -40.0);
+    // A deck's own Beat FX is per channel, and needs a deck.
+    let deck_fx = crate::BeatFxUpdate {
+        fx: Some(crate::BeatFx::Echo),
+        on: Some(true),
+        ..Default::default()
+    };
+    assert!(
+        engine
+            .set_mixer(MixerSettingsUpdate {
+                deck_fx,
+                ..Default::default()
+            })
+            .is_err()
+    );
+    let mixer = engine
+        .set_mixer(MixerSettingsUpdate {
+            deck: Some(2),
+            deck_fx,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(mixer.channels[1].deck_fx.on && !mixer.channels[0].deck_fx.on);
+    assert_eq!(mixer.channels[1].deck_fx.fx, crate::BeatFx::Echo);
 
     // Sync: deck 2 follows deck 3, the master, across the four.
     engine.set_master(3).unwrap();
