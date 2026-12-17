@@ -13,6 +13,7 @@ import { toast, toastError } from "../../decks/toast";
 import { useLevels, useMixer, useTrackData, useDeck } from "../../decks/hooks";
 import type { BeatFx, ColorFx, DeckId, FxChannel } from "../../decks/types";
 import { DeckButton, Fader, Knob } from "./controls";
+import { MergeFxPanel } from "./MergeFxPanel";
 
 /** A-GAIN range: what the spec lets a track's gain apply. */
 const GAIN_DB = 12;
@@ -501,6 +502,7 @@ export function MixerExtras() {
         </div>
       </div>
       <BeatFxPanel />
+      <MergeFxPanel />
       <ExtrasChannel deck={2} />
     </div>
   );

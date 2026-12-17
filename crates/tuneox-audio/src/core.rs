@@ -87,6 +87,17 @@ pub(crate) enum Control {
         kind: crate::ReleaseFx,
         beats: f64,
     },
+    MergeFx {
+        unit: usize,
+        action: crate::MergeAction,
+    },
+    MergeFxSet {
+        unit: Option<usize>,
+        deck: Option<usize>,
+        slot: Option<u8>,
+        knob: Option<f32>,
+        volume: Option<f32>,
+    },
     Cue {
         deck: usize,
         press: bool,
@@ -344,6 +355,7 @@ pub(crate) struct Snapshot {
     pub levels: crate::mixer::Levels,
     pub sampler: crate::sampler::SamplerSnapshot,
     pub sequencer: crate::sequencer::SequencerSnapshot,
+    pub merge_fx: crate::MergeFxState,
     pub hot_cue_gate: bool,
     pub smart_cue: bool,
     pub auto_cue: crate::AutoCue,
@@ -391,6 +403,8 @@ pub(crate) struct Core {
     recorder: Option<crate::record::Tap>,
     sampler: crate::sampler::Sampler,
     sequencer: crate::sequencer::Sequencer,
+    merge: [crate::merge_fx::Unit; crate::MERGE_FX_UNITS],
+    merge_volume: f32,
     frames_rendered: u64,
     link: crate::link::LinkSync,
     /// Timecode readings for decks in DVS mode.
@@ -431,6 +445,8 @@ impl Core {
             recorder: None,
             sampler: Default::default(),
             sequencer: Default::default(),
+            merge: std::array::from_fn(crate::merge_fx::Unit::new),
+            merge_volume: 0.8,
             frames_rendered: 0,
             link: Default::default(),
             dvs: Default::default(),
@@ -482,12 +498,26 @@ impl Core {
                 self.update_rates();
             }
             let rate = self.device_rate;
+            self.merge_tick(n as u32);
             let clock = self.sequencer_clock();
             let beat_from = clock.and_then(|d| bar_aligned_beat(&self.decks[d]));
             let (voices, preview) = self.voice_buffers.split_at_mut(2 * DECKS);
             for (deck, [l, r]) in self.decks.iter_mut().zip(voices.as_chunks_mut::<2>().0) {
                 deck.render(&mut l[..n], &mut r[..n], rate);
                 deck.tick_release(n as u32);
+            }
+            // Merge FX sounds join their deck, so its fader and FX apply.
+            for unit in &mut self.merge {
+                let d = unit.deck;
+                let speed = self.decks[d].bend_factor().abs();
+                let (l, r) = voices[2 * d..2 * d + 2].split_at_mut(1);
+                unit.render(
+                    &mut l[0][..n],
+                    &mut r[0][..n],
+                    rate,
+                    self.merge_volume,
+                    speed,
+                );
             }
             let (lp, rp) = preview.split_at_mut(1);
             let (lp, rp) = (&mut lp[0][..n], &mut rp[0][..n]);
@@ -662,13 +692,32 @@ impl Core {
                 }
             }
             Control::Release { deck, kind, beats } => {
-                let d = &mut self.decks[deck];
-                let bpm = d.original_bpm().filter(|b| *b > 0.0).unwrap_or(120.0) * d.nominal_rate;
-                let beat = 60.0 / bpm * self.device_rate;
-                d.start_release(kind, (beats * beat) as u32);
-                if kind == crate::ReleaseFx::EchoOut && d.release.is_some() {
-                    let tail = (beats + crate::fx::ECHO_OUT_TAIL_BEATS) * beat;
-                    self.mixer.channels[deck].release.echo_out(tail as u32);
+                self.start_release(deck, kind, beats);
+            }
+            Control::MergeFx { unit, action } => self.merge_action(unit, action),
+            Control::MergeFxSet {
+                unit,
+                deck,
+                slot,
+                knob,
+                volume,
+            } => {
+                if let Some(volume) = volume {
+                    self.merge_volume = volume.clamp(0.0, 1.0);
+                }
+                if let Some(m) = unit.and_then(|u| self.merge.get_mut(u)) {
+                    if let Some(deck) = deck.filter(|_| m.phase == crate::MergeFxPhase::Idle) {
+                        m.deck = deck;
+                    }
+                    if let Some(slot) = slot {
+                        m.slot = slot;
+                    }
+                    if let Some(knob) = knob {
+                        m.knob = knob.clamp(0.0, 1.0);
+                        if m.phase != crate::MergeFxPhase::Idle {
+                            self.mixer.settings.channels[m.deck].deck_fx.level = m.knob;
+                        }
+                    }
                 }
             }
             Control::Cue { deck, press } => {
@@ -680,6 +729,18 @@ impl Core {
             }
             Control::HotCue { deck, slot, press } => {
                 if press {
+                    // A hot cue saves the mix: no stop, no drop.
+                    for u in 0..crate::MERGE_FX_UNITS {
+                        let m = &self.merge[u];
+                        if m.deck == deck
+                            && matches!(
+                                m.phase,
+                                crate::MergeFxPhase::Waiting | crate::MergeFxPhase::Releasing
+                            )
+                        {
+                            self.merge_abort(u);
+                        }
+                    }
                     self.decks[deck].hot_cue_press(slot, self.hot_cue_gate, self.smart_cue);
                 } else {
                     self.decks[deck].hot_cue_release(slot);
@@ -946,6 +1007,135 @@ impl Core {
         update.beat_fx.apply(&mut settings.beat_fx);
     }
 
+    /// Starts a Release FX of `beats` at the deck's tempo; returns its
+    /// length in frames (0 if the deck isn't playing).
+    fn start_release(&mut self, deck: usize, kind: crate::ReleaseFx, beats: f64) -> u32 {
+        let d = &mut self.decks[deck];
+        let bpm = d.original_bpm().filter(|b| *b > 0.0).unwrap_or(120.0) * d.nominal_rate;
+        let beat = 60.0 / bpm * self.device_rate;
+        d.start_release(kind, (beats * beat) as u32);
+        let Some(release) = d.release else {
+            return 0;
+        };
+        if kind == crate::ReleaseFx::EchoOut {
+            let tail = (beats + crate::fx::ECHO_OUT_TAIL_BEATS) * beat;
+            self.mixer.channels[deck].release.echo_out(tail as u32);
+        }
+        release.total
+    }
+
+    fn merge_action(&mut self, u: usize, action: crate::MergeAction) {
+        use crate::{MergeAction, MergeFxPhase};
+        let d = self.merge[u].deck;
+        match action {
+            MergeAction::On(preset) if self.merge[u].phase == MergeFxPhase::Idle => {
+                let m = &mut self.merge[u];
+                m.preset = Some(preset);
+                m.phase = MergeFxPhase::Building;
+                m.start_build(preset.build_sound);
+                self.mixer.settings.channels[d].deck_fx = crate::BeatFxSettings {
+                    fx: preset.build_fx,
+                    beats: preset.build_beats,
+                    level: m.knob,
+                    on: true,
+                    channel: crate::FxChannel::Master,
+                };
+                if let crate::BuildSound::Sampler { slot } = preset.build_sound {
+                    self.sampler.play(slot as usize - 1, true);
+                }
+            }
+            MergeAction::Off if self.merge[u].phase == MergeFxPhase::Building => {
+                let deck = &self.decks[d];
+                if deck.quantize && deck.grid.is_some() && deck.moving() {
+                    self.merge[u].phase = MergeFxPhase::Waiting;
+                    self.merge[u].last_beat = None;
+                } else {
+                    self.merge_release(u);
+                }
+            }
+            MergeAction::Cancel if self.merge[u].phase != MergeFxPhase::Idle => self.merge_abort(u),
+            _ => {}
+        }
+    }
+
+    fn merge_release(&mut self, u: usize) {
+        let Some(preset) = self.merge[u].preset else {
+            return;
+        };
+        let frames = self.start_release(
+            self.merge[u].deck,
+            preset.release_fx,
+            preset.release_beats as f64,
+        );
+        let m = &mut self.merge[u];
+        m.phase = crate::MergeFxPhase::Releasing;
+        m.release_left = frames;
+        m.release_total = frames;
+    }
+
+    /// Ends the build: its effect, its sound and the knob.
+    fn merge_end_build(&mut self, u: usize) {
+        let m = &mut self.merge[u];
+        m.stop_build();
+        m.phase = crate::MergeFxPhase::Idle;
+        m.knob = 0.0;
+        self.mixer.settings.channels[m.deck].deck_fx.on = false;
+        if let Some(crate::BuildSound::Sampler { slot }) = m.preset.map(|p| p.build_sound) {
+            self.sampler.play(slot as usize - 1, false);
+        }
+    }
+
+    /// Cancel, or a hot cue during the release: the deck plays on.
+    fn merge_abort(&mut self, u: usize) {
+        let deck = self.merge[u].deck;
+        if self.merge[u].phase != crate::MergeFxPhase::Building {
+            self.decks[deck].release = None;
+        }
+        self.merge_end_build(u);
+    }
+
+    fn merge_drop(&mut self, u: usize) {
+        self.merge_end_build(u);
+        let Some(drop) = self.merge[u].preset.map(|p| p.drop) else {
+            return;
+        };
+        self.merge[u].start_drop(drop);
+        if let crate::DropSound::Sampler { slot } = drop {
+            self.sampler.trigger(slot as usize - 1, 0);
+        }
+    }
+
+    /// Starts waiting releases on the deck's beat, and drops when releases end.
+    fn merge_tick(&mut self, frames: u32) {
+        for u in 0..crate::MERGE_FX_UNITS {
+            let m = &self.merge[u];
+            let deck = &self.decks[m.deck];
+            match m.phase {
+                crate::MergeFxPhase::Waiting => {
+                    let beat = deck.grid.as_ref().map(|g| g.beat_at(deck.pos));
+                    let crossed = match (m.last_beat, beat) {
+                        (Some(a), Some(b)) => b.floor() > a.floor(),
+                        (_, None) => true,
+                        (None, Some(_)) => false,
+                    };
+                    if crossed || !deck.moving() {
+                        self.merge_release(u);
+                    } else {
+                        self.merge[u].last_beat = beat;
+                    }
+                }
+                crate::MergeFxPhase::Releasing => {
+                    let m = &mut self.merge[u];
+                    m.release_left = m.release_left.saturating_sub(frames);
+                    if m.release_left == 0 {
+                        self.merge_drop(u);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// Sets each deck's tempo factor: the fader's, or for a synced deck the
     /// master's effective BPM over this track's BPM, plus (beat sync) a
     /// small phase correction or a jump for large errors, times any pitch
@@ -1083,6 +1273,10 @@ impl Core {
             levels: self.mixer.levels,
             sampler: self.sampler.snapshot(),
             sequencer: self.sequencer.snapshot(),
+            merge_fx: crate::MergeFxState {
+                units: std::array::from_fn(|u| self.merge[u].state(u)),
+                sample_volume: self.merge_volume,
+            },
             hot_cue_gate: self.hot_cue_gate,
             smart_cue: self.smart_cue,
             auto_cue: self.auto_cue,

@@ -1065,6 +1065,115 @@ impl Engine {
         self.on_track(deck, |deck| Control::Release { deck, kind, beats })
     }
 
+    /// The Merge FX units and their sound level.
+    pub fn merge_fx(&self) -> crate::MergeFxState {
+        self.inner.shared.snapshot().merge_fx
+    }
+
+    /// Merge FX `unit` (1 or 2): On starts `preset`'s build on its deck,
+    /// which must be playing; Off releases it; Cancel drops it.
+    pub fn merge_fx_action(
+        &self,
+        unit: u8,
+        action: crate::MergeAction,
+    ) -> Result<crate::MergeFxState> {
+        let u = Self::merge_unit(unit)?;
+        if let crate::MergeAction::On(p) = action {
+            let deck = self.merge_fx().units[u].deck;
+            if !self.deck(deck)?.playing {
+                return Err(Error::InvalidInput(format!("deck {deck} isn't playing")));
+            }
+            let build = match p.build_sound {
+                crate::BuildSound::Sampler { slot } => Some(slot),
+                _ => None,
+            };
+            let drop = match p.drop {
+                crate::DropSound::Sampler { slot } => Some(slot),
+                _ => None,
+            };
+            for slot in build.into_iter().chain(drop) {
+                if !(1..=crate::SAMPLER_SLOTS as u8).contains(&slot) {
+                    return Err(Error::InvalidInput(format!(
+                        "sampler slot must be 1–16, not {slot}"
+                    )));
+                }
+            }
+            if !p.build_beats.is_finite() || !p.release_beats.is_finite() {
+                return Err(Error::InvalidInput("beats must be numbers".into()));
+            }
+            let p = crate::MergeFxPreset {
+                build_beats: p
+                    .build_beats
+                    .clamp(crate::MIN_FX_BEATS, crate::MAX_FX_BEATS),
+                release_beats: p.release_beats.clamp(0.25, 16.0),
+                ..p
+            };
+            self.send(Control::MergeFx {
+                unit: u,
+                action: crate::MergeAction::On(p),
+            })?;
+        } else {
+            self.send(Control::MergeFx { unit: u, action })?;
+        }
+        Ok(self.merge_fx())
+    }
+
+    /// Merge FX settings; `None` leaves one alone. A unit's deck is 1 or 3
+    /// for unit 1, 2 or 4 for unit 2, and changes only while it's idle.
+    pub fn merge_fx_set(
+        &self,
+        unit: Option<u8>,
+        deck: Option<u8>,
+        slot: Option<u8>,
+        knob: Option<f32>,
+        volume: Option<f32>,
+    ) -> Result<crate::MergeFxState> {
+        let u = unit.map(Self::merge_unit).transpose()?;
+        if u.is_none() && (deck.is_some() || slot.is_some() || knob.is_some()) {
+            return Err(Error::InvalidInput("say which unit (1 or 2)".into()));
+        }
+        let deck = match (u, deck) {
+            (Some(u), Some(deck)) => {
+                let d = Self::deck_index(deck)?;
+                if d % 2 != u {
+                    return Err(Error::InvalidInput(format!(
+                        "unit {} plays on deck {} or {}, not {deck}",
+                        u + 1,
+                        u + 1,
+                        u + 3
+                    )));
+                }
+                Some(d)
+            }
+            _ => None,
+        };
+        if slot.is_some_and(|s| !(1..=4).contains(&s)) {
+            return Err(Error::InvalidInput("slot must be 1–4".into()));
+        }
+        if [knob, volume].iter().flatten().any(|v| !v.is_finite()) {
+            return Err(Error::InvalidInput(
+                "knob and volume must be numbers".into(),
+            ));
+        }
+        self.send(Control::MergeFxSet {
+            unit: u,
+            deck,
+            slot,
+            knob,
+            volume,
+        })?;
+        Ok(self.merge_fx())
+    }
+
+    fn merge_unit(unit: u8) -> Result<usize> {
+        match unit {
+            1 | 2 => Ok(unit as usize - 1),
+            _ => Err(Error::InvalidInput(format!(
+                "unit must be 1 or 2, not {unit}"
+            ))),
+        }
+    }
+
     pub fn play(&self, deck: u8) -> Result<DeckState> {
         self.on_track(deck, Control::Play)
     }

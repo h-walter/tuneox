@@ -2921,6 +2921,97 @@ fn echo_out_stops_the_deck_and_its_echoes_ring_on_then_fade() {
     );
 }
 
+// Merge FX ----------------------------------------------------------------------
+
+#[test]
+fn merge_fx_builds_releases_on_the_beat_then_drops() {
+    use crate::{
+        BeatFx, BuildSound, DropSound, MergeAction, MergeFxPhase, MergeFxPreset, ReleaseFx,
+    };
+    let preset = MergeFxPreset {
+        build_fx: BeatFx::Echo,
+        build_beats: 0.5,
+        build_sound: BuildSound::Riser,
+        release_fx: ReleaseFx::VinylBrake,
+        release_beats: 2.0,
+        drop: DropSound::Impact,
+    };
+    let engine = Engine::offline(RATE);
+    click_deck(&engine, 1, 120.0, 0.0, vec![]);
+    assert!(
+        engine.merge_fx_action(1, MergeAction::On(preset)).is_err(),
+        "needs a playing deck"
+    );
+    assert!(
+        engine
+            .merge_fx_set(Some(1), Some(2), None, None, None)
+            .is_err(),
+        "unit 1 is decks 1 and 3"
+    );
+    engine.set_quantize(1, true).unwrap();
+    engine.play(1).unwrap();
+    render(&engine, 1.1);
+    let state = engine.merge_fx_action(1, MergeAction::On(preset)).unwrap();
+    assert_eq!(state.units[0].phase, MergeFxPhase::Building);
+    engine
+        .merge_fx_set(Some(1), None, None, Some(0.7), None)
+        .unwrap();
+    let fx = engine.mixer().channels[0].deck_fx;
+    assert!(
+        fx.on && fx.fx == BeatFx::Echo && (fx.level - 0.7).abs() < 1e-6,
+        "the build effect on deck 1"
+    );
+    assert!(
+        render(&engine, 0.3).iter().any(|x| x.abs() > 0.05),
+        "the riser is heard"
+    );
+
+    // Off at 1.4 s waits for the beat at 1.5 s, then brakes for two beats (1 s).
+    let state = engine.merge_fx_action(1, MergeAction::Off).unwrap();
+    assert_eq!(state.units[0].phase, MergeFxPhase::Waiting);
+    render(&engine, 0.2);
+    assert_eq!(engine.merge_fx().units[0].phase, MergeFxPhase::Releasing);
+    assert!(engine.deck(1).unwrap().playing);
+    render(&engine, 0.8); // 2.4 s
+    assert_eq!(
+        engine.merge_fx().units[0].phase,
+        MergeFxPhase::Releasing,
+        "not yet"
+    );
+    render(&engine, 0.15);
+    let state = engine.merge_fx();
+    assert_eq!(state.units[0].phase, MergeFxPhase::Idle);
+    assert!(
+        state.units[0].dropping && state.units[0].knob == 0.0,
+        "the drop plays, the knob is back"
+    );
+    assert!(!engine.deck(1).unwrap().playing, "the deck stopped");
+    assert!(
+        !engine.mixer().channels[0].deck_fx.on,
+        "the build effect is off"
+    );
+
+    // A hot cue during the release saves the mix: the deck plays on, no drop.
+    engine.seek(1, us(4.0)).unwrap();
+    engine.play(1).unwrap();
+    render(&engine, 2.5);
+    engine.merge_fx_action(1, MergeAction::On(preset)).unwrap();
+    engine.set_quantize(1, false).unwrap();
+    engine.merge_fx_action(1, MergeAction::Off).unwrap();
+    assert_eq!(
+        engine.merge_fx().units[0].phase,
+        MergeFxPhase::Releasing,
+        "Q off: at once"
+    );
+    render(&engine, 0.3);
+    engine.hot_cue(1, 0, true).unwrap();
+    engine.hot_cue(1, 0, false).unwrap();
+    render(&engine, 1.5);
+    assert_eq!(engine.merge_fx().units[0].phase, MergeFxPhase::Idle);
+    assert!(engine.deck(1).unwrap().playing, "still playing");
+    assert!(!engine.merge_fx().units[0].dropping, "no drop");
+}
+
 // Headphones and routing --------------------------------------------------------
 
 #[test]
