@@ -138,6 +138,14 @@ Built-in modes (fixed): HOT CUE, PAD FX 1, PAD FX 2, BEAT JUMP, BEAT LOOP, SAMPL
 
 **UI.** A PADS tab in each deck's cue panel: a mode menu and 16 pads (two rows of 8) that act on mouse down/up and keep the pad lit while held; a pad editor window (Edit… in the mode menu) for USER modes and PAD FX banks. The existing number keys keep their EXPORT meaning; nothing else in `keymap.ts` changes.
 
+**As built (2026-12-18).** As above, with these changes:
+- Commands are `pad_press`, `pad_modes`, `pad_mode_set`, `pad_fx_bank`, `pad_fx_set` and `deck_slice` (the spec's `deck_slicer`).
+- The slicer has no on/off and no state. A slice pad works out its window from where the track is running underneath, so `deck_loop_roll` didn't need `from_us`. Slicer loop mode (wrapping) is left out.
+- PAD FX has Beat and Colour groups only. TuneOx's Release FX all stop the deck, so RELEASE pads aren't offered.
+- ACT. CENSOR (it has its own CENSOR tab) and TRANSPORT built-in modes are left out. Transport actions are available in user modes.
+- There's no FINE beat jump.
+- Added: `roll` and `transport` actions. KEYBOARD's chosen hot cue and the slicer length are `pad_press` inputs (`keyboard_cue`, `slicer_beats`), not stored settings.
+
 ## Part 3. GROOVE CIRCUIT (S05)
 
 Owner: groove agent. New files: `crates/tuneox-audio/src/groove.rs`, `crates/tuneox-commands/src/groove.rs`, `apps/desktop/src/components/decks/GroovePanel.tsx`; engine edits in `deck.rs` (drums-stem insert) and `core.rs`.

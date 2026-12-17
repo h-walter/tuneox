@@ -3162,7 +3162,7 @@ mod tests {
         for info in &catalog {
             let player = [
                 "deck_", "mixer_", "player_", "preview_", "fx_", "record_", "sampler_", "automix_",
-                "link_", "dvs_", "sequencer_", "merge_fx",
+                "link_", "dvs_", "sequencer_", "merge_fx", "pad_press",
             ]
             .iter()
             .any(|prefix| info.name.starts_with(prefix))

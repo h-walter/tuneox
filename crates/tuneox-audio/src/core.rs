@@ -221,6 +221,12 @@ pub(crate) enum Control {
         beats: f64,
         press: bool,
     },
+    Slice {
+        deck: usize,
+        length: f64,
+        index: usize,
+        press: bool,
+    },
     Quantize {
         deck: usize,
         on: bool,
@@ -854,6 +860,12 @@ impl Core {
                 spin_back,
             } => self.decks[deck].brake(seconds, spin_back),
             Control::LoopRoll { deck, beats, press } => self.decks[deck].loop_roll(beats, press),
+            Control::Slice {
+                deck,
+                length,
+                index,
+                press,
+            } => self.decks[deck].slice(length, index, press),
             Control::HotCueGate(on) => self.hot_cue_gate = on,
             Control::SmartCue(on) => self.smart_cue = on,
             Control::AutoCue(mode, level_db) => {

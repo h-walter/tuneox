@@ -1376,6 +1376,11 @@ area = "Controllers"
 feature = "Pad editor / custom pad modes"
 rekordbox = "pad/ presets"
 priority = "P3"
+commands = ["pad_press", "pad_modes", "pad_mode_set", "pad_fx_bank", "pad_fx_set", "deck_slice"]
+ui = ["pad_press", "pad_modes", "pad_mode_set", "pad_fx_bank", "pad_fx_set"]
+tests = ["builtin_modes_have_sixteen_pads_and_user_modes_are_saved", "pad_fx_banks_are_per_deck_and_pads_turn_them_on_while_held", "slicer_pads_loop_their_slice_of_the_window_the_track_is_in"]
+notes = "Built 2026-12-18 (docs/specs/performance-extras.md Part 2). Each deck's cue panel has a PADS tab: a mode menu and 16 pads held with the mouse. Built-in modes: HOT CUE, PAD FX 1/2, BEAT JUMP (±1…128), BEAT LOOP (1/64…512), SAMPLER, KEYBOARD (a chosen hot cue at −8…+7 semitones), KEY SHIFT, SLICER (2–64 beat windows, 8 slices held as rolls, deck_slice), SEQ. CALL (saved sequences 1–8), STEMS (on/off and solo). USER 1–8 start empty or from a template and any pad can be any action, including transport; they apply to all decks. PAD FX: per deck, 2 banks of 16, each a Beat FX on the deck's own unit or a Colour FX knob, on while held or toggled with HOLD. Everything is in settings.json (padModes, padFx); no controller needed. pad_press runs each action through the existing commands. Not done: rekordbox's ACT. CENSOR and MEMORY CUE pad modes, RELEASE FX and SCENE FX pads, slicer loop mode, importing rekordbox's pad/ layouts and PadFxSettings.xml, MIDI controllers switching pad modes (MIDI still maps its fixed pads)."
+manual = ["Deck 1 › PADS › HOT CUE: empty pads store cues, stored ones play while held (with the hot cue gate on)", "PAD FX 1: hold ECHO 1/2, it echoes only while held; EDIT a pad to TRANS with HOLD, it toggles", "SLICER 8 BEATS on a playing track: holding slice 3 loops that half-beat, letting go carries on in time", "KEYBOARD with cue A: pads play A transposed; KEY SHIFT › RESET", "USER 1 › EDIT › FROM… BEAT JUMP, set pad 16 to TRANSPORT PLAY; it plays/pauses"]
 
 # ───────────────────────── Recording ─────────────────────────
 

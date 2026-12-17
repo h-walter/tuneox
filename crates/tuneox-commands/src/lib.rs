@@ -40,6 +40,7 @@ mod merge_fx;
 pub mod midi;
 mod missing;
 mod my_tags;
+mod pads;
 mod phrase_detect;
 mod player_settings;
 mod playlist_files;
@@ -196,6 +197,11 @@ pub use my_tags::{
     GetMyTagTracksInput, GetMyTagTracksOutput, GetTracksMyTags, ListMyTags, ListMyTagsOutput,
     MoveMyTag, MoveMyTagInput, MyTagIdInput, MyTagInfo, RenameMyTag, RenameMyTagInput, TagTracks,
     TagTracksInput, TrackMyTag, TracksMyTagsInput, TracksMyTagsOutput, UntagTracks,
+};
+pub use pads::{
+    DeckSlice, DeckSliceInput, KeyAction, PadAction, PadFxBank, PadFxBankInput, PadFxBanks,
+    PadFxDef, PadFxSet, PadFxSetInput, PadMode, PadModeSet, PadModeSetInput, PadModes,
+    PadModesCommand, PadPress, PadPressInput, Stem, TransportAction,
 };
 pub use phrase_detect::{DetectPhrases, DetectPhrasesInput};
 pub use player_settings::{GetPlayerSettings, SetPlayerSettings};
@@ -644,6 +650,12 @@ registry![
     MergeFxSet,
     MergeFxSlotSet,
     MergeFxStatusCommand,
+    PadPress,
+    PadModesCommand,
+    PadModeSet,
+    PadFxBank,
+    PadFxSet,
+    DeckSlice,
     GetVocalRegions,
     DetectVocals,
     AutomixStart,

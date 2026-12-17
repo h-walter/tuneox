@@ -1790,6 +1790,30 @@ impl Engine {
         self.deck(deck)
     }
 
+    /// SLICER pad `slice` (1–8) of a `length`-beat window (2–64): see
+    /// [`crate::deck::Deck::slice`].
+    pub fn slice(&self, deck: u8, length: f64, slice: u8, press: bool) -> Result<DeckState> {
+        let index = self.require_track(deck)?;
+        self.require_grid(deck)?;
+        if !(1..=8).contains(&slice) {
+            return Err(Error::InvalidInput(format!(
+                "slice must be 1–8, not {slice}"
+            )));
+        }
+        if !(2.0..=64.0).contains(&length) {
+            return Err(Error::InvalidInput(format!(
+                "the slicer covers 2 to 64 beats, not {length}"
+            )));
+        }
+        self.send(Control::Slice {
+            deck: index,
+            length,
+            index: slice as usize - 1,
+            press,
+        })?;
+        self.deck(deck)
+    }
+
     /// "Gate playback during Pause" for hot cues, all decks.
     pub fn set_hot_cue_gate(&self, on: bool) -> Result<PlayerStatus> {
         self.send(Control::HotCueGate(on))?;

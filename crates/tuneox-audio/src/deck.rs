@@ -862,6 +862,35 @@ impl Deck {
             }
             None => self.pos,
         };
+        self.roll_at(start, beats);
+    }
+
+    /// SLICER: while held, slice `index` (0–7) of the `length`-beat window
+    /// the track is running through loops, as a roll of `length / 8` beats;
+    /// on release the track carries on where it got to. Letting go of a
+    /// slice that's no longer the one playing does nothing.
+    pub fn slice(&mut self, length: f64, index: usize, press: bool) {
+        let Some(grid) = &self.grid else { return };
+        let under = self
+            .slip_position()
+            .filter(|_| self.rolling)
+            .unwrap_or(self.pos);
+        let window = (grid.beat_at(under) / length + 1e-9).floor() * length;
+        let beats = length / 8.0;
+        let start = grid.time_at(window + index as f64 * beats);
+        if press {
+            self.roll_at(start, beats);
+        } else if self.rolling
+            && self
+                .active_loop
+                .is_some_and(|lp| (lp.start - start).abs() < 1e-6)
+        {
+            self.loop_roll(beats, false);
+        }
+    }
+
+    fn roll_at(&mut self, start: f64, beats: f64) {
+        let Some(grid) = &self.grid else { return };
         let end = grid.shift(start, beats);
         if end <= start {
             return;
