@@ -3162,7 +3162,8 @@ mod tests {
         for info in &catalog {
             let player = [
                 "deck_", "mixer_", "player_", "preview_", "fx_", "record_", "sampler_", "automix_",
-                "link_", "dvs_", "sequencer_", "merge_fx", "pad_press",
+                "link_", "dvs_", "sequencer_", "merge_fx", "pad_press", "drum_status", "drum_slot_load",
+                "drum_capture", "drum_swap", "drum_set", "drum_fx", "drum_preset_save", "drum_preset_load",
             ]
             .iter()
             .any(|prefix| info.name.starts_with(prefix))

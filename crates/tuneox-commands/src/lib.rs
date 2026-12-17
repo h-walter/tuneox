@@ -28,6 +28,7 @@ mod explorer;
 mod export_usb;
 mod file_tags;
 mod grid_edit;
+mod groove;
 mod group_playlists;
 mod history;
 pub mod host;
@@ -159,6 +160,12 @@ pub use grid_edit::{
     GridDouble, GridEditOutput, GridHalve, GridSetBpm, GridSetBpmInput, GridSetDownbeat, GridShift,
     GridShiftBars, GridShiftInput, GridStretch, GridStretchInput, SetBeatGrid, SetBeatGridInput,
     SetBeatGridOutput,
+};
+pub use groove::{
+    CaptureSource, DrumCapture, DrumCaptureInput, DrumDeckInput, DrumFx, DrumFxInput, DrumFxKind,
+    DrumPreset, DrumPresetDelete, DrumPresetInput, DrumPresetList, DrumPresetLoad, DrumPresetSave,
+    DrumPresetSlot, DrumPresets, DrumSet, DrumSetInput, DrumSlotLoad, DrumSlotLoadInput,
+    DrumStatus, DrumSwap, DrumSwapInput, SwapAction,
 };
 pub use group_playlists::{GroupIntoPlaylists, GroupIntoPlaylistsInput, GroupIntoPlaylistsOutput};
 pub use history::{
@@ -656,6 +663,16 @@ registry![
     PadFxBank,
     PadFxSet,
     DeckSlice,
+    DrumStatus,
+    DrumSlotLoad,
+    DrumCapture,
+    DrumSwap,
+    DrumSet,
+    DrumFx,
+    DrumPresetList,
+    DrumPresetSave,
+    DrumPresetLoad,
+    DrumPresetDelete,
     GetVocalRegions,
     DetectVocals,
     AutomixStart,

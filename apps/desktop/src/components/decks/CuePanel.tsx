@@ -19,6 +19,7 @@ import type { DeckId } from "../../decks/types";
 import { BankPanel } from "./BankPanel";
 import { CensorPanel } from "./CensorPanel";
 import { PadsPanel } from "./PadsPanel";
+import { GroovePanel } from "./GroovePanel";
 
 const noFocus = (e: React.MouseEvent) => e.preventDefault();
 
@@ -179,6 +180,7 @@ export function CuePanel({ deck }: { deck: DeckId }) {
         {tabButton("memory", "MEMORY", memory.length)}
         {tabButton("hot", "HOT CUE", hot.filter(Boolean).length)}
         {tabButton("pads", "PADS", 0)}
+        {tabButton("groove", "GROOVE", 0)}
         {tabButton("bank", "BANK", 0)}
         {tabButton("censor", "CENSOR", state.censors?.length ?? 0)}
         {tabButton("info", "INFO", 0)}
@@ -201,6 +203,8 @@ export function CuePanel({ deck }: { deck: DeckId }) {
         <BankPanel deck={deck} />
       ) : tab === "pads" ? (
         <PadsPanel deck={deck} />
+      ) : tab === "groove" ? (
+        <GroovePanel deck={deck} />
       ) : tab === "censor" ? (
         <CensorPanel deck={deck} />
       ) : tab === "hot" ? (

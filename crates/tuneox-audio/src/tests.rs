@@ -3626,6 +3626,113 @@ fn stems_play_at_their_own_levels() {
     assert_eq!(engine.deck(1).unwrap().stems, None);
 }
 
+#[test]
+fn drum_slots_play_on_the_decks_bars_and_swap_out_its_drums() {
+    use crate::{DrumMode, DrumRequest};
+    let engine = Engine::offline(RATE);
+    deck_one_only(&engine);
+    // Four stems, one tone each, on a 120 BPM grid; drums are 500 Hz.
+    let freqs = [300.0, 500.0, 700.0, 900.0];
+    let parts: Vec<(f64, f32)> = freqs.iter().map(|&f| (f, 0.2)).collect();
+    engine
+        .load(
+            1,
+            samples(
+                RATE,
+                tones(RATE, 20.0, &parts),
+                Some(grid(0.0, 120.0, 40)),
+                vec![],
+            ),
+        )
+        .unwrap();
+    let stem = |f: f64| Source::Samples {
+        sample_rate: RATE,
+        channels: 2,
+        samples: tones(RATE, 20.0, &[(f, 0.2)]),
+    };
+    engine.deck_stems(1, Some(freqs.map(stem))).unwrap();
+    // A 4-beat loop of 1100 Hz.
+    let request = || DrumRequest {
+        track_id: None,
+        source: Source::Samples {
+            sample_rate: RATE,
+            channels: 2,
+            samples: tones(RATE, 2.0, &[(1100.0, 0.2)]),
+        },
+        bpm: 120.0,
+        first_beat: 0.0,
+        beats: 4.0,
+        label: "loop".into(),
+    };
+    let status = engine.groove_load(1, 1, Some(request())).unwrap();
+    assert!(status.state.slots[0].loaded && status.sources[0].as_ref().unwrap().label == "loop");
+    assert!(
+        engine.groove_play(1, 1, true).is_err(),
+        "the deck isn't playing"
+    );
+    assert!(engine.groove_play(1, 2, true).is_err(), "slot 2 is empty");
+
+    // Capture: 4 beats of the drums stem from the bar the playhead is in.
+    engine.seek(1, 3_000_000).unwrap();
+    render(&engine, 0.05);
+    let (rate, captured, bpm) = engine.groove_capture(1, 4, true).unwrap();
+    assert_eq!(
+        (rate, captured.len(), bpm),
+        (RATE, 2 * 2 * RATE as usize, 120.0)
+    );
+    assert!(
+        amplitude(
+            &captured.iter().step_by(2).copied().collect::<Vec<_>>(),
+            500.0,
+            RATE
+        ) > 0.1
+    );
+    engine.play(1).unwrap();
+    render(&engine, 0.5);
+    let heard = |out: &[f32], f| amplitude(&left(out), f, RATE);
+    let before = heard(&render(&engine, 0.5), 500.0);
+    engine.groove_play(1, 1, true).unwrap();
+    render(&engine, 0.1);
+    let swapped = render(&engine, 0.5);
+    assert!(heard(&swapped, 1100.0) > 0.05, "the loop plays");
+    assert!(
+        db(heard(&swapped, 500.0) / before) < -40.0,
+        "SINGLE mutes the drums stem"
+    );
+    assert_eq!(engine.deck(1).unwrap().stems.unwrap()[1], 0.0);
+    assert!(
+        engine.groove_load(1, 1, Some(request())).is_err(),
+        "can't replace a playing slot"
+    );
+
+    engine.groove_play(1, 1, false).unwrap();
+    render(&engine, 0.1);
+    assert_eq!(
+        engine.deck(1).unwrap().stems.unwrap()[1],
+        1.0,
+        "the drums come back"
+    );
+    assert!(
+        heard(&render(&engine, 0.5), 1100.0) < 0.005,
+        "the loop stops"
+    );
+
+    // MULTI keeps the drums; pausing the deck stops the slot.
+    engine
+        .groove_set(1, Some(DrumMode::Multi), None, None)
+        .unwrap();
+    engine.groove_play(1, 1, true).unwrap();
+    render(&engine, 0.1);
+    let both = render(&engine, 0.5);
+    assert!(heard(&both, 1100.0) > 0.05 && db(heard(&both, 500.0) / before).abs() < 1.0);
+    engine.pause(1).unwrap();
+    render(&engine, 0.05);
+    assert!(
+        !engine.groove(1).unwrap().state.slots[0].playing,
+        "stops with the deck"
+    );
+}
+
 // Slip, reverse, brake, loop roll ------------------------------------------------
 
 fn pos(engine: &Engine, deck: u8) -> i64 {

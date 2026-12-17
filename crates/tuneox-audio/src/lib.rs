@@ -33,6 +33,7 @@ mod events;
 mod file;
 mod fx;
 mod grid;
+mod groove;
 mod key_detect;
 mod key_lock;
 mod link;
@@ -68,12 +69,14 @@ pub use dvs::{
     DvsStatus, Timecode, input_devices, signal as timecode_signal,
 };
 pub use engine::SamplerRequest;
+pub use engine::{DrumRequest, DrumSource, GrooveStatus};
 pub use engine::{
     Engine, LoadRequest, MemoryCueTarget, MixerSettingsUpdate, OFFLINE_SAMPLE_RATE, PreviewRequest,
     QUANTIZE_BEAT_VALUES, ScrubAction, Source, TEMPO_RANGES,
 };
 pub use file::{write_aac, write_mp3, write_pcm};
 pub use fx::{BeatFx, BeatFxSettings, ColorFx, FxChannel, MAX_FX_BEATS, MIN_FX_BEATS, ReleaseFx};
+pub use groove::{DRUM_SLOTS, DrumMode, DrumSlotState, GrooveState, MAX_DRUM_BEATS};
 pub use key_detect::DetectedKey;
 pub use link::{LINK_QUANTUM, LinkStatus};
 pub use merge_fx::{
