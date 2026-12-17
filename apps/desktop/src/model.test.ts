@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   camelot,
+  formatDuration,
   combineTagTracks,
   viewTags,
   PLAYLIST_COLORS,
@@ -123,4 +124,9 @@ test("a stale beat grid is a warning", () => {
   const row = { title: "Dreaming", artist: "Aiden Francis" } as TrackRow;
   expect(trackIssues(row, undefined, true).map((i) => i.id)).toContain("stale_grid");
   expect(trackIssues(row, undefined).map((i) => i.id)).not.toContain("stale_grid");
+});
+
+test("durations round before splitting into minutes and seconds", () => {
+  expect(formatDuration(119.6)).toBe("2:00");
+  expect(formatDuration(113.7)).toBe("1:54");
 });

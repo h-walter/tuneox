@@ -163,6 +163,8 @@ export interface ChannelState {
   color: number;
   /** Heard in the headphones. */
   cue: boolean;
+  /** The channel's own Beat FX (PAD FX); its `channel` is unused. */
+  deck_fx?: BeatFxState;
 }
 
 export type BeatFx = "delay" | "echo" | "reverb" | "flanger" | "phaser" | "filter" | "roll" | "trans";
