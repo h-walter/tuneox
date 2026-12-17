@@ -1061,6 +1061,7 @@ impl Command for MixerSet {
             phones_level: input.phones_level,
             booth_level: input.booth_level,
             beat_fx: Default::default(),
+            deck_fx: Default::default(),
         };
         let engine = ctx.engine()?.clone();
         let mixer = engine.set_mixer(update)?;
@@ -1108,6 +1109,49 @@ impl Command for FxSetColor {
             deck: Some(deck),
             color_fx: input.fx,
             color: input.knob,
+            ..Default::default()
+        })?)
+    }
+}
+
+pub struct DeckFxSet;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeckFxSetInput {
+    /// 1–4.
+    pub deck: u8,
+    /// delay, echo, reverb, flanger, phaser, filter, roll or trans.
+    #[serde(default)]
+    pub fx: Option<tuneox_audio::BeatFx>,
+    /// Effect time in beats of the deck's tempo, 1/16 to 16.
+    #[serde(default)]
+    pub beats: Option<f32>,
+    /// Level/depth, 0–1.
+    #[serde(default)]
+    pub level: Option<f32>,
+    #[serde(default)]
+    pub on: Option<bool>,
+}
+
+impl Command for DeckFxSet {
+    const NAME: &'static str = "deck_fx_set";
+    const DESCRIPTION: &'static str = "Sets a deck's own Beat FX, separate from the global one (fx_set): effect (delay, echo, reverb, flanger, phaser, filter, roll, trans), time in beats (1/16–16, of the deck's tempo), level/depth 0–1 and on/off. It plays after the channel's Colour FX and before its Release FX. Left out, a setting doesn't change.";
+    const EFFECT: Effect = Effect::Playback;
+    const PLAYER: bool = true;
+    type Input = DeckFxSetInput;
+    type Output = MixerState;
+
+    fn run(ctx: &mut Context, input: DeckFxSetInput) -> Result<MixerState> {
+        Ok(ctx.engine()?.set_mixer(MixerSettingsUpdate {
+            deck: Some(input.deck),
+            deck_fx: tuneox_audio::BeatFxUpdate {
+                fx: input.fx,
+                beats: input.beats,
+                level: input.level,
+                on: input.on,
+                channel: None,
+            },
             ..Default::default()
         })?)
     }

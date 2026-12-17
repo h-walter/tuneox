@@ -77,8 +77,8 @@ _Last updated: 2026-12-11_
 
 ## Next
 
-1. **A hands-on QA round of the P0 and P1 items** marked 🟡 in the checklist, using each item's `manual` steps: the decks (D01), deck edits never waiting on the library (I02), command latency under load (V03), then undo, key lock, codecs, USB export, the AI panel, search, My Tags and the analysis queue. Also untried in the window and by ear: the effects, sampler, automix, MIX POINT LINK, routing, recording, stems and MIDI with a real controller.
-2. **P3 features**, by value: the rest of rekordbox 7.3's tables (M10), the sequencer (S02), censor (C12), vocal regions (A09), then the large projects (DVS, Ableton Link). PRO DJ LINK export (N01) is built and waits for a player to try it on.
+1. **P3: Merge FX (F04), performance pads (H05) and GROOVE CIRCUIT (S05)**, in that order, against [specs/performance-extras.md](specs/performance-extras.md). Research: [research/performance-extras.md](../research/performance-extras.md). The other unbuilt P3 items (HID controllers, PRO DJ LINK monitoring, cloud sync, video, lighting, the mobile companion, collaborative playlists, crash reporting) wait.
+2. **Then a hands-on QA round** of every item marked 🟡 in the checklist, using each item's `manual` steps.
 
 Shipping: [releasing.md](releasing.md) covers updating your installed app from the repo and building the `.dmg` installer.
 
@@ -113,6 +113,7 @@ Shipping: [releasing.md](releasing.md) covers updating your installed app from t
 
 ## Decision log
 
+- **2026-12-18** P3 scope: Merge FX, performance pads and GROOVE CIRCUIT, then QA. Where rekordbox's manual leaves behaviour open (Merge FX timing, drum-slot phase and stretching, PAD FX stacking), [specs/performance-extras.md](specs/performance-extras.md) records TuneOx's choice. First piece: each mixer channel has its own Beat FX (`deck_fx_set`), after the Colour FX and before the Release FX, so a release also sweeps the effect; the global Beat FX (`fx_set`) is unchanged.
 - **2026-12-16** Fixes from two full test runs of the app window (about 60 findings).
   - *Drops.* Files from Finder land where they're dropped: a playlist, a stick's playlist, a deck (added, then loaded), the sampler, a tag or the Tag List. macOS gives the drop position in window points, only Windows in physical pixels; dividing by the pixel ratio everywhere sent them to the open playlist. A banner names the target instead of a dark overlay. A stick's arrow (or waiting over it with tracks) opens its playlists without leaving the track list. Explorer rows drag, and their ▶ stops again.
   - *Tracks.* Ratings (click the stars) and colours can be set, in the list, its menu and Edit info (`update_tracks` takes `rating` and `color`). A BPM edit moves a steady, unlocked grid with it. `copy_cues` leaves out cues past the end (`past_end`). Smart playlists answer `search_tracks`' `playlist_id`. Deleting from a stick sends the stick's own track IDs and refuses unknown ones. A new track on a stick also joins its All tracks.

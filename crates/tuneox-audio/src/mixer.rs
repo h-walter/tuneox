@@ -72,6 +72,8 @@ pub(crate) struct ChannelSettings {
     pub color: f32,
     /// Heard in the headphones (pre-fader).
     pub cue: bool,
+    /// The channel's own Beat FX (its `channel` is unused).
+    pub deck_fx: BeatFxSettings,
 }
 
 impl Default for ChannelSettings {
@@ -84,6 +86,7 @@ impl Default for ChannelSettings {
             color_fx: ColorFx::default(),
             color: 0.0,
             cue: false,
+            deck_fx: BeatFxSettings::default(),
         }
     }
 }
@@ -257,6 +260,8 @@ pub(crate) struct Channel {
     wet: f32,
     gain: f32,
     color: ColorUnit,
+    /// The channel's own Beat FX.
+    beat: BeatUnit,
     /// Echo out's echo.
     pub(crate) release: BeatUnit,
 }
@@ -265,6 +270,7 @@ impl Channel {
     fn new(sample_rate: f64) -> Self {
         Self {
             color: ColorUnit::new(sample_rate as f32),
+            beat: BeatUnit::new(sample_rate as f32),
             release: BeatUnit::new(sample_rate as f32),
             filters: [Isolator::new(sample_rate); 2],
             bands: [1.0; 3],
@@ -319,6 +325,7 @@ impl Mixer {
         for channel in &mut self.channels {
             channel.filters = [Isolator::new(sample_rate); 2];
             channel.color = ColorUnit::new(sample_rate as f32);
+            channel.beat = BeatUnit::new(sample_rate as f32);
             channel.release = BeatUnit::new(sample_rate as f32);
         }
         self.beat = BeatUnit::new(sample_rate as f32);
@@ -400,6 +407,12 @@ impl Mixer {
                 channel
                     .color
                     .process(&mut sl[..frames], &mut sr[..frames], bpms[d]);
+                channel.beat.settings = settings.deck_fx;
+                if !channel.beat.idle() {
+                    channel
+                        .beat
+                        .process(&mut sl[..frames], &mut sr[..frames], bpms[d]);
+                }
                 if !channel.release.idle() {
                     channel
                         .release
@@ -605,6 +618,19 @@ mod tests {
             };
             let quiet = quiet_blocks(&mut mixer, &mut out, deck);
             assert_eq!(quiet > 15, cut, "{channel:?}: {quiet} quiet blocks");
+        }
+        // A deck's own Beat FX cuts that deck only, whatever the global unit does.
+        for (deck, cut) in [(0, true), (1, false)] {
+            let mut mixer = Mixer::new(48_000.0);
+            mixer.settings.channels[0].deck_fx = BeatFxSettings {
+                fx: BeatFx::Trans,
+                beats: 1.0,
+                level: 1.0,
+                on: true,
+                channel: FxChannel::Master,
+            };
+            let quiet = quiet_blocks(&mut mixer, &mut out, deck);
+            assert_eq!(quiet > 15, cut, "deck {deck}: {quiet} quiet blocks");
         }
     }
 
