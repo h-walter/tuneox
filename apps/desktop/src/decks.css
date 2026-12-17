@@ -1909,3 +1909,44 @@ body.dragging-track * {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+
+/* GROOVE: four drum slots of the bank shown. */
+.groove-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px;
+  min-height: 0;
+  overflow: auto;
+}
+
+.groove-slots {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 3px;
+}
+
+.groove-slot .pad {
+  width: 100%;
+  height: 36px;
+  overflow: hidden;
+  font-size: 9px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.groove-slot-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.groove-slot-controls input {
+  flex: 1;
+  min-width: 0;
+}
+
+.groove-unload {
+  font-size: 10px;
+  padding: 0 4px;
+}

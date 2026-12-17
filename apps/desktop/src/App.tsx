@@ -658,6 +658,8 @@ export default function App() {
         addToStick(target.devicePath!, Number(target.playlistId), trackIds);
       } else if (target.trackDrop === "sampler") {
         samplerStore.load(Number(target.slot), trackIds[0]);
+      } else if (target.trackDrop === "drum") {
+        run("drum_slot_load", { deck: Number(target.deck), slot: Number(target.slot), track_id: trackIds[0] }).catch(toastError);
       } else if (target.trackDrop === "my_tag") {
         tagDropRef.current(Number(target.myTagId), trackIds);
       } else if (target.trackDrop === "tag_list") {

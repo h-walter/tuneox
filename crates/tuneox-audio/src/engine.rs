@@ -131,6 +131,7 @@ struct DeckMeta {
     track_id: Option<TrackId>,
     path: Option<PathBuf>,
     pcm: Option<Arc<TrackPcm>>,
+    stems: Option<Arc<crate::deck::Stems>>,
     has_grid: bool,
     /// The beat grid loaded with the track, or set by a grid edit since.
     beat_grid: Option<BeatGrid>,
@@ -155,6 +156,46 @@ pub struct SamplerRequest {
     /// The sample's BPM, for sync.
     pub bpm: Option<f64>,
     pub duration_secs: Option<f64>,
+}
+
+/// Audio for a drum slot: `beats` (up to 32) from `first_beat` seconds in,
+/// at `bpm`.
+pub struct DrumRequest {
+    pub track_id: Option<TrackId>,
+    pub source: Source,
+    pub bpm: f64,
+    pub first_beat: f64,
+    pub beats: f64,
+    /// What the slot shows, e.g. the track's title.
+    pub label: String,
+}
+
+/// Where a drum slot's audio came from.
+#[derive(
+    Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
+pub struct DrumSource {
+    pub track_id: Option<TrackId>,
+    pub path: Option<String>,
+    pub label: String,
+    /// Seconds into the audio where the loop starts.
+    #[serde(default)]
+    pub first_beat: f64,
+    #[serde(default)]
+    pub bpm: f64,
+    #[serde(default)]
+    pub beats: f64,
+}
+
+/// A deck's GROOVE CIRCUIT: the engine's state and each slot's source.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, schemars::JsonSchema)]
+pub struct GrooveStatus {
+    /// 1–4.
+    pub deck: u8,
+    #[serde(flatten)]
+    pub state: crate::GrooveState,
+    /// Slots 1–8 (A1–A4, B1–B4); null when empty.
+    pub sources: Vec<Option<DrumSource>>,
 }
 
 #[derive(Default)]
@@ -184,6 +225,7 @@ pub(crate) struct Shared {
     decks: Mutex<[DeckMeta; DECKS]>,
     pub preview: Mutex<PreviewMeta>,
     sampler: Mutex<[SlotMeta; crate::SAMPLER_SLOTS]>,
+    grooves: Mutex<[[Option<DrumSource>; crate::DRUM_SLOTS]; DECKS]>,
     pub clock: Clock,
     pub output_info: Mutex<Option<OutputInfo>>,
     /// Output latency the device last reported, in microseconds.
@@ -224,6 +266,7 @@ impl Shared {
             decks: Mutex::new(Default::default()),
             preview: Mutex::new(PreviewMeta::default()),
             sampler: Mutex::new(Default::default()),
+            grooves: Mutex::new(Default::default()),
             clock,
             output_info: Mutex::new(None),
             latency_us: AtomicU64::new(0),
@@ -1008,6 +1051,7 @@ impl Engine {
             meta.track_id = request.track_id;
             meta.path = path;
             meta.pcm = Some(pcm.clone());
+            meta.stems = None;
             meta.has_grid = grid.is_some();
             meta.beat_grid = request.beat_grid.clone();
             meta.cue_meta = cue_meta;
@@ -1063,6 +1107,229 @@ impl Engine {
     pub fn release(&self, deck: u8, kind: crate::ReleaseFx, beats: f64) -> Result<DeckState> {
         let beats = beats.clamp(0.25, 16.0);
         self.on_track(deck, |deck| Control::Release { deck, kind, beats })
+    }
+
+    /// A deck's drum slots.
+    pub fn groove(&self, deck: u8) -> Result<GrooveStatus> {
+        let d = Self::deck_index(deck)?;
+        Ok(GrooveStatus {
+            deck,
+            state: self.inner.shared.snapshot().grooves[d],
+            sources: lock(&self.inner.shared.grooves)[d].to_vec(),
+        })
+    }
+
+    fn drum_slot(slot: u8) -> Result<usize> {
+        match slot {
+            1..=8 => Ok(slot as usize - 1),
+            _ => Err(Error::InvalidInput(format!(
+                "drum slot must be 1–8 (A1–A4, B1–B4), not {slot}"
+            ))),
+        }
+    }
+
+    /// Loads (or with `None` empties) drum slot 1–8. A playing slot can't
+    /// be replaced.
+    pub fn groove_load(
+        &self,
+        deck: u8,
+        slot: u8,
+        request: Option<DrumRequest>,
+    ) -> Result<GrooveStatus> {
+        let d = Self::deck_index(deck)?;
+        let i = Self::drum_slot(slot)?;
+        if self.inner.shared.snapshot().grooves[d].slots[i].playing {
+            return Err(Error::InvalidInput(format!(
+                "drum slot {slot} is playing; stop it first"
+            )));
+        }
+        let (pcm, start, bpm, beats, source) = match request {
+            None => (None, 0.0, 0.0, 0.0, None),
+            Some(r) => {
+                if !(r.bpm.is_finite()
+                    && r.bpm > 0.0
+                    && r.first_beat.is_finite()
+                    && r.first_beat >= 0.0)
+                {
+                    return Err(Error::InvalidInput(
+                        "a drum loop needs a tempo and a first beat".into(),
+                    ));
+                }
+                if !(r.beats >= 1.0 && r.beats <= crate::MAX_DRUM_BEATS) {
+                    return Err(Error::InvalidInput(format!(
+                        "a drum loop is 1 to 32 beats, not {}",
+                        r.beats
+                    )));
+                }
+                let path = match &r.source {
+                    Source::File(path) => Some(path.clone()),
+                    Source::Samples { .. } => None,
+                };
+                let pcm = {
+                    let decks = lock(&self.inner.shared.decks);
+                    already_decoded(path.as_deref(), decks.iter().map(|d| (&d.path, &d.pcm)))
+                        .unwrap_or_else(|| decode_source(&r.source, None))
+                };
+                let source = DrumSource {
+                    track_id: r.track_id,
+                    path: path.map(|p| p.display().to_string()),
+                    label: r.label,
+                    first_beat: r.first_beat,
+                    bpm: r.bpm,
+                    beats: r.beats,
+                };
+                (Some(pcm), r.first_beat, r.bpm, r.beats, Some(source))
+            }
+        };
+        lock(&self.inner.shared.grooves)[d][i] = source;
+        self.send(Control::GrooveLoad {
+            deck: d,
+            slot: i,
+            pcm,
+            start,
+            bpm,
+            beats,
+        })?;
+        self.groove(deck)
+    }
+
+    /// Starts drum slot 1–8 locked to the deck's bars, or stops it. The deck
+    /// must be playing with a beat grid.
+    pub fn groove_play(&self, deck: u8, slot: u8, play: bool) -> Result<GrooveStatus> {
+        let i = Self::drum_slot(slot)?;
+        if play {
+            self.require_grid(deck)?;
+            if !self.groove(deck)?.state.slots[i].loaded {
+                return Err(Error::InvalidInput(format!("drum slot {slot} is empty")));
+            }
+            if !self.deck(deck)?.playing {
+                return Err(Error::InvalidInput(format!("deck {deck} isn't playing")));
+            }
+        }
+        self.send(Control::GroovePlay {
+            deck: Self::deck_index(deck)?,
+            slot: i,
+            play,
+        })?;
+        self.groove(deck)
+    }
+
+    /// The `beats` from the bar the deck's playhead is in, as interleaved
+    /// stereo: the drums stem, or the whole track. Returns (sample rate,
+    /// samples, BPM).
+    pub fn groove_capture(
+        &self,
+        deck: u8,
+        beats: usize,
+        drums: bool,
+    ) -> Result<(u32, Vec<f32>, f64)> {
+        let d = self.require_grid(deck)?;
+        let pos_us = self.deck(deck)?.position_us;
+        let (pcm, grid) = {
+            let decks = lock(&self.inner.shared.decks);
+            let meta = &decks[d];
+            let pcm = if drums {
+                let Some(stems) = &meta.stems else {
+                    return Err(Error::InvalidInput(format!(
+                        "deck {deck} has no stems; run Separate stems first"
+                    )));
+                };
+                stems[1].clone()
+            } else {
+                meta.pcm.clone().expect("a track")
+            };
+            (pcm, meta.beat_grid.clone().expect("a grid"))
+        };
+        let beats_at = &grid.beats;
+        let bar = beats_at
+            .iter()
+            .rposition(|b| b.bar_position == 1 && b.time_us <= pos_us)
+            .or_else(|| beats_at.iter().position(|b| b.bar_position == 1))
+            .ok_or_else(|| Error::InvalidInput("the beat grid has no downbeats".into()))?;
+        let bpm = beats_at[bar].bpm_centi as f64 / 100.0;
+        let start = beats_at[bar].time_us as f64 / 1e6;
+        let end = beats_at
+            .get(bar + beats)
+            .map_or(start + beats as f64 * 60.0 / bpm, |b| {
+                b.time_us as f64 / 1e6
+            });
+        let rate = pcm.sample_rate();
+        let (from, to) = ((start * rate as f64) as usize, (end * rate as f64) as usize);
+        let readable = pcm.decoded_frames();
+        if rate == 0 || to > readable {
+            return Err(Error::InvalidInput(
+                "that part of the track isn't decoded yet, or the track ends first".into(),
+            ));
+        }
+        let samples = (from..to)
+            .flat_map(|i| {
+                let (l, r) = pcm.frame(i as i64, readable);
+                [l, r]
+            })
+            .collect();
+        // The loop is resampled to the deck's grid, so its tempo is what fits `beats` in it.
+        Ok((rate, samples, beats as f64 * 60.0 / (end - start)))
+    }
+
+    /// Mode (switching stops the slots), DRUM SWAP GAIN and a slot's gain.
+    pub fn groove_set(
+        &self,
+        deck: u8,
+        mode: Option<crate::DrumMode>,
+        gain: Option<f32>,
+        slot_gain: Option<(u8, f32)>,
+    ) -> Result<GrooveStatus> {
+        let d = Self::deck_index(deck)?;
+        let slot_gain = slot_gain
+            .map(|(s, g)| Self::drum_slot(s).map(|i| (i, g)))
+            .transpose()?;
+        if gain
+            .into_iter()
+            .chain(slot_gain.map(|s| s.1))
+            .any(|g| !g.is_finite())
+        {
+            return Err(Error::InvalidInput("gains must be numbers".into()));
+        }
+        self.send(Control::GrooveSet {
+            deck: d,
+            multi: mode.map(|m| m == crate::DrumMode::Multi),
+            gain,
+            slot_gain,
+        })?;
+        self.groove(deck)
+    }
+
+    /// DRUM ROLL (`Some(beats)`, 1/8–1) while held, `None` to let go.
+    pub fn groove_roll(&self, deck: u8, beats: Option<f64>) -> Result<GrooveStatus> {
+        if beats.is_some_and(|b| !(1.0 / 32.0..=4.0).contains(&b)) {
+            return Err(Error::InvalidInput("a drum roll is 1/32 to 4 beats".into()));
+        }
+        self.send(Control::GrooveRoll {
+            deck: Self::deck_index(deck)?,
+            beats,
+        })?;
+        self.groove(deck)
+    }
+
+    /// DRUM FX: a Beat FX on the deck's drum slots while held.
+    pub fn groove_fx(
+        &self,
+        deck: u8,
+        fx: crate::BeatFx,
+        beats: f32,
+        on: bool,
+    ) -> Result<GrooveStatus> {
+        if !beats.is_finite() {
+            return Err(Error::InvalidInput("beats must be a number".into()));
+        }
+        let beats = beats.clamp(crate::MIN_FX_BEATS, crate::MAX_FX_BEATS);
+        self.send(Control::GrooveFx {
+            deck: Self::deck_index(deck)?,
+            fx,
+            beats,
+            on,
+        })?;
+        self.groove(deck)
     }
 
     /// The Merge FX units and their sound level.
@@ -1667,6 +1934,7 @@ impl Engine {
         let index = Self::deck_index(deck)?;
         let load_id = lock(&self.inner.shared.decks)[index].load_id;
         let stems = stems.map(|s| Arc::new(s.map(|source| decode_source(&source, None))));
+        lock(&self.inner.shared.decks)[index].stems = stems.clone();
         self.send(Control::Stems {
             deck: index,
             load_id,

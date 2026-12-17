@@ -1216,6 +1216,11 @@ area = "Stems"
 feature = "Drum capture / swap (GROOVE CIRCUIT)"
 rekordbox = "GROOVE_CIRCUIT_FACTORY_SAMPLES"
 priority = "P3"
+commands = ["drum_status", "drum_slot_load", "drum_capture", "drum_swap", "drum_set", "drum_fx", "drum_preset_list", "drum_preset_save", "drum_preset_load", "drum_preset_delete"]
+ui = ["drum_status", "drum_slot_load", "drum_capture", "drum_swap", "drum_set", "drum_fx", "drum_preset_list", "drum_preset_save", "drum_preset_load"]
+tests = ["a_slot_follows_the_decks_beat_and_wraps_at_its_length", "single_plays_one_slot_and_multi_one_per_place", "drum_slots_play_on_the_decks_bars_and_swap_out_its_drums", "loops_load_from_files_and_presets_bring_them_back"]
+notes = "Built 2026-12-18 (docs/specs/performance-extras.md Part 3). Each deck's cue panel has a GROOVE tab: banks A/B of four drum loop slots that play on the deck's bars. SINGLE mutes the track's drums stem while a loop plays; MULTI layers loops over it. Slots load by dropping a library track (32 beats from its first downbeat) or by CAPTURE (4–32 beats of the deck's drums stem, or its mix without stems, saved as a WAV in Music/TuneOx/Drum Loops). DRUM ROLL (1/8–1) and DRUM FX (echo, filter, trans, flanger) act on the loops while held. Presets keep all eight slots and load on any deck. Loops are resampled to the deck's tempo (pitch follows), not time-stretched. No factory loops: rekordbox's sample pack can't ship."
+manual = ["Deck 1 with stems separated › GROOVE: drop a track on A1, play deck 1, click A1: its drums replace the track's", "MULTI: A1 and A2 play together over the track's drums; pausing the deck stops them", "CAPTURE… 8 BEATS then B1: B1 fills with 8 beats of the drums; play it on deck 2", "Hold ROLL 1/4 and FX ECHO while a loop plays", "SAVE a preset, load it on deck 3: the same slots appear"]
 
 # ───────────────────────── Automation and sync ─────────────────────────
 

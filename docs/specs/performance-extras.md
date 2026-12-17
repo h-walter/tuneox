@@ -167,6 +167,15 @@ Owner: groove agent. New files: `crates/tuneox-audio/src/groove.rs`, `crates/tun
 
 **UI.** A GROOVE tab per deck (shown when stems are on): bank A/B, four slots with play/unload/gain and a mini waveform with beat dots, mode SINGLE/MULTI, swap gain, CAPTURE (4/8/16/32) which frames every slot until one is clicked, DRUM RELEASE FX and ROLL buttons held with the mouse, preset load/save. Tracks can be dragged onto a slot.
 
+**As built (2026-12-18).** As above, with these changes:
+- Commands: `drum_status`, `drum_slot_load` (slot 1–8 rather than bank + slot; also takes an audio file with its bpm), `drum_capture` (slot 1–8, loads what it captures), `drum_swap`, `drum_set` (`slot` + `slot_gain`; no `visible_bank`, the bank shown is the UI's), `drum_fx` (`kind: roll | fx`, held with press/release), `drum_preset_list/save/load/delete` (by name).
+- Slots are **resampled** to the deck's tempo, phase-locked to its bars, so their pitch follows the tempo ratio; not KeyLock-stretched yet (`ponytail:` note in `groove.rs`).
+- The drum insert acts on the **loops only**: DRUM ROLL repeats the loops and DRUM FX is a Beat FX on them. The track's drums stem isn't routed through it, so no DRUM RELEASE FX.
+- SINGLE mutes the drums stem at once (the stem gain is restored when the loops stop); there's no 10 ms ramp on the stem, though the loops fade in and out over 5 ms.
+- Capture starts at the downbeat at or before the playhead. Without stems it captures the mix; the error about separating stems only shows for an explicit `source: drums`.
+- Presets live in `settings.json` (`drumPresets`) like the other P3 settings, not in a library table, so no schema change. Slots aren't restored at launch.
+- Auto-stop leaves out "at its end" and loops of non-whole beats: a manual loop stops slots only when quantize is off.
+
 ## Parts and owners
 
 | Part | Owner | Files |

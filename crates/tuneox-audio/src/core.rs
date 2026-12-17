@@ -87,6 +87,35 @@ pub(crate) enum Control {
         kind: crate::ReleaseFx,
         beats: f64,
     },
+    GrooveLoad {
+        deck: usize,
+        slot: usize,
+        pcm: Option<Arc<TrackPcm>>,
+        start: f64,
+        bpm: f64,
+        beats: f64,
+    },
+    GroovePlay {
+        deck: usize,
+        slot: usize,
+        play: bool,
+    },
+    GrooveSet {
+        deck: usize,
+        multi: Option<bool>,
+        gain: Option<f32>,
+        slot_gain: Option<(usize, f32)>,
+    },
+    GrooveRoll {
+        deck: usize,
+        beats: Option<f64>,
+    },
+    GrooveFx {
+        deck: usize,
+        fx: crate::BeatFx,
+        beats: f32,
+        on: bool,
+    },
     MergeFx {
         unit: usize,
         action: crate::MergeAction,
@@ -362,6 +391,7 @@ pub(crate) struct Snapshot {
     pub sampler: crate::sampler::SamplerSnapshot,
     pub sequencer: crate::sequencer::SequencerSnapshot,
     pub merge_fx: crate::MergeFxState,
+    pub grooves: [crate::GrooveState; DECKS],
     pub hot_cue_gate: bool,
     pub smart_cue: bool,
     pub auto_cue: crate::AutoCue,
@@ -411,6 +441,7 @@ pub(crate) struct Core {
     sequencer: crate::sequencer::Sequencer,
     merge: [crate::merge_fx::Unit; crate::MERGE_FX_UNITS],
     merge_volume: f32,
+    grooves: [crate::groove::Groove; DECKS],
     frames_rendered: u64,
     link: crate::link::LinkSync,
     /// Timecode readings for decks in DVS mode.
@@ -453,6 +484,7 @@ impl Core {
             sequencer: Default::default(),
             merge: std::array::from_fn(crate::merge_fx::Unit::new),
             merge_volume: 0.8,
+            grooves: std::array::from_fn(|_| crate::groove::Groove::new(device_rate as f32)),
             frames_rendered: 0,
             link: Default::default(),
             dvs: Default::default(),
@@ -472,6 +504,9 @@ impl Core {
     pub(crate) fn set_device_rate(&mut self, rate: u32) {
         self.device_rate = rate as f64;
         self.mixer.set_sample_rate(rate as f64);
+        for g in &mut self.grooves {
+            g.fx = crate::fx::BeatUnit::new(rate as f32);
+        }
     }
 
     /// Engine clock for the offline engine: time rendered so far.
@@ -505,12 +540,29 @@ impl Core {
             }
             let rate = self.device_rate;
             self.merge_tick(n as u32);
+            self.groove_tick();
+            let groove_from: [Option<f64>; DECKS] = std::array::from_fn(|d| {
+                self.grooves[d]
+                    .active()
+                    .then(|| bar_aligned_beat(&self.decks[d]))
+                    .flatten()
+            });
             let clock = self.sequencer_clock();
             let beat_from = clock.and_then(|d| bar_aligned_beat(&self.decks[d]));
             let (voices, preview) = self.voice_buffers.split_at_mut(2 * DECKS);
             for (deck, [l, r]) in self.decks.iter_mut().zip(voices.as_chunks_mut::<2>().0) {
                 deck.render(&mut l[..n], &mut r[..n], rate);
                 deck.tick_release(n as u32);
+            }
+            // Drum slots join their deck, so its fader and FX apply.
+            for (d, from) in groove_from.iter().enumerate() {
+                if let (Some(from), Some(to)) = (*from, bar_aligned_beat(&self.decks[d])) {
+                    let bpm = self.decks[d]
+                        .original_bpm()
+                        .map(|b| b * self.decks[d].nominal_rate);
+                    let (l, r) = voices[2 * d..2 * d + 2].split_at_mut(1);
+                    self.grooves[d].render(&mut l[0][..n], &mut r[0][..n], from, to, rate, bpm);
+                }
             }
             // Merge FX sounds join their deck, so its fader and FX apply.
             for unit in &mut self.merge {
@@ -701,6 +753,54 @@ impl Core {
                 self.start_release(deck, kind, beats);
             }
             Control::MergeFx { unit, action } => self.merge_action(unit, action),
+            Control::GrooveLoad {
+                deck,
+                slot,
+                pcm,
+                start,
+                bpm,
+                beats,
+            } => {
+                let s = &mut self.grooves[deck].slots[slot];
+                s.playing = false;
+                let old = std::mem::replace(&mut s.pcm, pcm);
+                (s.start, s.bpm, s.beats) = (start, bpm, beats);
+                if s.gain == 0.0 {
+                    s.gain = 1.0;
+                }
+                if let Some(old) = old {
+                    self.discard(Garbage::Track(old));
+                }
+            }
+            Control::GroovePlay { deck, slot, play } => self.grooves[deck].play(slot, play),
+            Control::GrooveSet {
+                deck,
+                multi,
+                gain,
+                slot_gain,
+            } => {
+                let g = &mut self.grooves[deck];
+                if let Some(multi) = multi.filter(|m| *m != g.multi) {
+                    g.multi = multi;
+                    g.stop_all();
+                }
+                if let Some(gain) = gain {
+                    g.gain = gain.clamp(0.0, 1.0);
+                }
+                if let Some((slot, gain)) = slot_gain {
+                    g.slots[slot].gain = gain.clamp(0.0, 1.0);
+                }
+            }
+            Control::GrooveRoll { deck, beats } => {
+                let beat = bar_aligned_beat(&self.decks[deck]);
+                self.grooves[deck].set_roll(beats, beat);
+            }
+            Control::GrooveFx {
+                deck,
+                fx,
+                beats,
+                on,
+            } => self.grooves[deck].set_fx(fx, beats, on),
             Control::MergeFxSet {
                 unit,
                 deck,
@@ -1117,6 +1217,37 @@ impl Core {
         }
     }
 
+    /// Stops drum slots a deck can no longer keep in time with (paused,
+    /// reversed, no grid, a manual loop without quantize), and in SINGLE
+    /// mutes the deck's drums stem while a slot plays.
+    fn groove_tick(&mut self) {
+        for d in 0..DECKS {
+            let deck = &mut self.decks[d];
+            let g = &mut self.grooves[d];
+            let lost = !deck.moving()
+                || deck.reverse
+                || deck.grid.is_none()
+                || deck
+                    .active_loop
+                    .is_some_and(|lp| lp.beats.is_none() && !deck.quantize);
+            if lost && g.any_playing() {
+                g.stop_all();
+            }
+            let swap = !g.multi && g.any_playing() && deck.stems.is_some();
+            match (swap, g.saved_drums) {
+                (true, None) => {
+                    g.saved_drums = Some(deck.stem_gains[1]);
+                    deck.stem_gains[1] = 0.0;
+                }
+                (false, Some(level)) => {
+                    deck.stem_gains[1] = level;
+                    g.saved_drums = None;
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// Starts waiting releases on the deck's beat, and drops when releases end.
     fn merge_tick(&mut self, frames: u32) {
         for u in 0..crate::MERGE_FX_UNITS {
@@ -1285,6 +1416,7 @@ impl Core {
             levels: self.mixer.levels,
             sampler: self.sampler.snapshot(),
             sequencer: self.sequencer.snapshot(),
+            grooves: std::array::from_fn(|d| self.grooves[d].state()),
             merge_fx: crate::MergeFxState {
                 units: std::array::from_fn(|u| self.merge[u].state(u)),
                 sample_volume: self.merge_volume,
