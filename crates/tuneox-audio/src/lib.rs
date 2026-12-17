@@ -36,6 +36,7 @@ mod grid;
 mod key_detect;
 mod key_lock;
 mod link;
+mod merge_fx;
 mod mixer;
 mod output;
 mod pcm;
@@ -75,6 +76,10 @@ pub use file::{write_aac, write_mp3, write_pcm};
 pub use fx::{BeatFx, BeatFxSettings, ColorFx, FxChannel, MAX_FX_BEATS, MIN_FX_BEATS, ReleaseFx};
 pub use key_detect::DetectedKey;
 pub use link::{LINK_QUANTUM, LinkStatus};
+pub use merge_fx::{
+    BuildSound, DropSound, MERGE_FX_UNITS, MergeAction, MergeFxPhase, MergeFxPreset, MergeFxState,
+    MergeFxUnitState,
+};
 pub use mixer::Levels;
 pub use mixer::{AUTO_GAIN_MAX_DB, AUTO_GAIN_MIN_DB, EQ_KILL_DB, EQ_MAX_DB};
 pub use output::{MixerMode, OutputChoice, OutputDevice, OutputRouting, output_devices};

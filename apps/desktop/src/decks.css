@@ -612,6 +612,22 @@
   border-bottom: 1px solid var(--d-line);
 }
 
+.mfx-unit {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.mfx-edit {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 3px;
+  width: 100%;
+  font-size: 9px;
+  color: #999;
+}
+
 .beat-fx select,
 .color-fx {
   width: 52px;

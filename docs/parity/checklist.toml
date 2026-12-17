@@ -1156,6 +1156,11 @@ area = "Effects"
 feature = "Merge FX / FX presets"
 rekordbox = "MERGE FX pack"
 priority = "P3"
+commands = ["merge_fx", "merge_fx_set", "merge_fx_slot_set", "merge_fx_status"]
+ui = ["merge_fx", "merge_fx_set", "merge_fx_slot_set", "merge_fx_status"]
+tests = ["merge_fx_builds_releases_on_the_beat_then_drops", "every_sound_is_heard_bounded_and_fades_out", "the_knob_opens_the_riser", "slots_start_from_the_factory_and_save_locks_and_resets", "beat_fx_plays_on_the_channel_or_master_it_is_assigned_to"]
+notes = "Built 2026-12-18 (docs/specs/performance-extras.md). Two units (MFX1 on deck 1 or 3, MFX2 on 2 or 4) play one of four preset slots. ON: the preset's build effect takes the deck's own Beat FX (deck_fx_set) and a generated sound (riser, uplifter, siren) or a sampler slot starts; the knob sets the effect's level and the sound's intensity. OFF: the Release FX starts on the deck's next beat (Q on) or at once, the deck stops at its end and the drop plays (a generated impact or a sampler slot); the knob goes back to 0. Shift-click cancels. A hot cue during the release keeps the deck playing with no drop. Eight built-in presets of TuneOx's own; slots can take one, be edited part by part, locked and reset (settings.json, mergeFxSlots). Not done: rekordbox's own 41 effect types and its content pack, MIDI mapping of the MFX controls."
+manual = ["Play a track on deck 1 with Q on, MERGE FX › ON, turn MFX1: the effect and riser grow", "OFF: the release starts on a beat, the deck stops and the impact plays", "ON then OFF, and press a hot cue during the release: the deck plays on and there's no drop", "⚙: pick another built-in preset for slot 2, LOCK, try to change it (refused), unlock and RESET"]
 
 [[item]]
 id = "S01"

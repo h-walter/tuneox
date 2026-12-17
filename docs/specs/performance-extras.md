@@ -88,6 +88,14 @@ Events: the unit state goes out with the mixer event so the panel lights On and 
 
 **UI.** An MFX panel beside the Beat FX in the mixer: per unit a deck select (1/3, 2/4), slot select, On/Off, knob; a gear opens the slot editor (four parts, lock, reset).
 
+**As built (2026-12-18).** As above, with these changes:
+- No `stop_deck` option: every Release FX TuneOx has ends with the deck paused, so the drop always follows a stop.
+- The knob returns to 0 at the drop or on cancel, not at Off, so the build keeps its sound through the release.
+- No separate extras bus: each unit renders into its deck's signal before the mixer channel, so the fader, EQ and Release FX apply to it. During a vinyl brake or backspin the build sound bends with the deck's speed and fades with the release.
+- A sampler-slot build or drop plays through the sampler (its own level), not the deck's channel.
+- ON overwrites the deck's own Beat FX settings with the build effect and turns it off at the drop.
+- Status is polled every 125 ms while a unit is active (as the sequencer does); there is no Merge FX event.
+
 ## Part 2. Performance pads (H05)
 
 Owner: pads agent. New files: `crates/tuneox-commands/src/pads.rs`, `apps/desktop/src/components/decks/PadsPanel.tsx`, `apps/desktop/src/components/PadEditor.tsx`, `apps/desktop/src/decks/pads.ts`; engine edits for slicer and keyboard in `crates/tuneox-audio/src/deck.rs`.

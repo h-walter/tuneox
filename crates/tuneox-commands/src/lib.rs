@@ -36,6 +36,7 @@ mod import_rekordbox;
 mod library;
 mod link;
 mod link_export;
+mod merge_fx;
 pub mod midi;
 mod missing;
 mod my_tags;
@@ -183,6 +184,10 @@ pub use link::{LinkEnable, LinkEnableInput, LinkStatusCommand};
 pub use link_export::{
     Interface, LinkExportStart, LinkExportStartInput, LinkExportStatus, LinkExportStatusOutput,
     LinkExportStop, Player,
+};
+pub use merge_fx::{
+    MergeFx, MergeFxAction, MergeFxInput, MergeFxSet, MergeFxSetInput, MergeFxSlot, MergeFxSlotSet,
+    MergeFxSlotSetInput, MergeFxStatus, MergeFxStatusCommand, NamedPreset,
 };
 pub use midi::{ListMidiDevices, LoadControllerMapping, MidiLearn};
 pub use missing::{AutoRelocate, ListMissingFiles, RelocateTracks};
@@ -635,6 +640,10 @@ registry![
     SequencerLoad,
     SequencerList,
     SequencerDelete,
+    MergeFx,
+    MergeFxSet,
+    MergeFxSlotSet,
+    MergeFxStatusCommand,
     GetVocalRegions,
     DetectVocals,
     AutomixStart,
