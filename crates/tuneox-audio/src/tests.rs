@@ -3759,6 +3759,35 @@ fn loop_roll_loops_while_held_then_picks_up_where_the_track_got_to() {
 }
 
 #[test]
+fn slicer_pads_loop_their_slice_of_the_window_the_track_is_in() {
+    let engine = Engine::offline(RATE);
+    click_deck(&engine, 1, 120.0, 0.0, vec![]);
+    engine.play(1).unwrap();
+    render(&engine, 5.25);
+    // Beat 10.5 is in the 8-beat window from beat 8 (4 s); slice 3 is beat 10 (5 s).
+    engine.slice(1, 8.0, 3, true).unwrap();
+    let lp = engine.deck(1).unwrap().active_loop.unwrap();
+    assert_eq!((lp.start_us, lp.end_us), (5_000_000, 5_500_000));
+    render(&engine, 0.5);
+    // Another pad while holding: slice 8 of the same window, from the track underneath.
+    engine.slice(1, 8.0, 8, true).unwrap();
+    let lp = engine.deck(1).unwrap().active_loop.unwrap();
+    assert_eq!((lp.start_us, lp.end_us), (7_500_000, 8_000_000));
+    // Letting go of the first pad doesn't end the second.
+    assert!(engine.slice(1, 8.0, 3, false).unwrap().loop_roll);
+    render(&engine, 0.5);
+    let state = engine.slice(1, 8.0, 8, false).unwrap();
+    assert!(!state.loop_roll && state.playing);
+    assert_near(
+        state.position_us,
+        6_250_000,
+        1.0,
+        "carries on where the track got to",
+    );
+    assert!(engine.slice(1, 8.0, 9, true).is_err());
+}
+
+#[test]
 fn auto_cue_parks_on_load_and_hot_cues_can_wait_for_a_press() {
     let engine = Engine::offline(RATE);
     let cues = || vec![hot_cue(0, 6.0, None), memory_cue(3.0)];

@@ -1865,3 +1865,47 @@ body.dragging-track * {
     display: none;
   }
 }
+
+/* PADS: 16 performance pads, two rows of 8. */
+.pads-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px;
+  min-height: 0;
+  overflow: auto;
+}
+
+.pads-bar,
+.pads-edit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-size: 9px;
+  color: #999;
+}
+
+.pads-bar select,
+.pads-edit select,
+.pads-edit input:not([type="range"]) {
+  font-size: 9px;
+  background: #111;
+  color: #ccc;
+  border: 1px solid var(--d-line);
+}
+
+.pads-grid {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 3px;
+}
+
+.pads-grid .pad {
+  height: 30px;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 9px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}

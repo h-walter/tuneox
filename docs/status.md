@@ -77,7 +77,7 @@ _Last updated: 2026-12-11_
 
 ## Next
 
-1. **P3: performance pads (H05), then GROOVE CIRCUIT (S05)**; Merge FX (F04) is built (2026-12-18). All three follow [specs/performance-extras.md](specs/performance-extras.md). Research: [research/performance-extras.md](../research/performance-extras.md). The other unbuilt P3 items (HID controllers, PRO DJ LINK monitoring, cloud sync, video, lighting, the mobile companion, collaborative playlists, crash reporting) wait.
+1. **P3: GROOVE CIRCUIT (S05)**; Merge FX (F04) and the performance pads (H05) are built (2026-12-18). All three follow [specs/performance-extras.md](specs/performance-extras.md). Research: [research/performance-extras.md](../research/performance-extras.md). The other unbuilt P3 items (HID controllers, PRO DJ LINK monitoring, cloud sync, video, lighting, the mobile companion, collaborative playlists, crash reporting) wait.
 2. **Then a hands-on QA round** of every item marked 🟡 in the checklist, using each item's `manual` steps.
 
 Shipping: [releasing.md](releasing.md) covers updating your installed app from the repo and building the `.dmg` installer.
@@ -113,6 +113,7 @@ Shipping: [releasing.md](releasing.md) covers updating your installed app from t
 
 ## Decision log
 
+- **2026-12-18** Performance pads: a PADS tab per deck with 11 built-in modes and 8 user modes. A pad is data (`PadAction`) that `pad_press` runs through the existing commands, so the window, CLI and MCP share it. The pad editor works without a controller, and PAD FX banks are per deck. The slicer is a roll of one slice, worked out from the track running underneath, so it adds no deck state. Details: [specs/performance-extras.md](specs/performance-extras.md) Part 2.
 - **2026-12-18** Merge FX: two units, four preset slots in `settings.json`, eight presets of TuneOx's own (generated riser, uplifter, siren and impact; no Pioneer content). The release starts on the deck's next beat with Q on and the drop follows the release's length; a hot cue during the release keeps the deck playing. Details and deviations: [specs/performance-extras.md](specs/performance-extras.md) Part 1.
 - **2026-12-18** P3 scope: Merge FX, performance pads and GROOVE CIRCUIT, then QA. Where rekordbox's manual leaves behaviour open (Merge FX timing, drum-slot phase and stretching, PAD FX stacking), [specs/performance-extras.md](specs/performance-extras.md) records TuneOx's choice. First piece: each mixer channel has its own Beat FX (`deck_fx_set`), after the Colour FX and before the Release FX, so a release also sweeps the effect; the global Beat FX (`fx_set`) is unchanged.
 - **2026-12-16** Fixes from two full test runs of the app window (about 60 findings).

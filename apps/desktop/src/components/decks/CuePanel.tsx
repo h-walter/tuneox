@@ -18,6 +18,7 @@ import { settings as settingsStore, type CueTab } from "../../decks/settings";
 import type { DeckId } from "../../decks/types";
 import { BankPanel } from "./BankPanel";
 import { CensorPanel } from "./CensorPanel";
+import { PadsPanel } from "./PadsPanel";
 
 const noFocus = (e: React.MouseEvent) => e.preventDefault();
 
@@ -177,6 +178,7 @@ export function CuePanel({ deck }: { deck: DeckId }) {
       <div className="cue-tabs">
         {tabButton("memory", "MEMORY", memory.length)}
         {tabButton("hot", "HOT CUE", hot.filter(Boolean).length)}
+        {tabButton("pads", "PADS", 0)}
         {tabButton("bank", "BANK", 0)}
         {tabButton("censor", "CENSOR", state.censors?.length ?? 0)}
         {tabButton("info", "INFO", 0)}
@@ -197,6 +199,8 @@ export function CuePanel({ deck }: { deck: DeckId }) {
         <InfoPanel deck={deck} />
       ) : tab === "bank" ? (
         <BankPanel deck={deck} />
+      ) : tab === "pads" ? (
+        <PadsPanel deck={deck} />
       ) : tab === "censor" ? (
         <CensorPanel deck={deck} />
       ) : tab === "hot" ? (
