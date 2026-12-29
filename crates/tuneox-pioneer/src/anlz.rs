@@ -148,7 +148,21 @@ impl AnlzFile {
                     let list = pick(true);
                     let mut header = s.header[12..].to_vec();
                     header[6..8].copy_from_slice(&(list.len() as u16).to_be_bytes());
-                    let body: Vec<u8> = list.into_iter().flat_map(pcpt).collect();
+                    // Memory cues are a linked list and this is its first
+                    // entry, ffffffff when there is none. Left at none over a
+                    // filled list, rekordbox drops the track's whole analysis.
+                    let linked = !hot && !list.is_empty();
+                    header[8..12].copy_from_slice(&[if linked { 0 } else { 0xff }; 4]);
+                    let last = list.len().saturating_sub(1);
+                    let body: Vec<u8> = list
+                        .into_iter()
+                        .enumerate()
+                        .flat_map(|(i, c)| {
+                            let prev = (linked && i > 0).then(|| i as u16 - 1);
+                            let next = (linked && i < last).then(|| i as u16 + 1);
+                            pcpt(c, prev, next)
+                        })
+                        .collect();
                     out.extend(section_bytes(b"PCOB", &header, &body));
                 }
                 b"PCO2" if cues.is_some() => {
@@ -480,15 +494,17 @@ fn section_bytes(fourcc: &[u8; 4], header_fields: &[u8], body: &[u8]) -> Vec<u8>
     out
 }
 
-/// A legacy `PCPT` entry, as rekordbox 6/7 writes it.
-fn pcpt(c: &AnlzCue) -> Vec<u8> {
+/// A legacy `PCPT` entry, as rekordbox 6/7 writes it. `prev` and `next` are
+/// the neighbouring memory cues' places in the list.
+fn pcpt(c: &AnlzCue, prev: Option<u16>, next: Option<u16>) -> Vec<u8> {
     let mut e = b"PCPT".to_vec();
     e.extend(28u32.to_be_bytes());
     e.extend(56u32.to_be_bytes());
     e.extend(c.hot_cue.to_be_bytes());
     e.extend(0u32.to_be_bytes()); // status
     e.extend(0x10000u32.to_be_bytes());
-    e.extend([0xff; 4]); // previous/next memory cue: none
+    e.extend(prev.unwrap_or(u16::MAX).to_be_bytes());
+    e.extend(next.unwrap_or(u16::MAX).to_be_bytes());
     e.extend([if c.loop_end_ms.is_some() { 2 } else { 1 }, 0]);
     e.extend(1000u16.to_be_bytes());
     e.extend(c.time_ms.to_be_bytes());
@@ -498,7 +514,8 @@ fn pcpt(c: &AnlzCue) -> Vec<u8> {
 }
 
 /// An extended `PCP2` entry, as rekordbox 6/7 writes it: a hot cue gets its
-/// palette index and the RGB players light its pad with.
+/// palette index and the RGB players light its pad with; a memory cue ends
+/// at its comment.
 fn pcp2(c: &AnlzCue) -> Vec<u8> {
     let comment: Vec<u8> = match &c.comment {
         Some(t) if !t.is_empty() => t
@@ -538,8 +555,6 @@ fn pcp2(c: &AnlzCue) -> Vec<u8> {
         });
         e.push(index);
         e.extend(pad_rgb(index));
-    } else {
-        e.extend([0; 4]);
     }
     let len = e.len() as u32;
     e[8..12].copy_from_slice(&len.to_be_bytes());
@@ -562,6 +577,7 @@ fn pad_rgb(index: u8) -> [u8; 3] {
         8 => [0x00, 0xc4, 0xff],
         19 => [0x00, 0xff, 0x30],
         23 => [0x33, 0xff, 0x00],
+        32 => [0xff, 0xe8, 0x00],
         38 => [0xff, 0x5e, 0x00],
         43 => [0xff, 0x00, 0x17],
         60 => [0x4d, 0x00, 0xff],
@@ -786,6 +802,51 @@ mod tests {
             }
         }
         eprintln!("{checked} files match");
+    }
+
+    #[test]
+    fn memory_cues_are_linked_as_rekordbox_links_them() {
+        let list = |hot: u32| {
+            let h = [&hot.to_be_bytes()[..], &[0; 4], &[0xff; 4]].concat();
+            section(b"PCOB", &h, &[])
+        };
+        let cue = |hot_cue, time_ms| AnlzCue {
+            hot_cue,
+            time_ms,
+            loop_end_ms: None,
+            comment: None,
+            color: None,
+        };
+        // (first entry, [(previous, next)]) of each list in a .DAT.
+        let links = |f: &AnlzFile| -> Vec<(u32, Vec<(u16, u16)>)> {
+            f.sections()
+                .map(|s| {
+                    let entries = s.body.chunks(56);
+                    (
+                        be_u32(s.header, 20).unwrap(),
+                        entries
+                            .map(|e| (be_u16(e, 24).unwrap(), be_u16(e, 26).unwrap()))
+                            .collect(),
+                    )
+                })
+                .collect()
+        };
+        const NO: u16 = u16::MAX;
+        let empty = AnlzFile::parse(file(&[list(1), list(0)])).unwrap();
+        let cues = [cue(1, 5), cue(2, 9), cue(0, 30), cue(0, 10), cue(0, 20)];
+        let full = AnlzFile::parse(empty.with_path_and_cues("", &cues)).unwrap();
+        assert_eq!(
+            links(&full),
+            [
+                (u32::MAX, vec![(NO, NO); 2]),
+                (0, vec![(NO, 1), (0, 2), (1, NO)])
+            ]
+        );
+        // Deleting the last memory cue empties the list again.
+        let hot = AnlzFile::parse(full.with_path_and_cues("", &cues[..2])).unwrap();
+        assert_eq!(links(&hot)[1], (u32::MAX, vec![]));
+        // A memory cue's extended entry has no hot cue colour after it.
+        assert_eq!(super::pcp2(&cue(0, 145)).len(), 44);
     }
 
     #[test]

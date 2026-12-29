@@ -577,7 +577,9 @@ fn export(ctx: &mut Context, input: ExportUsbInput) -> Result<ExportUsbOutput> {
                     let stick_id = tracks.len() as u32 + 1;
                     let source = Path::new(&track.info.path);
                     let free = |s: &&str, used: &HashSet<String>| {
-                        !used.contains(&s.to_lowercase()) && on_stick(&root, s).is_file()
+                        !used.contains(&s.to_lowercase())
+                            && !used.contains(&analysis_dir(s))
+                            && on_stick(&root, s).is_file()
                     };
                     let found = placed
                         .get(track.info.path.as_str())
@@ -598,7 +600,7 @@ fn export(ctx: &mut Context, input: ExportUsbInput) -> Result<ExportUsbOutput> {
                         });
                     let dest = match found {
                         Some(found) => {
-                            used_paths.insert(found.to_lowercase());
+                            claim(&found, &mut used_paths);
                             found
                         }
                         None => stick_path(&track, &mut used_paths),
@@ -948,11 +950,23 @@ pub(crate) fn stick_path(track: &Track, used: &mut HashSet<String>) -> String {
             format!("{stem} ({n})")
         };
         let path = format!("/Contents/{artist}/{album}/{name}.{ext}");
-        if used.insert(path.to_lowercase()) {
+        if claim(&path, used) {
             return path;
         }
     }
     unreachable!()
+}
+
+/// Takes an audio path on the stick and its analysis folder, unless either is
+/// taken: two paths can hash to one folder, where the second track's analysis
+/// would replace the first's.
+pub(crate) fn claim(path: &str, used: &mut HashSet<String>) -> bool {
+    let (file, dir) = (path.to_lowercase(), analysis_dir(path));
+    if used.contains(&file) || used.contains(&dir) {
+        return false;
+    }
+    used.extend([file, dir]);
+    true
 }
 
 /// One path component, safe on FAT32 and exFAT.
@@ -2306,6 +2320,30 @@ pub(crate) mod tests {
         // A new library on the stick starts with no history (they come home
         // first), so it's always under rekordbox's 999.
         assert!(lib.histories.is_empty());
+    }
+
+    #[test]
+    fn tracks_never_share_an_analysis_folder() {
+        // These two paths hash to the same folder.
+        let track = |file: &str| Track {
+            info: TrackInfo {
+                path: format!("/music/{file}"),
+                ..Default::default()
+            },
+            id: TrackId::from(1),
+        };
+        let mut used = HashSet::new();
+        let a = stick_path(&track("Winona.mp3"), &mut used);
+        let b = stick_path(
+            &track("Stefan Meser - On My Mind Extended Mix.wav"),
+            &mut used,
+        );
+        assert_eq!(
+            analysis_dir(&a),
+            analysis_dir(&b.replace(" (2)", "")),
+            "the clash this test is about"
+        );
+        assert_ne!(analysis_dir(&a), analysis_dir(&b));
     }
 
     #[test]
