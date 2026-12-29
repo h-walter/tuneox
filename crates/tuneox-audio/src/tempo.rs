@@ -35,6 +35,8 @@ pub(crate) struct Envelope {
     /// Energy at 30–150 Hz per [`FINE_RATE`] hop: how loud the kick is, which
     /// the log onsets hide.
     low: Vec<f32>,
+    /// Energy at 1.2–5 kHz per hop: with `low`, where the arrangement changes.
+    high: Vec<f32>,
     fine_hop: f64,
     fine_next: f64,
     fine_energy: [f64; 4],
@@ -67,6 +69,7 @@ impl Envelope {
             bands: Vec::new(),
             fine: Vec::new(),
             low: Vec::new(),
+            high: Vec::new(),
             fine_hop: rate / FINE_RATE,
             fine_next: rate / FINE_RATE,
             fine_energy: [0.0; 4],
@@ -74,6 +77,10 @@ impl Envelope {
             level_sum: [0.0; 8],
             level_squares: [0.0; 8],
         }
+    }
+
+    fn samples_per_hop(&self, rate: f64) -> f64 {
+        self.hop * ENVELOPE_RATE / rate
     }
 
     pub(crate) fn push(&mut self, x: f32) {
@@ -100,6 +107,7 @@ impl Envelope {
         }
         if self.n as f64 >= self.next {
             self.next += self.hop;
+            self.high.push((self.energy[5] + self.energy[6]) as f32);
             let mut rise = [0f32; 8];
             for i in 0..8 {
                 let e = (1.0 + 1e4 * self.energy[i]).ln();
@@ -212,12 +220,13 @@ pub(crate) fn detect(envelope: &Envelope, duration_secs: f64) -> Option<Tempo> {
 
     let period = lag(fine);
     let phase = place_beat(envelope, period / ENVELOPE_RATE * 1000.0) / 1000.0 * ENVELOPE_RATE;
-    if let Some(grid) = variable_grid(&hits, env.len(), period, phase, duration_secs) {
+    if let Some(mut grid) = variable_grid(&hits, env.len(), period, phase, duration_secs) {
         // `fine` was the best single tempo for a track without one: say what
         // the grid plays at.
         let bpm = grid
             .average_bpm()
             .map_or(fine, |b| (b * 100.0).round() / 100.0);
+        number_bars(envelope, &mut grid);
         return Some(Tempo { bpm, grid });
     }
     let step_us = 60e6 / fine;
@@ -231,19 +240,101 @@ pub(crate) fn detect(envelope: &Envelope, duration_secs: f64) -> Option<Tempo> {
         if time > duration_secs * 1e6 {
             break;
         }
-        // Like 86 % of rekordbox's grids: the first beat starts a bar.
-        let position = (i % 4) as u8 + 1;
         beats.push(Beat {
             time_us: time.round() as i64,
-            bar_position: position,
+            bar_position: 1,
             bpm_centi,
         });
         i += 1;
     }
-    Some(Tempo {
-        bpm: fine,
-        grid: BeatGrid { beats },
-    })
+    let mut grid = BeatGrid { beats };
+    number_bars(envelope, &mut grid);
+    Some(Tempo { bpm: fine, grid })
+}
+
+/// Numbers the beats 1–4. Drops, breaks and the like start on a downbeat, so
+/// the beat of the bar where the sound changes most is beat 1. The first beat
+/// is beat 1 on 86 % of rekordbox's grids, and stays it unless another one has
+/// clearly more of the change (see `bars_on_the_corpus`).
+fn number_bars(envelope: &Envelope, grid: &mut BeatGrid) {
+    /// How much more of the change (0–1) another beat needs.
+    const CLEARLY: f64 = 0.37;
+    let share = change_by_beat(envelope, &grid.beats);
+    let best = (0..4).fold(0, |a, b| if share[b] > share[a] { b } else { a });
+    let downbeat = if share[best] > share[0] + CLEARLY {
+        best
+    } else {
+        0
+    };
+    for (i, beat) in grid.beats.iter_mut().enumerate() {
+        beat.bar_position = ((i + 4 - downbeat) % 4) as u8 + 1;
+    }
+}
+
+/// The track's 24 biggest changes in sound, by the beat (counted from the
+/// first, modulo 4) they happen on: each one's share of the total. A change is
+/// how far the lows and highs of the 8 beats from a beat differ from those of
+/// the 8 before it.
+fn change_by_beat(envelope: &Envelope, beats: &[Beat]) -> [f64; 4] {
+    const SPAN: usize = 8;
+    const CHANGES: usize = 24;
+    /// Fewer than this say nothing: one stray change shouldn't move the bars.
+    const ENOUGH: usize = 4;
+    /// About 2 dB, in log energy: a steady loop has no changes to go by.
+    const AUDIBLE: f64 = 0.5;
+    let n = beats.len();
+    if n < 4 * SPAN {
+        return [0.0; 4];
+    }
+    let mut change = vec![0f64; n];
+    for (energy, rate) in [(&envelope.low, FINE_RATE), (&envelope.high, ENVELOPE_RATE)] {
+        // From 10 ms before the beat, for hits that land a little early.
+        let at = |i: usize| {
+            let us = beats.get(i).map_or(i64::MAX, |b| b.time_us - 10_000);
+            ((us.max(0) as f64 / 1e6 * rate) as usize).min(energy.len())
+        };
+        let mut level: Vec<f64> = (0..n)
+            .map(|i| {
+                let hops = &energy[at(i)..at(i + 1)];
+                let sum: f64 = hops.iter().map(|&v| v as f64).sum();
+                // Per sample, or the floor below would depend on the hop.
+                (1e-7 + sum / hops.len().max(1) as f64 / envelope.samples_per_hop(rate)).ln()
+            })
+            .collect();
+        // Silence is only so far below the music, or it'd be the only change.
+        let mut sorted = level.clone();
+        sorted.sort_by(f64::total_cmp);
+        let floor = sorted[n / 2] - 6.0;
+        level.iter_mut().for_each(|v| *v = v.max(floor));
+        let mean = level.iter().sum::<f64>() / n as f64;
+        let spread = (level.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / n as f64).sqrt();
+        for i in SPAN..n - SPAN {
+            let before: f64 = level[i - SPAN..i].iter().sum();
+            let after: f64 = level[i..i + SPAN].iter().sum();
+            let by = (after - before).abs() / SPAN as f64;
+            if by > AUDIBLE {
+                change[i] += by / (spread + 1e-9);
+            }
+        }
+    }
+    // Only the peak of each change: the biggest within 3 beats.
+    let mut peaks: Vec<usize> = (0..n)
+        .filter(|&i| {
+            let near = &change[i.saturating_sub(3)..(i + 4).min(n)];
+            change[i] > 0.0 && near.iter().all(|&c| c <= change[i])
+        })
+        .collect();
+    peaks.sort_by(|&a, &b| change[b].total_cmp(&change[a]));
+    peaks.truncate(CHANGES);
+    if peaks.len() < ENOUGH {
+        return [0.0; 4];
+    }
+    let mut share = [0f64; 4];
+    for &i in &peaks {
+        share[i % 4] += change[i];
+    }
+    let total = share.iter().sum::<f64>() + 1e-9;
+    share.map(|s| s / total)
 }
 
 /// Window for local tempo, in hops (30 s), and its step (15 s).
@@ -597,6 +688,105 @@ mod tests {
                 .is_none(),
             "too short"
         );
+    }
+
+    /// A one-beat pickup before the first bar: the bars start where the
+    /// arrangement changes, not on the first beat.
+    #[test]
+    fn bars_start_where_the_arrangement_changes() {
+        let (bpm, rate) = (128.0, 44_100.0);
+        let period = 60.0 / bpm;
+        // 16 beats loud, 16 quiet and so on, counting from `pickup`.
+        let track = |pickup: f64| {
+            let mix = groove(bpm, 0.0, 90.0)
+                .into_iter()
+                .enumerate()
+                .map(move |(i, (l, r))| {
+                    let beat = i as f64 / rate / period - pickup;
+                    let loud = (beat / 16.0).floor() as i64 % 2 == 0;
+                    let gain = if loud { 1.0 } else { 0.3 };
+                    (l * gain, r * gain)
+                });
+            analyze(mix, rate).tempo.unwrap().grid.beats
+        };
+        // A loop that never changes keeps its first beat as beat 1.
+        let steady = analyze(groove(bpm, 0.0, 90.0).into_iter(), rate);
+        assert_eq!(steady.tempo.unwrap().grid.beats[0].bar_position, 1);
+        for (pickup, first) in [(0.0, 1), (1.0, 4), (3.0, 2)] {
+            let beats = track(pickup);
+            assert_eq!(beats[0].bar_position, first, "{pickup} beats of pickup");
+            assert_eq!(beats[pickup as usize].bar_position, 1);
+        }
+    }
+
+    /// Bars against rekordbox's: like `grid_phase_on_the_corpus`, with the
+    /// first beat's bar position as a fourth column (`TUNEOX_BAR_CORPUS`).
+    /// Only tracks whose beats match count.
+    /// On 416 of them: 26 fixed and 5 broken against calling the first beat
+    /// beat 1 (12 and 0 on the 126 the numbers weren't chosen on).
+    #[test]
+    #[ignore = "needs TUNEOX_BAR_CORPUS"]
+    fn bars_on_the_corpus() {
+        let Ok(list) = std::env::var("TUNEOX_BAR_CORPUS") else {
+            return;
+        };
+        let text = std::fs::read_to_string(list).unwrap();
+        let rows: Vec<Vec<&str>> = text.lines().map(|l| l.split('\t').collect()).collect();
+        // (right with the first beat as beat 1, right now, path)
+        let results: Vec<(bool, bool, &str)> = std::thread::scope(|scope| {
+            let handles: Vec<_> = rows
+                .chunks(rows.len().div_ceil(7).max(1))
+                .map(|chunk| {
+                    scope.spawn(move || {
+                        chunk
+                            .iter()
+                            .filter_map(|r| {
+                                let num = |i: usize| r[i].parse::<f64>().unwrap();
+                                let pcm = crate::pcm::TrackPcm::default();
+                                crate::decode::decode(std::path::Path::new(r[0]), &pcm, None)
+                                    .ok()?;
+                                let n = pcm.decoded_frames();
+                                let rate = pcm.sample_rate() as f64;
+                                let mut env = super::Envelope::new(rate);
+                                for i in 0..n as i64 {
+                                    let (l, r) = pcm.frame(i, n);
+                                    env.push((l + r) * 0.5);
+                                }
+                                let tempo = super::detect(&env, n as f64 / rate)?;
+                                let bpm = num(2) / 100.0;
+                                let beats = &tempo.grid.beats;
+                                // Beats from rekordbox's first to ours.
+                                let gap = (beats[0].time_us as f64 - num(1)) * bpm / 60e6;
+                                if (tempo.bpm - bpm).abs() >= 0.05
+                                    || (gap - gap.round()).abs() > 0.1
+                                {
+                                    return None;
+                                }
+                                let theirs =
+                                    (num(3) as i64 - 1 + gap.round() as i64).rem_euclid(4) + 1;
+                                Some((theirs == 1, theirs == beats[0].bar_position as i64, r[0]))
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .flat_map(|h| h.join().unwrap())
+                .collect()
+        });
+        for r in results.iter().filter(|r| r.0 && !r.1) {
+            eprintln!("newly wrong: {}", r.2);
+        }
+        let count = |f: fn(&(bool, bool, &str)) -> bool| results.iter().filter(|r| f(r)).count();
+        let (before, after) = (count(|r| r.0), count(|r| r.1));
+        eprintln!(
+            "{} tracks: first beat is beat 1 on {before}, detected right on {after} ({} fixed, {} broken)",
+            results.len(),
+            count(|r| !r.0 && r.1),
+            count(|r| r.0 && !r.1),
+        );
+        assert!(after >= before, "worse than calling the first beat beat 1");
     }
 
     /// Grids against reference grids (`TUNEOX_GRID_CORPUS`, a TSV of
