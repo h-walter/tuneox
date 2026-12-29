@@ -199,7 +199,7 @@ const HOT_CUES: u8 = 8;
 
 impl Command for GenerateCues {
     const NAME: &'static str = "generate_cues";
-    const DESCRIPTION: &'static str = "Generates cues for a track, rule-based and local, only on 2-bar lines from the first downbeat (mostly the 4- and 8-bar ones): Intro at the first downbeat with sound, Drop and Break where the bass of the 4 bars after differs (in power) from the 4 bars before (by 3 dB, or 1.5 dB where a phrase starts, from rekordbox's phrase analysis or set_phrases), Outro at the outro phrase, and Vocal where the vocals come in after 8 bars without (from get_vocal_regions; pieces less than a bar apart joined; merged into a cue within 2 bars). A Break 4 bars or less before a Drop is left out, and nothing goes in the last 4 bars. Needs a beat grid. `apply` saves them, named after the suggestion, on the free hot cue pads A–H in time order (a Vocal on its own always as a memory cue) and then as memory cues, replacing cues it generated before (by name) and skipping places within 2 bars of other cues.";
+    const DESCRIPTION: &'static str = "Generates cues for a track, rule-based and local, only on 2-bar lines from the first downbeat, or from the second where the bass shows the phrases start there (mostly the 4- and 8-bar ones): Intro at the first downbeat with sound, Drop and Break where the bass of the 4 bars after differs (in power) from the 4 bars before (by 3 dB, or 1.5 dB where a phrase starts, from rekordbox's phrase analysis or set_phrases), Outro at the outro phrase, and Vocal where the vocals come in after 8 bars without (from get_vocal_regions; pieces less than a bar apart joined; merged into a cue within 2 bars). A Break 4 bars or less before a Drop is left out, and nothing goes in the last 4 bars. Needs a beat grid. `apply` saves them, named after the suggestion, on the free hot cue pads A–H in time order (a Vocal on its own always as a memory cue) and then as memory cues, replacing cues it generated before (by name) and skipping places within 2 bars of other cues.";
     const EFFECT: Effect = Effect::Edit;
     type Input = GenerateCuesInput;
     type Output = GenerateCuesOutput;
@@ -207,6 +207,41 @@ impl Command for GenerateCues {
     fn run(ctx: &mut Context, input: GenerateCuesInput) -> Result<GenerateCuesOutput> {
         generate_cues(&ctx.library, input)
     }
+}
+
+/// Whether a track's phrases start on its even bars (2, 4, 6…), as after a
+/// one-bar lead-in, from its bass level per beat in dB (from a downbeat):
+/// where the 8 biggest changes from one bar to the next fall. Averaging the
+/// beats' dB keeps one loud kick from passing for a change.
+fn starts_on_even_bars(beats: &[f32]) -> bool {
+    const CHANGES: usize = 8;
+    /// How much more of the changes (squared, 0–1) the even bars need.
+    const CLEARLY: f32 = 0.3;
+    if beats.len() < 4 * 2 * CHANGES {
+        return false;
+    }
+    // Silence is only so far below the music, or it'd be the only change.
+    let mut sorted = beats.to_vec();
+    sorted.sort_by(f32::total_cmp);
+    let floor = sorted[beats.len() / 2] - 26.0;
+    let bars: Vec<f32> = beats
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|bar| bar.iter().map(|l| l.max(floor)).sum::<f32>() / 4.0)
+        .collect();
+    // (the change into the bar, squared; the bar's index)
+    let mut changes: Vec<(f32, usize)> = (1..bars.len())
+        .map(|i| ((bars[i] - bars[i - 1]).powi(2), i))
+        .collect();
+    changes.sort_by(|a, b| b.0.total_cmp(&a.0));
+    changes.truncate(CHANGES);
+    let sum = |parity: usize| -> f32 {
+        let on = changes.iter().filter(|c| c.1 % 2 == parity);
+        on.map(|c| c.0).sum()
+    };
+    let (odd, even) = (sum(0), sum(1));
+    even - odd > CLEARLY * (even + odd)
 }
 
 /// Cue suggestions for a track, saved when `input.apply` (see
@@ -230,22 +265,25 @@ pub(crate) fn generate_cues(
     let beat_us = |b: usize| beats[b.min(beats.len() - 1)].time_us;
     let phrases =
         crate::waveform::phrases_of(library, crate::waveform::GetPhrasesInput { track_id: id })?;
-    // Cues only go on 2-bar lines from the first downbeat (so on the 4-
-    // and 8-bar lines a DJ counts in), where the bass level of the 4 bars
+    // Cues only go on 2-bar lines from the first downbeat, or the second (so
+    // on the 4- and 8-bar lines a DJ counts in), where the bass level of the 4 bars
     // after differs from the 4 bars before.
     let first = beats.iter().position(|b| b.bar_position == 1).unwrap_or(0);
-    let lines: Vec<usize> = (first..beats.len()).step_by(8).collect();
-    let mut bounds: Vec<i64> = lines.iter().map(|&b| beat_us(b)).collect();
+    let mut bounds: Vec<i64> = (first..beats.len()).map(beat_us).collect();
     let period = beat_us(beats.len() - 1) - beat_us(beats.len() - 2);
     bounds.push(beat_us(beats.len() - 1) + period);
     let bass = tuneox_audio::bass_levels(std::path::Path::new(&track.info.path), &bounds)
         .map_err(|e| Error::InvalidInput(format!("couldn't read track {id}: {e}")))?;
-    let levels = &bass.levels;
     // Averaged as power, not dB: a 2-bar stop (near silence) would weigh
     // far too much and turn a breakdown into a "drop".
     let mean = |r: &[f32]| {
         10.0 * (r.iter().map(|l| 10f32.powf(l / 10.0)).sum::<f32>() / r.len().max(1) as f32).log10()
     };
+    let lead_in = usize::from(starts_on_even_bars(&bass.levels));
+    let from = first + 4 * lead_in;
+    let lines: Vec<usize> = (from..beats.len()).step_by(8).collect();
+    let bounds: Vec<i64> = lines.iter().map(|&b| beat_us(b)).collect();
+    let levels: Vec<f32> = bass.levels[4 * lead_in..].chunks(8).map(mean).collect();
     // Where a phrase starts (within a bar), a smaller change counts:
     // phrase analysis alone puts cues mid-loop on some tracks.
     let phrase_near = |line: usize| {
@@ -282,7 +320,7 @@ pub(crate) fn generate_cues(
     let mut out = vec![CueSuggestion {
         start_us: intro,
         label: "Intro".into(),
-        why: if intro == bounds[0] {
+        why: if intro == beat_us(first) {
             "first downbeat".into()
         } else {
             "first downbeat with sound".into()
@@ -329,7 +367,7 @@ pub(crate) fn generate_cues(
             why: format!(
                 "bass {:+.0} dB at bar {}{}",
                 change[i],
-                i * 2 + 1,
+                i * 2 + 1 + lead_in,
                 if phrase_near(i) {
                     ", a phrase starts"
                 } else {
@@ -477,4 +515,32 @@ pub(crate) fn generate_cues(
         added,
         removed,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 64 bars, by beat, whose bass comes and goes every 8 bars after
+    /// `lead` bars.
+    fn beats(lead: usize) -> Vec<f32> {
+        (0..256)
+            .map(|i| match (i / 4 + 8 - lead) / 8 % 2 {
+                0 => -30.0,
+                // A little unevenness, as in any track.
+                _ => -10.0 + (i % 3) as f32,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn phrases_start_on_even_bars_only_after_an_odd_lead_in() {
+        assert!(!starts_on_even_bars(&beats(0)));
+        assert!(starts_on_even_bars(&beats(1)));
+        assert!(!starts_on_even_bars(&beats(2)));
+        // Nothing to go by: too short, all the same, silent.
+        assert!(!starts_on_even_bars(&beats(1)[..48]));
+        assert!(!starts_on_even_bars(&[-10.0; 256]));
+        assert!(!starts_on_even_bars(&[-100.0; 256]));
+    }
 }
