@@ -32,6 +32,9 @@ pub(crate) struct Envelope {
     /// Onset strength of the four low bands (30–600 Hz) summed, every
     /// 1/[`FINE_RATE`] s: places the beat to the millisecond.
     pub(crate) fine: Vec<f32>,
+    /// Energy at 30–150 Hz per [`FINE_RATE`] hop: how loud the kick is, which
+    /// the log onsets hide.
+    low: Vec<f32>,
     fine_hop: f64,
     fine_next: f64,
     fine_energy: [f64; 4],
@@ -63,6 +66,7 @@ impl Envelope {
             onsets: Vec::new(),
             bands: Vec::new(),
             fine: Vec::new(),
+            low: Vec::new(),
             fine_hop: rate / FINE_RATE,
             fine_next: rate / FINE_RATE,
             fine_energy: [0.0; 4],
@@ -83,6 +87,8 @@ impl Envelope {
         self.n += 1;
         if self.n as f64 >= self.fine_next {
             self.fine_next += self.fine_hop;
+            self.low
+                .push((self.fine_energy[0] + self.fine_energy[1]) as f32);
             let mut rise = 0f32;
             for i in 0..4 {
                 let e = (1.0 + 1e4 * self.fine_energy[i]).ln();
@@ -320,8 +326,16 @@ fn variable_grid(
 /// Fitted on 438 rekordbox grids: 81 % of beats within 5 ms of
 /// rekordbox's (was 77 % with the summed-band comb and a band vote), 3 %
 /// half a beat off (was 5 %).
+///
+/// When the off-beat scores nearly as high, the hit with clearly more low end
+/// is the kick. On the same grids that moves two tracks, both onto
+/// rekordbox's beat, for any `NEAR` from 0.7 to 0.85.
 fn place_beat(envelope: &Envelope, period_ms: f64) -> f64 {
     const HIGH: [f64; 4] = [1.0, 0.5, 0.3, -0.3];
+    /// How near the off-beat's score has to be to the best one's.
+    const NEAR: f64 = 0.8;
+    /// How much more low end the off-beat then needs.
+    const LOUDER: f64 = 2.0;
     let bins = (period_ms.round() as usize).max(8);
     // `env` folded into `bins`, divided by its mean.
     let fold = |env: &[f32], rate: f64| {
@@ -348,9 +362,26 @@ fn place_beat(envelope: &Envelope, period_ms: f64) -> f64 {
         sum.iter_mut().zip(band).for_each(|(s, v)| *s += w * v);
     }
     let smoothed = |j: usize| (0..5).map(|k| sum[(j + bins + k - 2) % bins]).sum::<f64>();
-    let best = (0..bins)
-        .max_by(|&a, &b| smoothed(a).total_cmp(&smoothed(b)))
-        .unwrap_or(0);
+    let strongest = |from: usize, len: usize| {
+        (from..from + len)
+            .map(|j| j % bins)
+            .max_by(|&a, &b| smoothed(a).total_cmp(&smoothed(b)))
+            .unwrap_or(0)
+    };
+    let mut best = strongest(0, bins);
+    // The strongest hit within an eighth of a beat of the off-beat.
+    let off_beat = strongest(best + bins / 2 - bins / 8, bins / 4 + 1);
+    if smoothed(off_beat) >= NEAR * smoothed(best) {
+        let low = fold(&envelope.low, FINE_RATE);
+        // Over the 90 ms from the hit.
+        let loudness = |j: usize| {
+            let len = (90.0 / period_ms * bins as f64) as usize;
+            (j..j + len).map(|k| low[k % bins]).sum::<f64>()
+        };
+        if loudness(off_beat) > LOUDER * loudness(best) {
+            best = off_beat;
+        }
+    }
     ((best as f64 + 0.5) / bins as f64 * period_ms + 2.0).rem_euclid(period_ms)
 }
 
@@ -505,6 +536,37 @@ mod tests {
         assert!(off < 5_000.0, "first beat {off:.0} µs off the kick");
     }
 
+    /// A bright stab on the off-beat, with a little low end, scores as high as
+    /// the kick: the kick has the low end.
+    #[test]
+    fn a_loud_off_beat_stab_doesnt_take_the_beat_from_the_kick() {
+        let (bpm, first, rate) = (130.0, 0.2, 44_100.0);
+        let period = 60.0 / bpm;
+        let stab = |since: f64| {
+            if since < 0.0 {
+                return 0.0;
+            }
+            [90.0, 220.0, 440.0, 900.0, 1800.0, 3500.0]
+                .iter()
+                .map(|f| 0.12 * (2.0 * std::f64::consts::PI * f * since).sin())
+                .sum::<f64>()
+                * (-since * 30.0).exp()
+        };
+        let track = groove_with(bpm, first, 40.0, 0.0)
+            .into_iter()
+            .enumerate()
+            .map(|(i, (l, _))| {
+                let t = i as f64 / rate - first;
+                let v = l + stab(t.rem_euclid(period) - period / 2.0) as f32;
+                (v, v)
+            });
+        let tempo = analyze(track, rate).tempo.unwrap();
+        let period_us = 60e6 / bpm;
+        let off = (tempo.grid.beats[0].time_us as f64 - first * 1e6).rem_euclid(period_us);
+        let off = off.min(period_us - off);
+        assert!(off < 10_000.0, "first beat {off:.0} µs off the kick");
+    }
+
     #[test]
     fn detects_bpm_within_tolerance_on_the_corpus() {
         for (bpm, first) in [
@@ -614,8 +676,8 @@ mod tests {
             eprintln!("half a beat off: {}", r.3);
         }
         let pct = |n: usize| 100.0 * n as f64 / matched.len().max(1) as f64;
-        // On the 444-track rekordbox corpus: 86.3 % on the beat, 3.4 % half
-        // a beat off, 82.0 % within 5 ms (83.8 %, 5.5 % and 73.1 % within
+        // On the 444-track rekordbox corpus: 86.8 % on the beat, 3.0 % half
+        // a beat off, 82.2 % within 5 ms (83.8 %, 5.5 % and 73.1 % within
         // 0.01 beat with the summed-band comb and band vote).
         assert!(pct(on) >= 80.0, "regressed: {:.1}% on the beat", pct(on));
         // The checklist's bar: within 5 ms.
