@@ -19,7 +19,7 @@ use tuneox_pioneer::pdb::{DeviceLibrary, PdbPlaylist, PdbTrack};
 use tuneox_pioneer::{onelibrary, pdb, pdb_patch};
 
 use crate::export_usb::{
-    REKORDBOX_DIR, copy_analysis, copy_if_changed, on_stick, own_analysis, pdb_track,
+    REKORDBOX_DIR, claim, copy_analysis, copy_if_changed, on_stick, own_analysis, pdb_track,
     remove_apple_double, stick_path, write_atomic,
 };
 use crate::stick_edits::carry_tags;
@@ -521,8 +521,10 @@ impl Command for AddToDevicePlaylist {
                 audio_copied: 0,
                 missing: vec![],
             };
-            let mut used: HashSet<String> =
-                lib.tracks.iter().map(|t| t.path.to_lowercase()).collect();
+            let mut used = HashSet::new();
+            for t in &lib.tracks {
+                claim(&t.path, &mut used);
+            }
             let mut ids = Vec::new();
             for (n, id) in i.track_ids.iter().enumerate() {
                 ctx.progress("copying tracks", n as u64, i.track_ids.len() as u64);

@@ -81,6 +81,19 @@ So `.DAT` carries at most three hot cues (A–C, for older players), the `.EXT` 
 
 The Bulletproof hot cues use `djmdCue.Kind` 1, 2, 3, 5, 6, 7, 8 for A–G, skipping 4, which confirms the community mapping (D = 5). Kind 4 turned out to be a slotless loop that rekordbox exports as a memory loop (see `rekordbox-masterdb.md`).
 
+### Memory cue lists are linked lists
+
+The last header field of `PCOB` (bytes 0x14–0x17, "memory_count" in Deep Symmetry's docs, meaning unknown there) is the index of the list's first memory cue: `00000000` when it has any, `ffffffff` when it is empty and always for hot cues. Each `PCPT` entry has the index of the previous (0x18) and next (0x1a) memory cue, `ffff` for none.
+
+- Evidence for the header: the two tracks with a memory cue among 316 rekordbox-written analysis sets (a stick copy, one memory cue each) have 0; every other list has `ffffffff`.
+- Evidence that it matters: TuneOx wrote `ffffffff` over filled lists. In rekordbox 7, all 10 visible tracks with memory cues had no preview waveform, and the one loaded had no grid, hot cues or BPM on the deck; all 6 without memory cues were fine, with the same sections and database fields otherwise.
+- The previous/next values for lists of two or more follow Deep Symmetry's description (which is inconsistent past the second entry); we have no rekordbox-written example with several, but rekordbox 7 reads lists of three written this way (0-based, ascending).
+- A memory cue's `PCP2` entry ends at its comment (44 bytes with none); the four colour bytes are only on hot cues.
+
+### Analysis folders can clash
+
+The `P<3 hex>/<8 hex>` folder is a hash of the audio path mod 200003, so two tracks can share one (seen on a 523-track stick: about a 50 % chance at that size). How rekordbox resolves it is unknown; TuneOx picks another audio file name.
+
 ### ANLZ sections per file
 
 | File | Sections |
