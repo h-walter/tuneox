@@ -139,7 +139,7 @@ pub fn parse(data: &[u8]) -> Result<DeviceLibrary> {
                 remixer: lookup(&artists, le_u32(b, 0x2c)?),
                 key: lookup(&keys, le_u32(b, 0x20)?),
                 comment: opt(16),
-                bpm: (tempo > 0).then(|| tempo as f64 / 100.0),
+                bpm: (tempo > 0).then_some(tempo as f64 / 100.0),
                 duration_secs: le_u16(b, 0x54)? as u32,
                 rating: *b.get(0x59)?,
                 color: *b.get(0x58)?,
