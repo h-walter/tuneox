@@ -228,7 +228,7 @@ feature = "Import m3u/m3u8 playlists; export playlist as m3u8 and text"
 rekordbox = "Playlist context menu: Export a playlist to a file (m3u8, txt)"
 priority = "P2"
 commands = ["import_m3u", "export_playlist_file"]
-ui = ["Import playlist file…", "Export to file…"]
+ui = ["Import playlist file…", "Export as playlist file (.m3u8)…"]
 tests = ["reads_m3u_paths_urls_and_relative_entries", "playlists_go_out_to_m3u8_and_text_and_back_in"]
 notes = "import_m3u reads .m3u/.m3u8 (UTF-8, else Latin-1; BOM, comments, file:// URLs and relative paths handled) into a new playlist named after the file: listed files already in the collection are used, others added as add_files does, missing ones reported. export_playlist_file writes m3u8 (#EXTINF with length and artist - title, absolute paths) or txt (tab-separated #, title, artist, album, genre, BPM, key in Camelot, time, path), picked by extension. In the sidebar: Import playlist file… (playlist and New menus) and Export to file… (a playlist's menu); ⌘Z removes an imported playlist. 2026-12-11 on a copy of the real library: 20 tracks out to m3u8 and txt and back in, same tracks in the same order."
 
@@ -486,7 +486,7 @@ ui = ["Tag List: tracks put aside for the set. Drop tracks here, or right-click 
 tests = ["the_tag_list_is_edited_and_undone"]
 verified = { "Drop three tracks on Tag List, open it, remove one from the track menu, then ⌘Z: it comes back" = "2026-12-15 user, on a scratch library copy (reported by the user; the edit log showed no Tag List edits from that run)" }
 notes = "Track menu: Add to › Tag List, and Remove from Tag List while it's open (since 2026-12-15 the track menu keeps one entry per job: Load to deck, Add to, Cues and File are submenus, and Analyze… asks what to analyse). The Tag List (schema 26): tracks put aside while preparing a set, in order, each once. set_tag_list {track_ids | add | remove}; undoable. In the app: a Tag List entry pinned above the Trash (drop tracks on it), Add to / Remove from Tag List on the track menu. Not yet: rekordbox's split browser and Playlist Palette layouts, importing rekordbox's djmdSongTagList (M10)."
-manual = ["Drop three tracks on Tag List, open it, remove one from the track menu, then ⌘Z: it comes back"]
+manual = ["Drop three tracks on Tag List, open it, remove one from the track menu, then ⌘Z: it comes back", "Not built: split browser and Playlist Palette layouts"]
 
 [[item]]
 id = "B08"
@@ -509,6 +509,7 @@ rekordbox = "History folder; DJ play count"
 priority = "P2"
 commands = ["list_history", "get_history", "import_usb_history"]
 tests = ["histories_come_home_once_and_count_plays", "a_players_history_comes_home_before_export_replaces_it"]
+manual = ["Not built: play counts go up when a track is played in TuneOx itself"]
 notes = "Sessions come home from sticks (Device Library or OneLibrary) when plugged in and before an export; sidebar History lists them by date and stick. Plays of tracks not in the collection keep their title and artist but don't show in the track list yet. Play counts don't change when a track is played in TuneOx itself."
 
 # ───────────────────────── Playlists ─────────────────────────
@@ -620,7 +621,7 @@ area = "Analysis"
 feature = "High-precision (neural) beat detection mode"
 rekordbox = "AnalysisTrackAnalysisHighPrecisionBeatComponent; models/detect_beat model7/model8"
 priority = "P2"
-commands = ["analyze_tracks"]
+manual = ["Not built: a neural beat detection mode runs and beats the DSP grid on the corpus"]
 notes = "Needs an openly licensed model; don't ship rekordbox's."
 
 [[item]]
@@ -1014,7 +1015,7 @@ commands = ["get_phrases"]
 ui = ["INFO"]
 tests = ["phrases_read_plain_and_masked"]
 bun_tests = ["phrase spans follow the beat grid, the last to the end beat"]
-notes = "get_phrases reads rekordbox's phrase analysis (PSSI in ANLZ0000.EXT; exported sticks' masked copies too) as phrases by beat with the mood (high/mid/low) naming them Intro/Up/Down/Chorus/Verse 1–6/Bridge/Outro. Overview: coloured phrase bars along the bottom. Cue panel INFO tab: artwork, BPM, key (with shift), album, genre, label, year, mood, and the phrase list (click to jump). Checked on the real library: 162 of 318 tracks have phrases; a TUNEOXTEST stick's masked copy decodes. Not done: vocal marks (rekordbox's vocal detection format isn't read); TuneOx's own analysis doesn't find phrases."
+notes = "get_phrases reads rekordbox's phrase analysis (PSSI in ANLZ0000.EXT; exported sticks' masked copies too) as phrases by beat with the mood (high/mid/low) naming them Intro/Up/Down/Chorus/Verse 1–6/Bridge/Outro. Overview: coloured phrase bars along the bottom. Cue panel INFO tab: artwork, BPM, key (with shift), album, genre, label, year, mood, and the phrase list (click to jump). Checked on the real library: 162 of 318 tracks have phrases; a TUNEOXTEST stick's masked copy decodes. Vocal marks came with A09, and TuneOx's own phrase analysis with detect_phrases."
 
 [[item]]
 id = "D10"
@@ -1721,7 +1722,7 @@ area = "App"
 feature = "Localization"
 rekordbox = "Resources/locale"
 priority = "P3"
-grep = [{ path = "apps/desktop/src", pattern = "(?i)i18n|translate\\(" }]
+manual = ["Not built: the app's text can be shown in another language"]
 
 [[item]]
 id = "V07"

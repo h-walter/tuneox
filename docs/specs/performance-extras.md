@@ -1,6 +1,6 @@
 # Spec: Merge FX, performance pads, GROOVE CIRCUIT
 
-Status: **in progress** (2026-12-18). Checklist items F04, H05, S05. Behaviour research: [research/performance-extras.md](../../research/performance-extras.md). If an implementation has to deviate from this contract, update this file in the same commit.
+Status: **built** (2026-12-18), with hands-on checks still open. Where the build differs from the plan, each part's "As built" says so. Checklist items F04, H05, S05. Behaviour research: [research/performance-extras.md](../../research/performance-extras.md). If an implementation has to deviate from this contract, update this file in the same commit.
 
 ## Goal
 
@@ -24,7 +24,7 @@ rekordbox's manual doesn't settle these; TuneOx picks the behaviour below. They'
 | Merge FX cancel | 30 ms fade of build effect and sound back to dry; no release, no drop. |
 | Merge FX knob | 0–1, rest at 0, snaps back to 0 after Off or Cancel. (rekordbox's rest is centre on an endless encoder; a 0-based amount is clearer on screen.) |
 | Drum slot phase | Bar-locked: slot beat = deck's bar-aligned beat mod slot length, so slot beat 0 sits on the deck's downbeats whenever it's started. Starting waits for the next beat (Q on) with a 5 ms fade-in. |
-| Drum slot tempo | Time-stretched to the deck's tempo with the key lock stretcher: drums keep their pitch. |
+| Drum slot tempo | Planned: time-stretched with the key lock stretcher, so drums keep their pitch. Built: resampled, so pitch follows tempo. |
 | Drum capture start | Snaps to the beat at or before the playhead; a playing loop's in point instead when a loop is on. |
 | Slot BPM | From the source track's beat grid (load) or the deck's (capture); a slot needs a grid. |
 | PAD FX stacking | One effect per group per deck (BEAT, COLOR, RELEASE). Pads in different groups stack; a second pad in the same group replaces the first, which matches "two beat pads play only the last". |

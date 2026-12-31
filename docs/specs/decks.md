@@ -1,12 +1,12 @@
 # Spec: waveforms, preview player and dual player
 
-Status: **in progress** (2026-10-12). Owners are listed per part. If the implementation has to deviate from this contract, update this file in the same commit.
+Status: **built** (2026-10-12). This is the contract for the first two-deck version; four decks, key lock, effects, headphone cue, recording and controllers came later and are in [status.md](../status.md). Owners are listed per part. If the implementation has to deviate from this contract, update this file in the same commit.
 
 ## Goal
 
 Load any library track onto one of two decks, see its waveform the way rekordbox draws it, play it, set and trigger cues, change tempo, sync the two decks and mix between them with faders and a crossfader, so a DJ can test transitions on a laptop like rekordbox's **DUAL PLAYER**. It must feel tight: controls act on the next frame and waveforms scroll smoothly in lockstep with what you hear.
 
-Out of scope for this round: headphone cueing on a separate output, effects, recording, controllers/MIDI, key lock (time-stretching; planned next, see "Later").
+Out of scope for this round: headphone cueing on a separate output, effects, recording, controllers/MIDI, key lock (all since built).
 
 ## Parts and owners
 
@@ -266,7 +266,7 @@ Each rule is one small function in `crates/tuneox-audio` (named in the right col
 | 3 | **Defaults**: quantize on, half/double sync always on, hot cue jumps immediate with phase kept (not "wait for next beat"); rekordbox's defaults weren't decoded (open question 7). | `Deck::default`, `Core::sync_target` |
 | 4 | **Memory cue call sets the cue point** to the called cue (CDJ convention); the research says jump and pause but not whether the cue moves. | `Deck::memory_cue_call` |
 | 5 | **Auto gain range** −24…+24 dB in the engine: rekordbox's knob looks like ±10 dB but stored gains reach +14.4 dB (open question 6). A trim saved in TuneOx applies on load and in the preview as saved, so a reload gives back what was set (I07); a gain imported from rekordbox is capped at ±12 dB. The UI's knob is ±12 dB, so trims beyond that come only from `mixer_set` (CLI/MCP), and the knob's double-click reset caps at ±12. | `mixer::AUTO_GAIN_*`, `decks::MAX_IMPORTED_GAIN_DB` |
-| 6 | **Resolved (2026-10-12):** rekordbox doesn't trim MP3 encoder delay, but it plays a non-FFmpeg Xing/Info header frame as one frame of silence. TuneOx now does the same (`mp3_lead_in_frames`), so all 40 MP3s measured line up with rekordbox's decode within a few ms. See [research/mp3-timing.md](../research/mp3-timing.md). | `decode::mp3_lead_in_frames` |
+| 6 | **Resolved (2026-10-12):** rekordbox doesn't trim MP3 encoder delay, but it plays a non-FFmpeg Xing/Info header frame as one frame of silence. TuneOx now does the same (`mp3_lead_in_frames`), so all 40 MP3s measured line up with rekordbox's decode within a few ms. See [research/mp3-timing.md](../../research/mp3-timing.md). | `decode::mp3_lead_in_frames` |
 | 7 | **Extras' details**: the channel fader and master volume are linear gain; the EQ is an isolator (Linkwitz-Riley 24 dB/oct, crossovers 250 Hz / 2.5 kHz). Not part of the DUAL PLAYER, so no rekordbox reference. | `Mixer::process`, `mixer::LOW_MID_HZ` |
 | 8 | **Track end**: the deck stops at the end; PLAY there does nothing until the deck is moved. | `Deck::render`, `Deck::play` |
 | 9 | **A deck starting stops the preview.** The research only says previewing pauses the decks; with one output, the reverse seemed the least surprising. | `Core::process_commands` |
@@ -274,11 +274,11 @@ Each rule is one small function in `crates/tuneox-audio` (named in the right col
 | 11 | **Scrub feel**: follow 40 ms / smoothing 10 ms / max 32× / level ramp 0.01–0.25× are tuned by ear-free tests, not against rekordbox's drag. | `deck::SCRUB_*` |
 | 12 | **Quantize resolution is global** (rekordbox EXPORT has one preference); PERFORMANCE's separate hot cue / loop values aren't modelled, nor its rule that fractional values disable BEAT SYNC (research §2.5; whether EXPORT does the same is unknown, so TuneOx keeps sync on). The default (1 beat) matches the research's reading of `getCurrentDeckQuantize`. | `Core::apply` (`QuantizeBeats`) |
 
-Not built yet (later tasks): "Fine" beat jump (5 ms; the UI uses `deck_seek`), key lock / master tempo (rekordbox defaults it off), editing cue colours and comments (the library carries them; there's no command yet).
+There's no "Fine" beat jump command (5 ms; the UI uses `deck_seek`). Built since: key lock (`deck_set_master_tempo`), cue colours and comments (`set_cue_color`, `set_cue_comment`).
 
 ## D. Deck UI (after A–C)
 
-Build the UI from [research/rekordbox-decks.md](../research/rekordbox-decks.md); its "Checklist → For the UI agent" is the acceptance list. Highlights:
+Build the UI from [research/rekordbox-decks.md](../../research/rekordbox-decks.md); its "Checklist → For the UI agent" is the acceptance list. Highlights:
 
 **Layout: rekordbox's DUAL PLAYER above the library browser.**
 - Deck A on top, deck B below. Per deck: track info row (artwork if any, title/artist, BPM with two decimals, key, remaining time large with tenths `-02:54.4`, elapsed grey), BEAT SYNC (accent blue; **yellow/orange when `sync_mode` is `bpm`**), MASTER, the overview waveform, and a function row (MEMORY, AT/MT loop mode with `< N >`, `− BPM +` with double-click to type, pitch bend ◄◄ ►►, RST, Q).
@@ -305,7 +305,7 @@ Build the UI from [research/rekordbox-decks.md](../research/rekordbox-decks.md);
 
 ### As built
 
-Status: **built** (UI agent, 2026-10-12; follow-ups the same day: cue editing, smooth scrubbing, the preview column, quantize resolution and bar sync), except the items under "Not built" below. Code: `apps/desktop/src/decks/` (state, logic, rendering) and `apps/desktop/src/components/decks/` (panels).
+Status: **built** (UI agent, 2026-10-12; follow-ups the same day: cue editing, smooth scrubbing, the preview column, quantize resolution and bar sync). This describes the first version's layout. Code: `apps/desktop/src/decks/` (state, logic, rendering) and `apps/desktop/src/components/decks/` (panels).
 
 **Layout.** The DUAL PLAYER sits between the toolbar and the library, `clamp(380px, 50vh, 470px)` tall (450 px at 1440×900, 400 px at 1280×800). Columns: operation (beat jump `‹ ›` + size, CUE, PLAY/PAUSE per deck, DUAL CONTROL between) · mixer (A-GAIN knob ±12 dB with `+0.0dB` readout, HIGH/MID/LOW kill pills, vertical crossfader with A on top) · TuneOx extras behind the toolbar's **Mixer** toggle (EQ knobs, channel faders, master volume) · decks (A's info row, overview and function row; the stacked detail waveforms; B's) · HOT CUE / MEMORY lists. The toolbar also has the waveform style (BLUE / RGB / 3BAND, persisted) and a **Decks** toggle that hides the player (rekordbox's FULL BROWSER).
 
@@ -340,7 +340,7 @@ Status: **built** (UI agent, 2026-10-12; follow-ups the same day: cue editing, s
 
 **Keyboard** (EXPORT preset; plain = deck A, ⇧ = deck B; ignored while typing in a text field; ⌘/Ctrl/⌥ combinations are left to the app, so ⌘F still searches, except ⌘1–3): Space play/pause · C cue (press/release) · ← → beat jump · 1 2 3 hot cues A–C (press/release) · ⌘1 ⌘2 ⌘3 clear hot cues A–C (Ctrl on other systems; ⌘⇧ for deck B) · I / O / R loop in / out / exit-reloop · 4–9 beat loops 1–32 · `/` halve the loop size · A S D F G H J K L ; call memory cues 1–10 · N / B next / previous memory cue · M set memory cue · X delete the memory cue the deck is parked on (call one first; a toast says so otherwise) · Q quantize · T time mode · F1 sync · F3 tempo reset · F4 / F5 pitch bend (press/release) · F6 / F7 BPM −/+ (hold to repeat). Shared: `=` / `-` zoom, `⇧=` reset zoom.
 
-**Not built:** key shift, KEY SYNC and MT (no key lock), the INFO tab, phrase bars, the Matching button, artwork, ⌥¥ (loop ×2 on JIS keyboards), cue markers on the preview thumbnails, editing cue colours and comments.
+**Built since:** key shift, KEY SYNC, MT, the INFO tab, phrase bars, artwork, cue markers on the preview thumbnails, and editing cue colours and comments (checklist D04, D05, D09, B08, C04). Not in this version and not tracked since: the Matching button and ⌥¥ (loop ×2 on JIS keyboards).
 
 **Backend requests** from the first UI round (cue colours and comments in `DeckState`, memory cue set/delete and hot cue delete, a scrub command, saving A-GAIN trims) are all built; see part C.
 
@@ -348,8 +348,4 @@ Status: **built** (UI agent, 2026-10-12; follow-ups the same day: cue editing, s
 
 ## Later
 
-- Key lock / master tempo (time-stretching; candidates: Rubber Band (GPL), Signalsmith Stretch (MIT)).
-- Keeping cue and A-GAIN edits made in TuneOx through a re-import from rekordbox (today the import replaces them), and a write-behind queue so a deck edit never waits on an import's write lock.
-- Preview keys and cue markers on the preview thumbnails.
-- Headphone cue on a second output, effects, recording, controllers.
-- Own waveform generation for tracks without rekordbox analysis.
+Everything first listed here is built: key lock, edits kept through a re-import and saved through a write-behind queue, preview cue markers, headphone cue, effects, recording, controllers, and TuneOx's own waveforms. What's open now is in [status.md](../status.md).

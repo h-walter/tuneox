@@ -8,10 +8,14 @@ Open-source rekordbox alternative: a DJ library manager that imports a rekordbox
 
 Every change updates the docs it affects **in the same commit**:
 
+- [README.md](README.md): what works, what's been tried on hardware, and how to install. Update it when a user-visible feature lands or a build requirement changes; [CONTRIBUTING.md](CONTRIBUTING.md) too for build requirements.
+- [docs/parity/checklist.toml](docs/parity/checklist.toml): the feature's item (commands, UI text, tests, notes).
 - [docs/status.md](docs/status.md): move items between Done / In progress / Next, add dated entries to the decision log, record new known gaps. This file is how the next person (or agent) knows where things stand.
 - `research/<topic>.md`: anything learned about rekordbox or Pioneer formats and behavior.
 - `docs/specs/<feature>.md`: the contract for a feature being built by more than one person or agent. Update it if the implementation has to deviate.
 - This file: when a convention, command or workflow changes.
+
+`python3 scripts/docs_check.py` (also in CI) catches broken links, missing files, crates left out of the maps, and `tuneox` subcommands that don't exist. It can't tell whether a sentence is still true; that's on whoever makes the change.
 
 ## What decides whether a change is done
 
@@ -20,22 +24,24 @@ Every change updates the docs it affects **in the same commit**:
 - **Faster than rekordbox** at startup, search and analysis.
 - **Every feature is a command first.** It lives in `crates/tuneox-commands` and is reachable from the desktop app, the `tuneox` CLI and the MCP server. No UI-only features. See "Automation" in the architecture doc.
 - **Everything is free.** Features that are paid in rekordbox are free in TuneOx. Never add plan gating or license checks. See [docs/feature-parity.md](docs/feature-parity.md).
-- `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` pass, and `bun run build` passes in `apps/desktop` (CI runs all of these).
+- `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` pass, `python3 scripts/docs_check.py` passes, and `bun run build` and `bun test` pass in `apps/desktop` (CI runs all of these).
 
 ## Repo map
 
 | Path | What it is |
 | --- | --- |
 | `crates/tuneox-core` | Domain types: `Track`, `Cue`, `BeatGrid`, `Playlist`, `MusicalKey`. No I/O. Positions are integer microseconds (`*_us`). |
-| `crates/tuneox-pioneer` | rekordbox/Pioneer formats: `master.db` reader, ANLZ analysis files, DB keys (`build.rs`), research examples. |
+| `crates/tuneox-pioneer` | rekordbox/Pioneer formats: `master.db` reader, ANLZ analysis files, `export.pdb` and OneLibrary readers and writers, player settings files, rekordbox XML, DB keys (`build.rs`), research examples. |
 | `crates/tuneox-library` | TuneOx's own SQLite library: schema (`schema.sql`), FTS5 search, transactional imports. |
 | `crates/tuneox-commands` | The command registry. Every user-facing operation, with JSON schemas and an effect class. |
 | `crates/tuneox-mcp` | MCP server over the registry (stdio; modern 2026-07-28 and legacy protocol versions). |
-| `crates/tuneox-audio` | Audio engine: decoding (symphonia), two decks, sync, mixer, cpal output on its own thread. The DSP core is real-time safe and renders offline for tests (`Engine::offline`). `examples/decode_check.rs` decodes files without playing them. |
-| `apps/cli` | The `tuneox` binary: subcommands, `run <command> <json>`, `commands`, `mcp`. |
+| `crates/tuneox-agent` | The AI assistant: Claude over the Messages API with every command as a tool, and the API key in the Keychain. Used by the app's Assistant panel and `tuneox agent`. |
+| `crates/tuneox-audio` | Audio engine: decoding (symphonia), four decks, sync, mixer, effects, sampler, recording, track analysis, cpal output on its own thread. The DSP core is real-time safe and renders offline for tests (`Engine::offline`). `examples/decode_check.rs` decodes files without playing them. |
+| `apps/cli` | The `tuneox` binary: subcommands, `run <command> <json>`, `commands`, `mcp`, `agent`. |
 | `apps/desktop` | Tauri app. `src-tauri/src/lib.rs` exposes one `run_command` bridge; `src/` is React + TypeScript. |
 | `research/` | What we learned about rekordbox, in our own words, with evidence. |
-| `docs/` | Architecture, status, feature parity, specs. |
+| `docs/` | Architecture, status, feature parity, the parity checklist, specs, releasing. `docs/audits/` holds dated snapshots that aren't updated. |
+| `scripts/` | `update-app.sh` (build and install), `parity_check.py`, `docs_check.py`, measuring tools. |
 | `.re/` | Gitignored scratch space: raw reverse-engineering output, copies of real libraries and USB exports. |
 
 ## Commands
@@ -84,7 +90,7 @@ cargo run -p tuneox-pioneer --example anlz_dump -- path/to/ANLZ0000.EXT         
 
 ## Database keys
 
-rekordbox's databases are SQLCipher-encrypted with fixed keys. TuneOx never stores them in the repo: `crates/tuneox-pioneer/build.rs` compiles them in from the `TUNEOX_MASTERDB_KEY` / `TUNEOX_ONELIBRARY_KEY` environment variables (GitHub Actions secrets in CI) or a gitignored `.keys.env` at the repo root. Without them everything builds and tests pass, but importing from rekordbox fails with a clear error. **Never write key values into source, docs, tests or commit messages.**
+rekordbox's databases are SQLCipher-encrypted with fixed keys. TuneOx never stores them in the repo: `crates/tuneox-pioneer/build.rs` compiles them in from the `TUNEOX_MASTERDB_KEY` / `TUNEOX_ONELIBRARY_KEY` environment variables (GitHub Actions secrets in CI) or a gitignored `.keys.env` at the repo root. Without them everything builds and tests pass, but importing from rekordbox fails with a clear error and USB exports leave out OneLibrary. **Never write key values into source, docs, tests or commit messages.**
 
 ## Reverse engineering rekordbox
 

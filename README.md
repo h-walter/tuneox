@@ -2,15 +2,55 @@
 
 An open-source DJ library manager and rekordbox alternative. [tuneox.com](https://tuneox.com)
 
-TuneOx imports your existing rekordbox library and lets you browse tracks and prepare cues with two decks. Independent track analysis, broader library editing and native Pioneer DJ / AlphaTheta USB export are planned.
+TuneOx brings in your rekordbox library (or plain music files), analyzes tracks, preps cues and beat grids, plays and mixes on up to four decks, and exports USB sticks for Pioneer DJ / AlphaTheta players. Everything it does is also available from the `tuneox` command line and to AI agents over MCP.
 
-> Status: pre-alpha, build from source. Implemented: rekordbox import, library browsing/search, imported waveforms, two preparation decks, preview, cue/loop editing, sync and mixer controls. USB export and independent analysis are not implemented. See the [rekordbox 7.3 audit](docs/audits/2026-12-08-rekordbox-parity.md) for feature coverage, correctness findings and verification limits. CLI/MCP share the command registry but do not yet control the running desktop's engine.
+> **Status: pre-alpha.** Built and tested on macOS only. There's no installer to download yet, so you build it from source. Keep a backup of any stick you export to, and test it before a gig. [docs/status.md](docs/status.md) has the details and known gaps.
 
-## Try it from source
+## What works
 
-You need Rust. Reading rekordbox's databases also needs their SQLCipher keys at build time: official builds include them, and source builds read them from a gitignored `.keys.env` (see `crates/tuneox-pioneer/src/keys.rs`). Without them TuneOx builds and runs, but can't import from rekordbox.
+- **Library:** import from rekordbox 6/7, rekordbox XML, Apple Music, M3U playlists and USB sticks, or add files and folders. Playlists, smart playlists, My Tags, tag and artwork editing, duplicate and missing-file tools, library backup, and undo across library edits.
+- **Analysis:** BPM and beat grid, key, waveforms, loudness, phrases, vocal positions and similar-track suggestions, all on your computer.
+- **Cues:** 16 hot cues, memory cues and loops, colors and names, rule-based cue generation, and beat grid editing.
+- **USB export:** both on-device formats from one library, with incremental copying, player and display settings, and play history and cue changes brought home from the stick.
+- **Decks:** four decks with sync, key lock, key shift, slip and loops; mixer, headphone cue, Beat/Color/Release/Merge FX, performance pads, sampler and sequencer, automix, recording, and stems (needs [Demucs](#optional-extras)).
+- **Hardware and sync:** MIDI controllers with MIDI Learn, timecode vinyl/CD (DVS), Ableton Link, and LINK EXPORT to players over Ethernet.
+- **AI:** an assistant panel in the app (with your own Anthropic API key) and an MCP server. The assistant's library edits wait for your review unless you turn that off.
 
-Build and install the `tuneox` command:
+**What's been tried on real hardware:** exports in the older Device Library format browse, play and show cues, waveforms and beat grids on an XDJ-RX3. OneLibrary exports haven't been checked on a newer player yet. DVS and LINK EXPORT haven't been checked on real gear.
+
+**Not built:** streaming services, cloud sync, video, lighting, HID controllers and the mobile app. The [parity checklist](docs/parity/README.md) tracks every rekordbox feature.
+
+## Install from source
+
+You need a Mac with:
+
+- **Xcode command line tools:** `xcode-select --install`
+- **[Rust](https://rustup.rs)** (stable)
+- **[Bun](https://bun.sh)**, for the desktop app
+- **cmake**, which builds Ableton Link: `brew install cmake`
+
+```bash
+git clone https://github.com/h-walter/tuneox.git
+cd tuneox
+```
+
+**Add rekordbox's database keys before you build**, in a file named `.keys.env` in the `tuneox` folder. [CONTRIBUTING.md](CONTRIBUTING.md#rekordbox-database-keys) explains the format. Without them TuneOx still builds and runs, but it can't import a rekordbox library or write OneLibrary, so its sticks only work on older players.
+
+### Desktop app
+
+```bash
+scripts/update-app.sh --no-pull
+```
+
+This builds TuneOx, installs it as `/Applications/TuneOx.app` (replacing any copy there), and installs the `tuneox` command. The first build takes several minutes. To update later, run `scripts/update-app.sh`, which pulls the latest code first.
+
+To try the app without installing it:
+
+```bash
+cd apps/desktop && bun install && bun run tauri dev
+```
+
+### Command line only
 
 ```bash
 cargo install --locked --path apps/cli
@@ -23,52 +63,38 @@ tuneox import-rekordbox
 tuneox search --bpm-min 124 --bpm-max 128 --compatible-with 8A
 ```
 
-Or use the desktop app (library browser with search, playlists, cues and beat grids):
+`tuneox commands` lists everything TuneOx can do, and `tuneox run <command> '<json>'` runs any of it.
 
-```bash
-cd apps/desktop && bun install && bun run tauri build --bundles app
-open ../../target/release/bundle/macos/TuneOx.app
-```
-
-To keep that installed copy current with the repo, run `scripts/update-app.sh` (pull, rebuild, install to /Applications).
-
-Use it from Claude Code (or any MCP client):
+### Use it from Claude Code or another MCP client
 
 ```bash
 claude mcp add --scope user tuneox -- tuneox mcp
 ```
 
+While the app is open, agents and the command line work through it, so their changes show up in the window.
+
+### Optional extras
+
+- **Stems** need Demucs: `pip install demucs`. If `demucs` isn't on your `PATH`, set `TUNEOX_DEMUCS` to its full path.
+- **The AI assistant** needs an Anthropic API key, saved from the ✦ Assistant panel or with `tuneox agent --set-key`. It's kept in the macOS Keychain.
+
 ## Goals
 
-- **Works on every Pioneer player.** Every export writes both on-device library formats: Device Library (`export.pdb`), read by the CDJ-3000 and older players, and OneLibrary (`exportLibrary.db`), read by the CDJ-3000X, XDJ-AZ, OPUS-QUAD and OMNIS-DUO. One stick works on any player.
+- **Works on every Pioneer player.** By default an export writes both on-device library formats: Device Library (`export.pdb`), read by the CDJ-3000 and older players, and OneLibrary (`exportLibrary.db`), read by the CDJ-3000X, XDJ-AZ, OPUS-QUAD and OMNIS-DUO. One stick works on any player.
 - **No lag.** Setting a cue, scrolling a waveform or searching the library responds on the next frame. Disk writes never block the UI.
 - **Faster than rekordbox.** Fast startup, instant search across 100k+ tracks, and analysis that uses every CPU core.
 - **Your library comes with you.** Import tracks, playlists, cues, beatgrids and analysis from an existing rekordbox install without re-analyzing.
-- **Drive it with an AI agent.** Everything TuneOx can do is a command, available from the app, the `tuneox` CLI and an MCP server. Ask Claude (or any MCP client) to build a set, cue a playlist or prep a USB, and watch it happen in the app with undo.
+- **Drive it with an AI agent.** Everything TuneOx can do is a command, available from the app, the `tuneox` CLI and an MCP server. Ask Claude (or any MCP client) to build a set, cue a playlist or prep a USB, and watch it happen in the app. Library edits can be undone.
 - **Everything is free.** Features that sit behind a rekordbox subscription or hardware unlock are free in TuneOx. No plans, no license checks. See [docs/feature-parity.md](docs/feature-parity.md).
 
-## Roadmap
+## What's next
 
-**Milestone 1: Library + USB export**
-- Import a rekordbox 6/7 library (`master.db`)
-- Collection, playlists, smart playlists, tags, search
-- Analysis: BPM and beatgrid, key, waveforms (preview, detail, 3-band color)
-- Cue editor: hot cues, memory cues, loops, colors, comments
-- Export to USB: OneLibrary, then Device Library, with incremental sync
-- `tuneox` CLI and MCP server covering all of the above
-
-**Milestone 2: Performance mode**
-- Decks, mixer, sync, key lock, FX, sampler
-- Controller support (DDJ series and MIDI learn)
-- Recording
-
-**Milestone 3: Network**
-- Pro DJ Link: browse a TuneOx library from CDJs over Ethernet, link export
+Most of the planned features are built. The current work is checking them by hand and on real players: see "Next" in [docs/status.md](docs/status.md).
 
 ## Stack
 
 - **Core (Rust):** audio engine, analysis, library database (SQLite), device export
-- **Desktop app (Tauri 2):** React + TypeScript UI with GPU-rendered waveforms
+- **Desktop app (Tauri 2):** React + TypeScript UI
 
 See [docs/architecture.md](docs/architecture.md).
 

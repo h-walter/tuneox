@@ -2,30 +2,30 @@
 
 Where TuneOx stands. Update this in the same commit as the change it describes.
 
-_Last updated: 2026-12-11_
+_Last updated: 2026-12-31_
 
 ## Done
 
 **Foundation**
 - Rust workspace + Tauri 2 desktop app, GPL-3.0, CI on macOS (fmt, clippy `-D warnings`, tests, frontend build).
 - rekordbox database keys compiled in at build time from env / `.keys.env` / GitHub secrets, never in the repo.
-- REA + Ghidra set up for reverse engineering rekordbox 7 (7.2.9 and 7.2.19 binaries studied).
+- REA + Ghidra set up for reverse engineering rekordbox 7 (7.2.9, 7.2.19 and 7.3 binaries studied).
 
 **rekordbox import** (`import_rekordbox`)
-- Reads rekordbox 6/7 `master.db` (SQLCipher) read-only from a temporary copy: tracks with full metadata and Auto Gain (`djmdMixerParam`), playlists and folders, smart playlists (rules stored, not evaluated), cues (memory, hot A–H, loops, colors, comments), beat grids from ANLZ `PQTZ`.
+- Reads rekordbox 6/7 `master.db` (SQLCipher) read-only from a temporary copy: tracks with full metadata and Auto Gain (`djmdMixerParam`), playlists and folders, smart playlists (evaluated live), cues (memory, hot A–P, loops, colors, comments), beat grids from ANLZ `PQTZ`.
 - Re-imports update instead of duplicating; duplicate files merge (first entry wins); dry run supported.
 - Verified on a real 10,361-track library: every track, playlist and cue imports; cues and beat grids match what rekordbox 7.2.19 writes to a USB export. Import ~2.8 s, re-import ~1.2 s.
 
 **Library** (`tuneox-library`)
-- SQLite schema v2 (migrations from older versions run on open) with FTS5 search; search by text, BPM range, key and harmonic compatibility (Camelot neighbors).
-- Single edits that leave the rest of a track alone: add a cue (a hot cue replaces its slot), delete a hot cue by slot or a memory cue by position, set the auto gain. Cues and gains edited in TuneOx are TuneOx's from then on (but see the re-import gap below).
+- SQLite schema (migrations from older versions run on open) with FTS5 search; search by text, BPM range, key and harmonic compatibility (Camelot neighbors).
+- Single edits that leave the rest of a track alone: add a cue (a hot cue replaces its slot), delete a hot cue by slot or a memory cue by position, set the auto gain. Cues and gains edited in TuneOx are TuneOx's from then on (what a re-import keeps is under Known gaps).
 
 **Commands, CLI and MCP**
-- Command registry: `library_summary`, `list_playlists`, `get_playlist`, `create_playlist`, `rename_playlist`, `move_playlist`, `delete_playlist`, `add_to_playlist`, `remove_from_playlist`, `reorder_playlist`, `merge_playlists`, `add_files`, `add_folder`, `update_tracks`, `remove_tracks`, `list_trash`, `restore_from_trash`, `empty_trash`, `search_tracks`, `list_tracks`, `get_track`, `get_beat_grid`, `get_waveform`, `import_rekordbox`, plus the deck and mixer commands (see the audio engine above).
+- Command registry: every operation in the app is a command. `tuneox commands` prints the current list, with JSON schemas under `--json`.
 - `tuneox` CLI over the registry; `tuneox mcp` serves them as MCP tools (protocol 2026-07-28 and legacy `initialize` clients), with progress notifications.
 
-**Audio engine** (`tuneox-audio`; spec part C: [specs/decks.md](specs/decks.md))
-- Decks and a mixer (two at first, four since 2026-12-11; see "Since 2026-12-08" below) (rekordbox's DUAL PLAYER): symphonia decoding of MP3, M4A (AAC-LC/ALAC), FLAC, WAV and AIFF into 16-bit stereo in memory (~10.6 MB per minute), playable while it decodes; all 113 files in the maintainers' test folder decode, at 1,000–4,000× real time.
+**Audio engine** (`tuneox-audio`; first built for two decks, later additions are under "Since 2026-12-08"; spec part C: [specs/decks.md](specs/decks.md))
+- Four decks (two until 2026-12-11) and a mixer, after rekordbox's DUAL PLAYER: symphonia decoding of MP3, M4A (AAC-LC/ALAC), FLAC, WAV and AIFF into 16-bit stereo in memory (~10.6 MB per minute), playable while it decodes; all 113 files in the maintainers' test folder decode, at 1,000–4,000× real time.
 - Transport, tempo and sync follow rekordbox 7's EXPORT-mode players (research part A): CUE, hot cues that jump and play (gate mode optional), memory cue calls, auto beat loops and manual loops with reloop/resize (sample-accurate wraps), beat jump, per-deck quantize, tempo ±6/10/16/100 % within 40–499 BPM with typed BPM and reset, pitch bend, beat/BPM sync with master handover and locked slave tempo; cubic resampling (vinyl mode).
 - Mixer: the DUAL PLAYER's per-band kills, auto gain and crossfader, plus channel faders, isolator EQ and master volume as extras.
 - cpal output on its own thread (follows the default device; runs silently on a timer without one), real-time-safe core (a counting allocator test proves the render path doesn't allocate), offline engine for tests.
@@ -48,7 +48,7 @@ _Last updated: 2026-12-11_
 
 **Own analysis (A01, A05, A07, A10)**
 - `analyze_tracks` analyses tracks rekordbox never analysed: 3-band overview and detail, RGB detail and BLUE detail in rekordbox's record layouts (150 columns/s, 1200-column overview), plus integrated loudness (BS.1770, gated), which sets the auto gain unless the track already has one. Results live in the `analysis` table (schema 7); `get_waveform` falls back to them. About 0.1 s for a 3-minute WAV.
-- BPM and beat grid (A01): constant tempo from 8-band spectral-flux onsets (autocorrelation, then a 0.005 BPM comb search, snapped to a whole BPM when it fits as well), phase from the onset-weighted mean, beat 1 of the bar where the sound changes most (the first beat when that isn't clear). Saved as the track's grid unless it has one, and its BPM unless its tags were edited. Checked on 355 tracks against rekordbox's grids: BPM exact for 92 % (96 % within 0.05), beats a median 1.7 ms from rekordbox's (83 % within 10 ms); beat 1 right on 92 % of 416 tracks whose beats match. About 0.6 s per track for the whole analysis.
+- BPM and beat grid (A01; tempo changes A02): constant tempo from 8-band spectral-flux onsets (autocorrelation, then a 0.005 BPM comb search, snapped to a whole BPM when it fits as well), phase from the onset-weighted mean, beat 1 of the bar where the sound changes most (the first beat when that isn't clear). Saved as the track's grid unless it has one, and its BPM unless its tags were edited. Checked on 355 tracks against rekordbox's grids: BPM exact for 92 % (96 % within 0.05), beats a median 1.7 ms from rekordbox's (83 % within 10 ms); beat 1 right on 92 % of 416 tracks whose beats match. About 0.6 s per track for the whole analysis.
 - The desktop runs it on background threads (half the cores, own library connections) so browsing isn't blocked: added music is analysed automatically, and so is anything left at launch. The sidebar footer shows "Analyzing N tracks…" with Stop (`cancel_analysis`); the track menu has Analyze; waveforms and the detail panel refresh as each track finishes (`analysis_status`). The CLI and MCP server analyse before returning.
 
 **Research** (see `research/`)
@@ -85,13 +85,13 @@ Shipping: [releasing.md](releasing.md) covers updating your installed app from t
 
 - Device settings: checked byte for byte against rekordbox's file, not yet on a player. A stick's device name, background color, category, sort, column and color name settings can't be changed in TuneOx yet; the background color's place in `export.pdb` isn't confirmed.
 - Added files get BPM, beat grid, key, waveforms and auto gain from TuneOx's own analysis. Beat grids: 84 % land within 10 ms of rekordbox's beat on 429 tracks and 3 % half a beat off (was 7 %, mostly off-beat hi-hats winning); Analyze on the track menu redoes a grid TuneOx made.
-- BPM detection assumes a constant tempo. Against rekordbox it misses 8 % of tracks: about 1 % at a 2/3 or 4/3 tempo (150 read as 100), the rest a few hundredths off. One in six grids sits more than 10 ms from rekordbox's, mostly half or a quarter of a beat off. One in thirteen downbeats differs (of tracks whose beats match). Grid editing (R01–R05) fixes them by hand.
-- Own analysis is close to rekordbox, not identical. Checked on 395 rekordbox-analysed tracks: the auto gain (rekordbox's −10 LUFS target) is within 0.5 dB of rekordbox's for 96 % of tracks (median 0.11 dB). The 3-band levels match on average, but the shapes correlate 0.86 / 0.72 / 0.73 (low / mid / high), because rekordbox's band filters aren't known. No BLUE or RGB overview is generated, so those overviews fall back to 3-band. Re-analysing doesn't change an auto gain the track already has.
+- BPM detection assumes a constant tempo unless a track's tempo clearly changes (A02); gradual ramps aren't followed. Against rekordbox it misses 8 % of tracks: about 1 % at a 2/3 or 4/3 tempo (150 read as 100), the rest a few hundredths off. One in six grids sits more than 10 ms from rekordbox's, mostly half or a quarter of a beat off. One in thirteen downbeats differs (of tracks whose beats match). Grid editing (R01–R05) fixes them by hand.
+- Own analysis is close to rekordbox, not identical. Checked on 395 rekordbox-analysed tracks: the auto gain (rekordbox's −10 LUFS target) is within 0.5 dB of rekordbox's for 96 % of tracks (median 0.11 dB). The 3-band levels match on average, but the shapes correlate 0.86 / 0.72 / 0.73 (low / mid / high), because rekordbox's band filters aren't known. The RGB and BLUE overviews are made from the detail waveform. Re-analysing doesn't change an auto gain the track already has.
 - **Hands-on check needed: playlist reorder drop line.** While dragging rows within a playlist, the highlight is always a line at the top of the row under the pointer, but dragging downward drops the tracks below that row. Try it in the app and decide whether the line should follow the drag direction.
 - Beat grids are stored per beat (~12 bytes/beat); a 10k-track library is ~106 MB. Can be packed much smaller without losing precision.
 - Device Library export: one `export.pdb` index page holds about 10,000 tracks (`pdb_write.rs`), so exporting a whole collection larger than that needs multi-page indexes first.
-- Stems need Demucs installed separately (`pip install demucs`); TuneOx ships no model. Not yet: per-stem FX and solo.
-- Cue suggestions (C08) are rules on phrases or the bass level, not rekordbox's learned model; tracks without phrase analysis only get Start/Drop/Break.
+- Stems need Demucs installed separately (`pip install demucs`); TuneOx ships no model. Not yet: per-stem FX. Solo is only on the performance pads.
+- Cue suggestions (C08) are rules on phrases or the bass level, not rekordbox's learned model; on tracks rekordbox never analysed, the phrases come from TuneOx's own simpler analysis (`detect_phrases`).
 - Browser layouts (B07): the Tag List is in; rekordbox's split browser and Playlist Palette aren't.
 - rekordbox's normal scrolling waveform is computed from the audio at load time; drawing ANLZ data gives the CDJ / MIX POINT LINK look. Matching the smoother desktop look needs our own waveform generation.
 - Remaining waveform/deck unknowns (exact RGB overview layering, played-portion dimming, crossfader curve, some defaults) are listed under "Open questions" in `research/rekordbox-decks.md` and `research/waveforms.md`. `PVDI` (vocal detection) is decoded (`research/vocal-detection.md`).
@@ -111,8 +111,13 @@ Shipping: [releasing.md](releasing.md) covers updating your installed app from t
 
 - **From the full test runs (2026-12-16).** The detail panel keeping an old title after an edit couldn't be reproduced in a browser (it now re-reads twice). `=` and `-` zoom the waveform there too; the test tool sent the number pad's `=`, which isn't bound. A smart group's rule shows its genre in lower case: that's the group's identity, so it stays. The native file picker for a missing track takes a file, not a folder; the window now says so. Tried by hand on 2026-12-18: drops from Finder land on the playlist or deck shown, the Stems failure says what to install, and "Hot cues play only while held" works. Drops had targeted the row about 28 px below the pointer: on a Mac, `wry` measures y from the top of the webview's frame, which runs under the title bar while the page starts below it, so the difference (the webview's height minus `innerHeight`) now comes off. In a window under about 1,450 px wide the deck's button row scrolls sideways, with nothing to show there's more.
 
+- No command asks for confirmation itself, and the ones that write to sticks (`export_usb`, the stick edits) are declared `edit` rather than device write, so outside MCP clients aren't told they're destructive. TuneOx's own assistant does ask first.
+- Exports don't warn when a stick's filesystem (exFAT) won't work on older players.
+- No neural beat detection (A03) and no localization (V06). The checklist showed both as done until 2026-12-31, because their checks matched unrelated code.
+
 ## Decision log
 
+- **2026-12-31** Docs audit: README, CONTRIBUTING, CLAUDE.md, architecture, releasing, feature parity, the specs and the checklist were checked against the code and corrected (the README still said USB export and analysis didn't exist). README and the checklist are now on CLAUDE.md's list of docs to update with each change, and CI runs `scripts/docs_check.py` for what a script can check. `docs/audits/` stays as dated snapshots.
 - **2026-12-31** Device settings: right-click a stick › Device settings changes what rekordbox's Devices › General page does (waveform color, playhead position, divisions, overview, key display) plus the player and mixer settings. Each change is written to the stick as it's made, with no sync step. Only the changed bytes of a settings file are written. The names of settings chosen for a stick are kept in `PIONEER/TuneOx/settings.json`, and exports leave those alone; TuneOx's own player settings still go to every stick otherwise. This also fixes exports resetting `DEVSETTING.DAT` to fixed values once any player setting was saved. Layout: [usb-export.md](../research/usb-export.md).
 - **2026-12-29** Generated cues could sit a bar early: they only go on every second bar, counted from the first downbeat, but some tracks have an odd bar before their phrases start ("Shinjuku": Drop at 22.8 s, the change at 24.7 s). `generate_cues` now counts from the second downbeat when the 8 biggest bar-to-bar changes in the bass clearly fall on the even bars. On 523 collection tracks it changes 44. Of the ones rekordbox's phrases can judge, 5 are fixed, 1 is made worse ("See You Soon") and 7 that need it are missed; Drop/Break cues on a rekordbox phrase start go from 5 of 49 to 28 of 58 on the changed tracks. Cues already in a library stay until they're generated again.
 - **2026-12-29** Bars: a detected grid always called its first beat beat 1, so a track with a pickup (Franky Rizardo's "Shinjuku") had every bar a beat off, and generated cues with them. `number_bars` now takes beat 1 from where the sound changes most (24 biggest changes between one 8 beats and the next, lows and highs), and keeps the first beat unless another has clearly more. On 416 rekordbox grids beat 1 is right on 383 (was 362): 26 fixed, 5 broken; on the 126 of them kept back from choosing the settings (all but the 2 dB floor), 12 and 0. Existing grids change only when a track is analysed again; its cues don't move with it.
@@ -161,5 +166,5 @@ Shipping: [releasing.md](releasing.md) covers updating your installed app from t
 ## Test setup the maintainers use
 
 - rekordbox 7.2.19 on macOS with a ~10k-track library.
-- Hardware: XDJ-AZ (OneLibrary); CDJ-3000s (Device Library) available for testing.
+- Hardware: XDJ-RX3, firmware 1.19 (Device Library), the only player exports have been checked on. The first plan also listed an XDJ-AZ (OneLibrary) and CDJ-3000s; no test on either is recorded.
 - A reference USB export (one playlist, four AIFF tracks) and a real gig stick, kept locally in `.re/fixtures/` (never committed).

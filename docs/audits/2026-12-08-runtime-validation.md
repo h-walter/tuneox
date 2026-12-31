@@ -1,5 +1,7 @@
 # TuneOx audit: runtime validation continuation
 
+> **Historical snapshot, 8 December 2026.** Most of what it lists as missing has been built since. For what works now, see [status.md](../status.md) and the [parity checklist](../parity/README.md).
+
 8 December 2026 (Melbourne). Source baseline:
 `3385561249130e116ff42fb6e8fd92e7416fb9bd`.
 This continues the [parity audit](2026-12-08-rekordbox-parity.md).

@@ -1,5 +1,7 @@
 # Updating and releasing TuneOx
 
+No release has been published yet, so today everyone builds from source ([README](../README.md#install-from-source)).
+
 Two paths: one for us (repo → the app on our own Mac, one command) and one for
 everyone else (a `.dmg` they download and drag into Applications, like rekordbox).
 
@@ -15,7 +17,8 @@ scripts/update-app.sh --no-pull    # build and install the current checkout as i
 It quits TuneOx if it's running, replaces `/Applications/TuneOx.app`, installs the
 `tuneox` CLI with `cargo install`, and prints the commit it built. The first build
 takes several minutes; later ones reuse `target/` and are much faster. It needs
-`bun`, the Rust toolchain and, for rekordbox import, `.keys.env` (see CLAUDE.md).
+`bun`, the Rust toolchain, `cmake` and, for rekordbox import and OneLibrary export, `.keys.env`
+(see [CONTRIBUTING.md](../CONTRIBUTING.md)).
 
 To pull upstream changes into the fork first:
 
@@ -25,7 +28,7 @@ git fetch upstream && git merge --ff-only upstream/main && git push
 
 ## Publish a release (installer for people without GitHub or a terminal)
 
-1. Bump `version` in `apps/desktop/src-tauri/tauri.conf.json` (and `apps/desktop/package.json`) and merge that.
+1. Bump `version` in `apps/desktop/src-tauri/tauri.conf.json` (and `apps/desktop/package.json`, and `[workspace.package]` in the root `Cargo.toml`, which `tuneox --version` prints) and merge that.
 2. Tag the merge commit and push the tag:
 
    ```bash
@@ -56,10 +59,10 @@ secrets and the workflow picks them up automatically:
 
 ### rekordbox keys in released builds
 
-As the README says, official builds include the keys: the workflow reads
+Release builds include the keys: the workflow reads
 `TUNEOX_MASTERDB_KEY` / `TUNEOX_ONELIBRARY_KEY` from repository secrets, like CI.
 The secrets live in whichever repo runs the release, so a fork needs its own copies.
-Without them the release still builds, but import reports that the keys are missing.
+Without them the release still builds, but import reports that the keys are missing and exports leave out OneLibrary.
 
 ## Not built yet
 
