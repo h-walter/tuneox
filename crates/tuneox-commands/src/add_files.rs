@@ -531,6 +531,23 @@ pub(crate) mod tests {
         assert_eq!(tags.title, "A Song");
         assert_eq!(tags.artist.as_deref(), Some("Someone"));
         assert_eq!(tags.year, Some(2016));
+        // Reload Tag reads them too.
+        let mut ctx = Context::new(Library::open_in_memory().unwrap(), None);
+        run(&mut ctx, "add_files", json!({ "paths": [path] }));
+        let edit = tuneox_library::TrackEdit {
+            title: Some("Wrong".into()),
+            artist: Some(None),
+            year: Some(None),
+            ..Default::default()
+        };
+        ctx.library.update_tracks(&[1], &edit).unwrap();
+        run(&mut ctx, "reload_tags", json!({ "ids": [1] }));
+        let info = ctx.library.track(1).unwrap().unwrap().info;
+        assert_eq!(info.title, "A Song");
+        assert_eq!(
+            (info.artist.as_deref(), info.year),
+            (Some("Someone"), Some(2016))
+        );
         assert!((tags.duration_secs.unwrap() - 1.0).abs() < 0.01);
     }
 

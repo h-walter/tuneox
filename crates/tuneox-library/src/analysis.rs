@@ -300,8 +300,11 @@ impl Library {
             )?;
             if added > 0 {
                 tx.execute(
-                    "UPDATE track SET bpm = ?2, updated_at = ?3 WHERE id = ?1 AND NOT meta_edited",
-                    params![track, bpm, now],
+                    // Redone, the BPM goes with the new grid, even on a track
+                    // whose tags were edited.
+                    "UPDATE track SET bpm = ?2, updated_at = ?3
+                     WHERE id = ?1 AND (NOT meta_edited OR ?4)",
+                    params![track, bpm, now, redo],
                 )?;
             }
         }

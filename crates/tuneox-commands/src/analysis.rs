@@ -954,6 +954,64 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_step_between_quiet_parts_is_no_drop() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("track.wav");
+        // 120 BPM, 32 bars: a quiet kick from bar 9, the full one in bars
+        // 17–28.
+        write_signal(&path, 64.0, |t, i| {
+            let since = t % 0.5;
+            let noise = ((i.wrapping_mul(1_103_515_245).wrapping_add(12_345) >> 16) as f64
+                / 32_768.0)
+                - 1.0;
+            let kick = match (t / 2.0) as u32 + 1 {
+                17..=28 => 0.8,
+                9..=16 => 0.15,
+                _ => 0.0,
+            };
+            0.3 * noise * (-since * 60.0).exp()
+                + kick * (-since * 25.0).exp() * (2.0 * std::f64::consts::PI * 55.0 * since).sin()
+        });
+        let mut ctx = Context::new(Library::open_in_memory().unwrap(), None);
+        run(&mut ctx, "add_files", json!({ "paths": [path] }));
+        run(&mut ctx, "analyze_tracks", json!({}));
+        let reset = json!({ "track_id": 1, "reset": true });
+        run(&mut ctx, "set_phrases", reset);
+        ctx.library.set_vocals(1, Some("[]")).unwrap();
+        let out = run(&mut ctx, "generate_cues", json!({ "track_id": 1 }));
+        let drops: Vec<f64> = out["suggestions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| s["label"] == "Drop")
+            .map(|s| (s["start_us"].as_f64().unwrap() / 1e6).round())
+            .collect();
+        assert_eq!(drops, [32.0], "{out}");
+    }
+
+    #[test]
+    fn redoing_updates_the_bpm_of_a_track_with_edited_tags() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("track.wav");
+        write_signal(&path, 20.0, groove(124.0));
+        let mut ctx = Context::new(Library::open_in_memory().unwrap(), None);
+        run(&mut ctx, "add_files", json!({ "paths": [path] }));
+        run(&mut ctx, "analyze_tracks", json!({}));
+        let bpm = |ctx: &Context| ctx.library.track(1).unwrap().unwrap().info.bpm.unwrap();
+        let before = bpm(&ctx);
+        let edit = tuneox_library::TrackEdit {
+            genre: Some(Some("House".into())),
+            ..Default::default()
+        };
+        ctx.library.update_tracks(&[1], &edit).unwrap();
+        write_signal(&path, 20.0, groove(137.0));
+        run(&mut ctx, "analyze_tracks", json!({ "ids": [1] }));
+        let grid = ctx.library.beat_grid(1).unwrap().unwrap();
+        assert_eq!(Some(bpm(&ctx)), grid.constant_bpm());
+        assert_ne!(bpm(&ctx), before);
+    }
+
+    #[test]
     fn computes_track_embeddings() {
         let dir = tempfile::tempdir().unwrap();
         let paths = ["a.wav", "b.wav", "pad.wav"].map(|n| dir.path().join(n));
