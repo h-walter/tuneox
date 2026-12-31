@@ -202,6 +202,20 @@ pub(crate) fn detect(envelope: &Envelope, duration_secs: f64) -> Option<Tempo> {
         bpm += 0.5;
     }
 
+    // A dotted riff's pulse is 2/3 of the beat, and can outscore it. Eight of
+    // its pulses are three bars, eight beats are two: riffs repeat after two.
+    // On 516 tracks with rekordbox's BPM the one real case scores 1.9 times
+    // the pulse here, and no other track over 0.6.
+    let two_bars = |bpm: f64| {
+        (-4..=4)
+            .map(|i| ac(8.0 * lag(bpm * (1.0 + i as f64 / 1000.0))))
+            .fold(0.0, f64::max)
+    };
+    let dotted = best * 1.5;
+    if dotted < MIN_BPM * 2.0 && two_bars(dotted) > 1.25 * two_bars(best) {
+        best = dotted;
+    }
+
     // Fine: the comb's sharpness (best phase bin) over ±1.5 %, 0.005 BPM steps.
     let (mut fine, mut fine_score) = (best, f64::MIN);
     let mut bpm = best * 0.985;
@@ -610,6 +624,28 @@ mod tests {
                 let since = (i as f64 / rate) % stab;
                 let v = 1.2 * (-since * 40.0).exp() * (std::f64::consts::TAU * 220.0 * since).sin();
                 (l + v as f32, r + v as f32)
+            });
+        let tempo = analyze(samples, rate).tempo.unwrap();
+        assert!((tempo.bpm - bpm).abs() < 0.05, "{}", tempo.bpm);
+    }
+
+    #[test]
+    fn a_riff_over_two_bars_doesnt_take_the_tempo() {
+        // A stab every three sixteenths that starts over every two bars, over
+        // a 150 BPM kick: every other stab is a pulse at 2/3 of it (100 BPM).
+        let (bpm, rate) = (150.0, 44_100.0);
+        let beat = 60.0 / bpm;
+        let samples = groove_with(bpm, 0.0, 60.0, 0.0)
+            .into_iter()
+            .enumerate()
+            .map(|(i, (l, r))| {
+                let since = (i as f64 / rate) % (8.0 * beat) % (0.75 * beat);
+                let stab = [220.0, 440.0, 900.0, 1800.0, 3500.0]
+                    .iter()
+                    .map(|f| 0.2 * (std::f64::consts::TAU * f * since).sin())
+                    .sum::<f64>();
+                let v = (stab * (-since * 40.0).exp()) as f32;
+                (l + v, r + v)
             });
         let tempo = analyze(samples, rate).tempo.unwrap();
         assert!((tempo.bpm - bpm).abs() < 0.05, "{}", tempo.bpm);
