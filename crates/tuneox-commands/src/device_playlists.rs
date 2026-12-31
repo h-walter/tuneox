@@ -499,7 +499,7 @@ impl Command for AddToDevicePlaylist {
     type Output = AddToDevicePlaylistOutput;
 
     fn run(ctx: &mut Context, i: Self::Input) -> Result<Self::Output> {
-        crate::analysis::finish_first(ctx, &i.track_ids)?;
+        crate::analysis::finish_first(ctx, &i.track_ids.iter().copied().collect(), || false)?;
         // Tracks the stick has already: (library ID, path on the stick).
         let mut present = Vec::new();
         let mut out = edit(&i.path, |root, lib| {
@@ -929,6 +929,9 @@ mod tests {
         };
         ExportUsb::run(&mut ctx, export).unwrap();
         let read = || crate::devices::read_stick(&stick).unwrap();
+        // A full export waits for the analysis too.
+        assert!(read().tracks[0].bpm.is_some());
+        assert!(read().tracks[0].analysis_path.is_some());
         let all = read().playlists[0].id;
 
         let id = add(&mut ctx, "dropped.wav", 128.0);
@@ -985,6 +988,31 @@ mod tests {
             let t = one.tracks.iter().find(|t| t.title == "dropped").unwrap();
             assert_eq!(t.bpm, there.bpm);
         }
+    }
+
+    /// Without the app (the CLI), the export analyses by itself: not as part
+    /// of the export's own edit, or undo would take the analysis away.
+    #[test]
+    fn analysing_for_a_stick_isnt_undone_with_it() {
+        use crate::analysis::tests::{groove, write_signal};
+        use serde_json::json;
+        let tmp = tempfile::tempdir().unwrap();
+        let (stick, file) = (tmp.path().join("STICK"), tmp.path().join("a.wav"));
+        std::fs::create_dir_all(&stick).unwrap();
+        write_signal(&file, 20.0, groove(124.0));
+        let db = tmp.path().join("library.db");
+        let library = tuneox_library::Library::open(&db).unwrap();
+        let mut ctx = Context::new(library, Some(db));
+        ctx.music_folder = Some(tmp.path().join("Music"));
+        crate::run_json(&mut ctx, "add_files", json!({ "paths": [file] })).unwrap();
+        let export = json!({ "path": stick, "all_tracks": true });
+        crate::run_json(&mut ctx, "export_usb", export).unwrap();
+        assert!(ctx.library.tracks(0, 1).unwrap()[0].info.bpm.is_some());
+        let edits = ctx.library.edits(10).unwrap();
+        assert_eq!(
+            edits.iter().map(|e| &*e.command).collect::<Vec<_>>(),
+            ["add_files"]
+        );
     }
 
     #[test]

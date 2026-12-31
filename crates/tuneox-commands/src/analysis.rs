@@ -2,7 +2,7 @@
 //! never analysed. The desktop app runs it on background threads
 //! ([`Analyzer`]); without one, `analyze_tracks` analyses before returning.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex};
 
@@ -297,8 +297,12 @@ pub(crate) fn queue_own_waveforms(ctx: &Context, id: TrackId) {
 
 /// Analyses those of `ids` that have no analysis yet and waits for them: a
 /// track copied to a stick just after it was added would go there without a
-/// waveform, beat grid, BPM or key.
-pub(crate) fn finish_first(ctx: &mut Context, ids: &[TrackId]) -> Result<()> {
+/// waveform, beat grid, BPM or key. Stops waiting once `stop` says so.
+pub(crate) fn finish_first(
+    ctx: &mut Context,
+    ids: &HashSet<TrackId>,
+    stop: impl Fn() -> bool,
+) -> Result<()> {
     let mut wanted = ctx.library.tracks_to_analyze()?;
     wanted.retain(|id| ids.contains(id));
     let total = wanted.len() as u64;
@@ -310,9 +314,15 @@ pub(crate) fn finish_first(ctx: &mut Context, ids: &[TrackId]) -> Result<()> {
         parts: parts_setting(ctx),
     };
     let Some(analyzer) = ctx.analyzer.clone() else {
+        // On its own connection, as the analyzer's are, so undoing the edit
+        // this is part of leaves the analysis.
+        let own = ctx.library_path.as_deref().map(Library::open).transpose()?;
         for (i, id) in wanted.into_iter().enumerate() {
+            if stop() {
+                break;
+            }
             ctx.progress("analyzing", i as u64, total);
-            analyze_one(&ctx.library, id, job);
+            analyze_one(own.as_ref().unwrap_or(&ctx.library), id, job);
         }
         return Ok(());
     };
@@ -337,7 +347,7 @@ pub(crate) fn finish_first(ctx: &mut Context, ids: &[TrackId]) -> Result<()> {
                 |id: &&TrackId| s.running.contains(id) || s.queue.iter().any(|q| q.0 == **id);
             wanted.iter().filter(busy).count() as u64
         };
-        if left == 0 {
+        if left == 0 || stop() {
             return Ok(());
         }
         ctx.progress("analyzing", total - left, total);

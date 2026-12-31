@@ -528,6 +528,9 @@ fn export(ctx: &mut Context, input: ExportUsbInput) -> Result<ExportUsbOutput> {
                 free as f64 / 1e9
             )));
         }
+        // Just added tracks would go without a waveform, BPM and key.
+        let going = playlist_tracks.values().flatten().copied().collect();
+        crate::analysis::finish_first(ctx, &going, || cancelled(&root))?;
         let mut stick_ids: HashMap<TrackId, u32> = HashMap::new();
         let mut tracks = Vec::new();
         let mut used_paths = HashSet::new();
@@ -1539,6 +1542,7 @@ pub(crate) mod tests {
             crate::run_json(ctx, name, input).unwrap_or_else(|e| panic!("{name}: {e}"))
         };
         let ids = run(&mut ctx, "add_files", json!({ "paths": paths }))["added"].clone();
+        run(&mut ctx, "analyze_tracks", json!({}));
         run(
             &mut ctx,
             "set_artwork",
