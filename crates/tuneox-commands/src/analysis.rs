@@ -2,7 +2,7 @@
 //! never analysed. The desktop app runs it on background threads
 //! ([`Analyzer`]); without one, `analyze_tracks` analyses before returning.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex};
 
@@ -297,8 +297,12 @@ pub(crate) fn queue_own_waveforms(ctx: &Context, id: TrackId) {
 
 /// Analyses those of `ids` that have no analysis yet and waits for them: a
 /// track copied to a stick just after it was added would go there without a
-/// waveform, beat grid, BPM or key.
-pub(crate) fn finish_first(ctx: &mut Context, ids: &[TrackId]) -> Result<()> {
+/// waveform, beat grid, BPM or key. Stops waiting once `stop` says so.
+pub(crate) fn finish_first(
+    ctx: &mut Context,
+    ids: &HashSet<TrackId>,
+    stop: impl Fn() -> bool,
+) -> Result<()> {
     let mut wanted = ctx.library.tracks_to_analyze()?;
     wanted.retain(|id| ids.contains(id));
     let total = wanted.len() as u64;
@@ -310,9 +314,15 @@ pub(crate) fn finish_first(ctx: &mut Context, ids: &[TrackId]) -> Result<()> {
         parts: parts_setting(ctx),
     };
     let Some(analyzer) = ctx.analyzer.clone() else {
+        // On its own connection, as the analyzer's are, so undoing the edit
+        // this is part of leaves the analysis.
+        let own = ctx.library_path.as_deref().map(Library::open).transpose()?;
         for (i, id) in wanted.into_iter().enumerate() {
+            if stop() {
+                break;
+            }
             ctx.progress("analyzing", i as u64, total);
-            analyze_one(&ctx.library, id, job);
+            analyze_one(own.as_ref().unwrap_or(&ctx.library), id, job);
         }
         return Ok(());
     };
@@ -337,7 +347,7 @@ pub(crate) fn finish_first(ctx: &mut Context, ids: &[TrackId]) -> Result<()> {
                 |id: &&TrackId| s.running.contains(id) || s.queue.iter().any(|q| q.0 == **id);
             wanted.iter().filter(busy).count() as u64
         };
-        if left == 0 {
+        if left == 0 || stop() {
             return Ok(());
         }
         ctx.progress("analyzing", total - left, total);
@@ -941,6 +951,64 @@ pub(crate) mod tests {
             [("Intro".to_string(), 0.0), ("Drop".to_string(), 8.0)],
             "{out}"
         );
+    }
+
+    #[test]
+    fn a_step_between_quiet_parts_is_no_drop() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("track.wav");
+        // 120 BPM, 32 bars: a quiet kick from bar 9, the full one in bars
+        // 17–28.
+        write_signal(&path, 64.0, |t, i| {
+            let since = t % 0.5;
+            let noise = ((i.wrapping_mul(1_103_515_245).wrapping_add(12_345) >> 16) as f64
+                / 32_768.0)
+                - 1.0;
+            let kick = match (t / 2.0) as u32 + 1 {
+                17..=28 => 0.8,
+                9..=16 => 0.15,
+                _ => 0.0,
+            };
+            0.3 * noise * (-since * 60.0).exp()
+                + kick * (-since * 25.0).exp() * (2.0 * std::f64::consts::PI * 55.0 * since).sin()
+        });
+        let mut ctx = Context::new(Library::open_in_memory().unwrap(), None);
+        run(&mut ctx, "add_files", json!({ "paths": [path] }));
+        run(&mut ctx, "analyze_tracks", json!({}));
+        let reset = json!({ "track_id": 1, "reset": true });
+        run(&mut ctx, "set_phrases", reset);
+        ctx.library.set_vocals(1, Some("[]")).unwrap();
+        let out = run(&mut ctx, "generate_cues", json!({ "track_id": 1 }));
+        let drops: Vec<f64> = out["suggestions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| s["label"] == "Drop")
+            .map(|s| (s["start_us"].as_f64().unwrap() / 1e6).round())
+            .collect();
+        assert_eq!(drops, [32.0], "{out}");
+    }
+
+    #[test]
+    fn redoing_updates_the_bpm_of_a_track_with_edited_tags() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("track.wav");
+        write_signal(&path, 20.0, groove(124.0));
+        let mut ctx = Context::new(Library::open_in_memory().unwrap(), None);
+        run(&mut ctx, "add_files", json!({ "paths": [path] }));
+        run(&mut ctx, "analyze_tracks", json!({}));
+        let bpm = |ctx: &Context| ctx.library.track(1).unwrap().unwrap().info.bpm.unwrap();
+        let before = bpm(&ctx);
+        let edit = tuneox_library::TrackEdit {
+            genre: Some(Some("House".into())),
+            ..Default::default()
+        };
+        ctx.library.update_tracks(&[1], &edit).unwrap();
+        write_signal(&path, 20.0, groove(137.0));
+        run(&mut ctx, "analyze_tracks", json!({ "ids": [1] }));
+        let grid = ctx.library.beat_grid(1).unwrap().unwrap();
+        assert_eq!(Some(bpm(&ctx)), grid.constant_bpm());
+        assert_ne!(bpm(&ctx), before);
     }
 
     #[test]

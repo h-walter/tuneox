@@ -306,6 +306,14 @@ pub fn read(path: &Path, fields: &[Field]) -> Result<Values> {
             }
         }
     }
+    // A WAV's primary tag is ID3v2; many have only RIFF INFO.
+    if let Some(tag) = file.tag(TagType::RiffInfo) {
+        for (field, value) in get(tag, TagType::RiffInfo, fields) {
+            if values.get(&field).is_none_or(|v| v.is_none()) {
+                values.insert(field, value);
+            }
+        }
+    }
     Ok(values)
 }
 
