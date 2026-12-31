@@ -7,7 +7,9 @@
 //! and two zero bytes. The CRC covers the body, except in DJMMYSETTING
 //! where it covers everything before it. Layout from pyrekordbox's notes,
 //! enum values checked against Deep Symmetry's settings packet; checked
-//! byte for byte against files rekordbox 7 wrote.
+//! byte for byte against files rekordbox 7 wrote. DEVSETTING (the display
+//! settings on rekordbox's Devices > General page) is in
+//! `research/usb-export.md`.
 
 use std::collections::BTreeMap;
 
@@ -35,7 +37,7 @@ impl File {
         match self {
             File::My | File::My2 => ("PIONEER", "0.001"),
             File::Djm => ("PioneerDJ", "1.000"),
-            File::Dev => ("PIONEER DJ", "6.8.4"),
+            File::Dev => ("PIONEER DJ", "7.3.0"),
         }
     }
 
@@ -59,8 +61,8 @@ impl File {
                 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
             ],
             File::Dev => &[
-                0x78, 0x56, 0x34, 0x12, 0x01, 0x00, 0x00, 0x00, 0x01, 0x01, 0x04, 0x01, 0x02, 0x01,
-                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                0x78, 0x56, 0x34, 0x12, 0x01, 0x00, 0x00, 0x00, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
+                0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
                 0x00, 0x00, 0x00, 0x00,
             ],
         }
@@ -69,6 +71,7 @@ impl File {
 
 /// One setting: a byte of a file's body whose values are `0x80 + n` for the
 /// n-th option (`first` instead of 0x80 where the options start higher).
+/// An empty option is a value rekordbox doesn't use.
 #[derive(Debug, Clone, Copy)]
 pub struct Field {
     pub name: &'static str,
@@ -105,10 +108,27 @@ const fn from_one(
     }
 }
 
-use File::{Djm, My, My2};
+/// DEVSETTING counts from 1; rekordbox reads 0 (never set) as the first option.
+const fn dev(name: &'static str, byte: usize, options: &'static [&'static str]) -> Field {
+    Field {
+        name,
+        file: File::Dev,
+        at: byte - 1,
+        first: 1,
+        options,
+    }
+}
+
+use File::{Dev, Djm, My, My2};
 
 /// Every setting TuneOx knows, by body byte (from 1, as documented).
 pub const FIELDS: &[Field] = &[
+    dev("waveform_color", 11, &["blue", "", "rgb", "3band"]),
+    dev("waveform_position", 14, &["center", "left"]),
+    // MYSETTING2 has a `waveform_divisions` of its own.
+    dev("device_waveform_divisions", 15, &["time_scale", "phrase"]),
+    dev("overview_waveform", 10, &["half", "full"]),
+    dev("key_display", 13, &["classic", "alphanumeric"]),
     f("on_air_display", My, 9, OFF_ON),
     from_one("lcd_brightness", My, 10, &["1", "2", "3", "4", "5"]),
     f("quantize", My, 11, OFF_ON),
@@ -232,10 +252,17 @@ pub const FIELDS: &[Field] = &[
 ];
 
 impl Field {
+    pub fn choices(&self) -> impl Iterator<Item = &'static str> {
+        self.options.iter().copied().filter(|o| !o.is_empty())
+    }
+
     /// This setting's value in a body, or `None` for a byte outside its options.
     pub fn get(&self, body: &[u8]) -> Option<&'static str> {
         let n = body.get(self.at)?.checked_sub(self.first)?;
-        self.options.get(n as usize).copied()
+        self.options
+            .get(n as usize)
+            .copied()
+            .filter(|o| !o.is_empty())
     }
 }
 
@@ -252,13 +279,16 @@ pub fn defaults() -> BTreeMap<String, String> {
         .collect()
 }
 
-/// The four files, with `values` (by name; the rest stay at their defaults).
-/// Fails on an unknown name or value.
-pub fn files(values: &BTreeMap<String, String>) -> Result<Vec<(&'static str, Vec<u8>)>, String> {
-    let mut bodies: Vec<Vec<u8>> = File::ALL
-        .iter()
-        .map(|f| f.default_body().to_vec())
-        .collect();
+/// The settings files to write for `values` (by name). Everything else stays
+/// as it is in the files there now (`current`), or at rekordbox's defaults
+/// for a file that's missing or damaged. DEVSETTING is only in the result
+/// when one of its settings is in `values`: rekordbox doesn't put one on a
+/// fresh stick either. Fails on an unknown name or value.
+pub fn files(
+    values: &BTreeMap<String, String>,
+    current: impl Fn(File) -> Option<Vec<u8>>,
+) -> Result<Vec<(&'static str, Vec<u8>)>, String> {
+    let mut set = Vec::new();
     for (name, value) in values {
         let field = FIELDS
             .iter()
@@ -267,21 +297,38 @@ pub fn files(values: &BTreeMap<String, String>) -> Result<Vec<(&'static str, Vec
         let n = field
             .options
             .iter()
-            .position(|o| o == value)
-            .ok_or_else(|| format!("{name} can be {}, not {value}", field.options.join(", ")))?;
-        let i = File::ALL.iter().position(|f| *f == field.file).unwrap();
-        bodies[i][field.at] = field.first + n as u8;
+            .position(|o| o == value && !o.is_empty())
+            .ok_or_else(|| {
+                let options: Vec<_> = field.choices().collect();
+                format!("{name} can be {}, not {value}", options.join(", "))
+            })?;
+        set.push((field, field.first + n as u8));
     }
     Ok(File::ALL
-        .iter()
-        .zip(bodies)
-        .map(|(f, b)| (f.name(), write(*f, &b)))
+        .into_iter()
+        .filter(|f| *f != Dev || set.iter().any(|(field, _)| field.file == Dev))
+        .map(|f| {
+            let mut data = current(f)
+                .filter(|d| {
+                    body(d).is_some_and(|b| b.len() == f.default_body().len())
+                        && d.len() == BODY + f.default_body().len() + 4
+                })
+                .unwrap_or_else(|| write(f, f.default_body()));
+            for (field, byte) in set.iter().filter(|(field, _)| field.file == f) {
+                data[BODY + field.at] = *byte;
+            }
+            seal(f, &mut data);
+            (f.name(), data)
+        })
         .collect())
 }
 
+/// Where the body starts.
+const BODY: usize = 104;
+
 /// One file from its body.
-pub fn write(file: File, body: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(108 + body.len());
+fn write(file: File, body: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(BODY + body.len() + 4);
     out.extend(0x60u32.to_le_bytes());
     let (brand, version) = file.brand_version();
     for s in [brand, "rekordbox", version] {
@@ -291,16 +338,23 @@ pub fn write(file: File, body: &[u8]) -> Vec<u8> {
     }
     out.extend((body.len() as u32).to_le_bytes());
     out.extend(body);
-    let crc = crc16_xmodem(if file == File::Djm { &out } else { body });
-    out.extend(crc.to_le_bytes());
-    out.extend([0, 0]);
+    out.extend([0; 4]);
+    seal(file, &mut out);
     out
+}
+
+/// Sets a whole file's checksum; players and rekordbox ignore a wrong one's file.
+fn seal(file: File, data: &mut [u8]) {
+    let end = data.len() - 4;
+    let from = if file == Djm { 0 } else { BODY };
+    let crc = crc16_xmodem(&data[from..end]);
+    data[end..end + 2].copy_from_slice(&crc.to_le_bytes());
 }
 
 /// A file's body, if it has the length its header gives.
 pub fn body(data: &[u8]) -> Option<&[u8]> {
     let len = u32::from_le_bytes(data.get(100..104)?.try_into().ok()?) as usize;
-    data.get(104..104 + len)
+    data.get(BODY..BODY.checked_add(len)?)
 }
 
 fn crc16_xmodem(bytes: &[u8]) -> u16 {
@@ -325,23 +379,28 @@ mod tests {
     #[test]
     fn defaults_come_out_as_rekordbox_writes_them() {
         // The checksums rekordbox 7 wrote for its defaults.
-        let crcs = [0x7a48u16, 0xbb40, 0x07b0, 0x445a];
-        let sizes = [148, 148, 160, 140];
-        for (((_, data), crc), size) in files(&BTreeMap::new()).unwrap().iter().zip(crcs).zip(sizes)
-        {
+        let crcs = [0x7a48u16, 0xbb40, 0x07b0];
+        let sizes = [148, 148, 160];
+        let out = files(&BTreeMap::new(), |_| None).unwrap();
+        assert_eq!(
+            out.len(),
+            3,
+            "no DEVSETTING unless one of its settings is set"
+        );
+        for (((_, data), crc), size) in out.iter().zip(crcs).zip(sizes) {
             assert_eq!(data.len(), size);
             assert_eq!(data[size - 4..], [crc as u8, (crc >> 8) as u8, 0, 0]);
         }
     }
 
     /// Set TUNEOX_SETTINGS_DIR to a stick's PIONEER folder holding the
-    /// four files rekordbox wrote with its defaults.
+    /// MYSETTING files rekordbox wrote with its defaults.
     #[test]
     fn defaults_match_rekordbox_byte_for_byte() {
         let Ok(dir) = std::env::var("TUNEOX_SETTINGS_DIR") else {
             return;
         };
-        for (name, data) in files(&BTreeMap::new()).unwrap() {
+        for (name, data) in files(&BTreeMap::new(), |_| None).unwrap() {
             let theirs = std::fs::read(std::path::Path::new(&dir).join(name)).unwrap();
             assert_eq!(data, theirs, "{name}");
         }
@@ -354,7 +413,7 @@ mod tests {
         assert_eq!(set["tempo_range"], "10%");
         set.insert("quantize".into(), "off".into());
         set.insert("channel_fader_curve".into(), "steep_bottom".into());
-        let out = files(&set).unwrap();
+        let out = files(&set, |_| None).unwrap();
         let my = body(&out[0].1).unwrap();
         assert_eq!(my[10], 0x80);
         assert_eq!(
@@ -367,6 +426,41 @@ mod tests {
         );
         assert_eq!(body(&out[2].1).unwrap()[12], 0x82);
         let bad = BTreeMap::from([("quantize".to_string(), "maybe".to_string())]);
-        assert!(files(&bad).unwrap_err().contains("off, on"));
+        assert!(files(&bad, |_| None).unwrap_err().contains("off, on"));
+        let bad = BTreeMap::from([("waveform_color".to_string(), String::new())]);
+        assert!(
+            files(&bad, |_| None)
+                .unwrap_err()
+                .contains("blue, rgb, 3band")
+        );
+    }
+
+    /// rekordbox 7.3 wrote body 01 02 03 01 01 01 and CRC 0xa4bb for full,
+    /// RGB, classic, center (its Devices > General page showed those).
+    #[test]
+    fn display_settings_come_out_as_rekordbox_writes_them() {
+        let mut theirs = write(Dev, Dev.default_body());
+        theirs[BODY + 8..BODY + 17].copy_from_slice(&[1, 2, 3, 1, 1, 1, 0, 0, 0]);
+        seal(Dev, &mut theirs);
+        assert_eq!(theirs[136..], [0xbb, 0xa4, 0, 0]);
+        let value = |data: &[u8], name: &str| {
+            let f = FIELDS.iter().find(|f| f.name == name).unwrap();
+            f.get(body(data).unwrap())
+        };
+        assert_eq!(value(&theirs, "waveform_color"), Some("rgb"));
+        assert_eq!(value(&theirs, "overview_waveform"), Some("full"));
+        assert_eq!(value(&theirs, "key_display"), Some("classic"));
+        assert_eq!(value(&theirs, "waveform_position"), Some("center"));
+        assert_eq!(value(&theirs, "device_waveform_divisions"), None);
+
+        // One change leaves every other byte of the stick's file alone.
+        let set = BTreeMap::from([("key_display".to_string(), "alphanumeric".to_string())]);
+        let out = files(&set, |f| (f == Dev).then(|| theirs.clone())).unwrap();
+        let (name, ours) = &out[3];
+        assert_eq!(*name, "DEVSETTING.DAT");
+        let mut expected = theirs.clone();
+        expected[BODY + 12] = 2;
+        seal(Dev, &mut expected);
+        assert_eq!(*ours, expected);
     }
 }

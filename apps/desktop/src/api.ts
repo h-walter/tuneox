@@ -507,8 +507,11 @@ export const api = {
   relocateTracks: (input: { moves?: { track_id: number; path: string }[]; from?: string; to?: string }) =>
     run<Relocated>("relocate_tracks", input),
   autoRelocate: (folders: string[]) => run<Relocated>("auto_relocate", { folders }),
-  playerSettings: () => run<{ settings: PlayerSetting[] }>("get_player_settings", {}).then((r) => r.settings),
-  setPlayerSettings: (settings: Record<string, string>) => run("set_player_settings", { settings }),
+  /** TuneOx's own, or with `path` the ones on that stick. */
+  playerSettings: (path?: string) =>
+    run<{ settings: PlayerSetting[] }>("get_player_settings", { path }).then((r) => r.settings),
+  setPlayerSettings: (settings: Record<string, string>, path?: string) =>
+    run<{ settings: PlayerSetting[] }>("set_player_settings", { settings, path }).then((r) => r.settings),
   /** `allTracks`: the whole collection goes too, as an "All tracks" playlist. */
   exportUsb: (
     path: string,
@@ -632,10 +635,10 @@ export interface AudioDevices {
   output: OutputInfo | null;
 }
 
-/** A player or mixer setting (`get_player_settings`). */
+/** A display, player or mixer setting (`get_player_settings`). */
 export interface PlayerSetting {
   name: string;
-  group: "player" | "mixer";
+  group: "display" | "player" | "mixer";
   value: string;
   options: string[];
 }

@@ -115,10 +115,33 @@ Compared with `master.db`, the schema is cleaner. Column names are camelCase, th
 - `cue`: positions in microseconds (`inUsec`, `outUsec`), plus `in150FramePerSec` (CDJ frames), MPEG frame and byte-offset seek fields (`inMpegFrameNumber`, `inMpegAbs`, `inDecodingStartFramePosition`, `inFileOffsetInBlock`, `inNumberOfSampleInBlock`), and `beatLoopNumerator` / `beatLoopDenominator`.
 - `property`: `deviceName`, `dbVersion`, `numberOfContents`, `createdDate`, `backGroundColorType`, `myTagMasterDBID`
 
+## Device settings (`PIONEER/DEVSETTING.DAT`)
+
+What rekordbox's Devices > (stick) > General page sets. 140 bytes: the header the other settings files have (brand `PIONEER DJ`, software `rekordbox`, version of the rekordbox that wrote it), a 32-byte body, CRC-16/XMODEM of the body, two zero bytes. Offsets in the body, from 0:
+
+| Offset | Setting | Values |
+| --- | --- | --- |
+| 0-7 | constant | `78 56 34 12 01 00 00 00` |
+| 8 | constant | 1 |
+| 9 | Type of the overview waveform | 1 half, 2 full |
+| 10 | Waveform color | 1 blue, 3 RGB, 4 3Band (2 is refused) |
+| 11 | not known | up to 2 |
+| 12 | Key display format | 1 classic, 2 alphanumeric |
+| 13 | Waveform current position | 1 center, 2 left |
+| 14 | Waveform divisions | 1 time scale, 2 phrase |
+| 15 | Image on jog display | 1 artwork, 2 custom image |
+| 16 | User name on screen | up to 2; not on that page |
+
+- rekordbox 7.3's defaults are 1 in bytes 8 to 16. It reads 0 (older files stop at byte 13) as 1, and ignores a file with a wrong CRC or a value out of range.
+- Each click rewrites the file at once. It writes nothing else for these settings: MYSETTING2's own waveform divisions byte stays as it is.
+- With 3Band chosen the page shows Half and locks the overview choice, but leaves byte 9 alone.
+- Evidence: the setters, getters and range checks of `cdjDeviceSetting::DeviceSettingData` (7.3 arm64, `0x100c5b2a0`-`0x100c5ba44`), the page's handlers in `djplay::DeviceSettingsEditBase` (`0x101427710`-`0x1014288c4`), and WALTER's file before and after a change on 2026-12-31, next to what the page showed.
+- **Device name and background color** are in the databases, once for each library: OneLibrary's `property.deviceName` and `backGroundColorType`; in `export.pdb`, the name is the last string of table 19's row (HUGOTECH: `GYATT` in both). The color's byte there isn't confirmed. HUGOTECH has 1 at offset 9 of the row with a OneLibrary color of 0, which may be the color or another flag. A stick with a color set in rekordbox would settle it.
+
 ## Open questions
 
 - Does the XDJ-AZ accept a Device Library-only stick, a OneLibrary-only stick, or need both?
 - The one OneLibrary playlist whose name isn't found in `export.pdb`: probably a non-ASCII name stored as UTF-16. Check once we have a PDB parser.
 - Cues: rekordbox 7.2.19 leaves the OneLibrary `cue` table empty and puts every cue in the ANLZ files (see the reference export above). Still to confirm on the XDJ-AZ that cues from a TuneOx export show up.
 - What `content.analysedBits = 41` encodes (likely a bitmask of which analyses are present).
-- What the files outside `rekordbox/` are (`DEVSETTING.DAT`, `MYSETTING*.DAT`, `DJMMYSETTING.DAT`, `djprofile.nxs`, `RBFLTR.DAT`) and which ones a fresh export must create.
+- What `djprofile.nxs` and `RBFLTR.DAT` are, and which files outside `rekordbox/` a fresh export must create.
