@@ -266,7 +266,7 @@ rekordbox = "File > Import > Track/Folder; drag from Finder"
 priority = "P1"
 commands = ["add_files", "add_folder", "consolidate_tracks", "replace_track_file"]
 ui = ["add_files", "consolidate_tracks", "replace_track_file"]
-tests = ["a_track_gets_a_better_file_and_keeps_its_cues_tags_and_playlists", "xml_import_copies_files_into_the_tuneox_folder"]
+tests = ["a_wav_s_info_tags_are_read", "a_track_gets_a_better_file_and_keeps_its_cues_tags_and_playlists", "xml_import_copies_files_into_the_tuneox_folder"]
 notes = "Replace file… (track menu, one track) swaps in a better copy of the audio and keeps tags, cues, grid and playlists; the quality check runs again. Every way into the collection now copies the file into ~/Music/TuneOx/Collection: rekordbox, rekordbox XML and Apple Music imports copy too (originals left in place), so moving or deleting the source folders loses nothing."
 
 [[item]]
@@ -1453,7 +1453,7 @@ rekordbox = "Devices pane: playlists edited directly on a connected device"
 priority = "P2"
 commands = ["create_device_playlist", "rename_device_playlist", "move_device_playlist", "delete_device_playlist", "add_to_device_playlist", "remove_from_device_playlist", "delete_device_tracks", "clear_device"]
 ui = ["create_device_playlist", "rename_device_playlist", "delete_device_playlist", "add_to_device_playlist", "remove_from_device_playlist", "delete_device_tracks", "clear_device"]
-tests = ["edits_playlists_on_an_exported_stick", "deletes_tracks_and_clears_a_stick", "a_playlist_edit_leaves_every_other_table_alone", "added_tracks_reuse_names_and_keep_existing_rows", "growing_a_table_past_its_pages_appends_new_ones"]
+tests = ["edits_playlists_on_an_exported_stick", "new_tracks_reach_a_stick_analysed", "deletes_tracks_and_clears_a_stick", "a_playlist_edit_leaves_every_other_table_alone", "added_tracks_reuse_names_and_keep_existing_rows", "growing_a_table_past_its_pages_appends_new_ones"]
 manual = ["Edit a playlist on a stick in TuneOx; the XDJ-RX3 shows the change", "Delete tracks from a stick and clear one; the XDJ-RX3 reads what's left"]
 notes = "Works on TuneOx- and rekordbox-written sticks: export.pdb is patched in place (pdb_patch), rewriting only the playlist tables and, when tracks are added, the track/name tables; history, artwork and unknown tables keep their bytes. Each edit is carried over to OneLibrary (exportLibrary.db) too when it's on the stick. A full export_usb still rewrites the stick from the library, dropping playlists made only on the stick. Deleting tracks (2026-12-14) drops their track rows and playlist entries, their OneLibrary content, cue and My Tag rows, and their audio (/Contents) and ANLZ files where no other track uses them; it clears the stick's undo steps, as audio can't come back. Every stick shows a built-in All tracks entry that can't be deleted. Tested on a copy of WALTER's library (149 tracks): deleting its WALTER folder with its tracks took 0.2 s. Play histories keep entries for deleted tracks."
 

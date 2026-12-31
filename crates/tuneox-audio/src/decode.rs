@@ -524,8 +524,8 @@ impl Layer3Header {
 /// What an audio file says about itself: tags, length and format. The
 /// title falls back to the file name. None if the file can't be read as audio.
 ///
-/// ponytail: symphonia 0.6.1 parses a WAV's RIFF INFO tags but drops them, so
-/// WAVs get only the file name; read the INFO/`id3 ` chunks here if that matters.
+/// Symphonia 0.6.1 parses a WAV's RIFF INFO tags but drops them, and skips its
+/// ID3 chunk, so lofty reads those.
 pub fn read_tags(path: &Path) -> Option<tuneox_core::TrackInfo> {
     use symphonia::core::meta::StandardTag as T;
     use tuneox_core::{FileType, MusicalKey, TrackInfo};
@@ -611,7 +611,56 @@ pub fn read_tags(path: &Path) -> Option<tuneox_core::TrackInfo> {
             }
         }
     }
+    if info.file_type == Some(FileType::Wav) {
+        wav_tags(path, &mut info);
+    }
     Some(info)
+}
+
+/// Fills in what a WAV's ID3 chunk, then its RIFF INFO, say.
+fn wav_tags(path: &Path, info: &mut tuneox_core::TrackInfo) {
+    use lofty::file::TaggedFileExt;
+    use lofty::tag::{ItemKey as K, TagType};
+
+    let options = lofty::config::ParseOptions::new().read_properties(false);
+    let Some(file) = lofty::probe::Probe::open(path)
+        .ok()
+        .and_then(|p| p.options(options).guess_file_type().ok()?.read().ok())
+    else {
+        return;
+    };
+    let get = |keys: &[K]| {
+        [TagType::Id3v2, TagType::RiffInfo]
+            .into_iter()
+            .filter_map(|t| file.tag(t))
+            .flat_map(|tag| keys.iter().filter_map(|&k| tag.get_string(k)))
+            .map(|s| s.trim_matches(|c: char| c.is_whitespace() || c == '\0'))
+            .find(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    if let Some(title) = get(&[K::TrackTitle]) {
+        info.title = title;
+    }
+    info.artist = get(&[K::TrackArtist]).or(info.artist.take());
+    info.album = get(&[K::AlbumTitle]).or(info.album.take());
+    info.genre = get(&[K::Genre]).or(info.genre.take());
+    info.label = get(&[K::Label, K::Publisher]).or(info.label.take());
+    info.remixer = get(&[K::Remixer]).or(info.remixer.take());
+    info.composer = get(&[K::Composer]).or(info.composer.take());
+    info.comment = get(&[K::Comment]).or(info.comment.take());
+    info.key = get(&[K::InitialKey])
+        .and_then(|k| tuneox_core::MusicalKey::parse(&k))
+        .or(info.key);
+    info.bpm = get(&[K::Bpm, K::IntegerBpm])
+        .and_then(|b| b.parse().ok())
+        .filter(|b: &f64| b.is_finite() && *b > 0.0)
+        .or(info.bpm);
+    info.track_number = get(&[K::TrackNumber])
+        .and_then(|n| n.split('/').next()?.trim().parse().ok())
+        .or(info.track_number);
+    info.year = get(&[K::RecordingDate, K::Year])
+        .and_then(|d| d.get(..4)?.parse().ok())
+        .or(info.year);
 }
 
 /// The picture embedded in an audio file's tags, front cover first:

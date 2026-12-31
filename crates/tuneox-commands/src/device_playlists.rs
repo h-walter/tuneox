@@ -481,6 +481,10 @@ pub struct AddToDevicePlaylistOutput {
     pub already_there: usize,
     /// Audio files copied this time.
     pub audio_copied: usize,
+    /// Tracks already on the stick that got the waveform, beat grid, BPM or
+    /// key they were missing there.
+    #[serde(default)]
+    pub filled_in: usize,
     /// Tracks left out because their audio file is missing.
     pub missing: Vec<String>,
 }
@@ -489,13 +493,16 @@ pub struct AddToDevicePlaylist;
 
 impl Command for AddToDevicePlaylist {
     const NAME: &'static str = "add_to_device_playlist";
-    const DESCRIPTION: &'static str = "Adds library tracks to a playlist on a USB stick (TuneOx or rekordbox export), copying their audio and analysis files there if needed.";
+    const DESCRIPTION: &'static str = "Adds library tracks to a playlist on a USB stick (TuneOx or rekordbox export), copying their audio and analysis files there if needed. Tracks not analysed yet are analysed first; ones already on the stick without a waveform, BPM or key get them.";
     const EFFECT: Effect = Effect::Edit;
     type Input = AddToDevicePlaylistInput;
     type Output = AddToDevicePlaylistOutput;
 
     fn run(ctx: &mut Context, i: Self::Input) -> Result<Self::Output> {
-        edit(&i.path, |root, lib| {
+        crate::analysis::finish_first(ctx, &i.track_ids)?;
+        // Tracks the stick has already: (library ID, path on the stick).
+        let mut present = Vec::new();
+        let mut out = edit(&i.path, |root, lib| {
             let target = find(lib, i.id)?;
             if target.is_folder {
                 return Err(Error::InvalidInput("can't add tracks to a folder".into()));
@@ -519,6 +526,7 @@ impl Command for AddToDevicePlaylist {
                 added: 0,
                 already_there: 0,
                 audio_copied: 0,
+                filled_in: 0,
                 missing: vec![],
             };
             let mut used = HashSet::new();
@@ -545,33 +553,15 @@ impl Command for AddToDevicePlaylist {
                         && std::fs::metadata(on_stick(root, &t.path)).is_ok_and(|m| m.len() == size)
                 }) {
                     ids.push(t.id);
+                    present.push((*id, natural));
                     continue;
                 }
                 let dest = stick_path(&track, &mut used);
                 out.audio_copied +=
                     copy_if_changed(source, &on_stick(root, &dest))?.is_some() as usize;
-                let cues = ctx.library.cues(*id)?;
-                let grid = ctx.library.beat_grid(*id)?;
-                let analysis = ctx
-                    .library
-                    .analysis_dir(*id)?
-                    .and_then(|dir| {
-                        let (dir, grid) = (Path::new(&dir), grid.as_ref());
-                        copy_analysis(dir, root, &dest, &cues, grid, None, &mut Vec::new())
-                            .transpose()
-                    })
-                    .transpose()?;
-                let analysis = match analysis {
-                    Some(a) => Some(a),
-                    None => own_analysis(ctx, &track, root, &dest, &cues, None, &mut Vec::new())?,
-                };
+                let analysis = put_analysis(ctx, &track, root, &dest)?;
                 let stick_id = lib.tracks.iter().map(|t| t.id).max().unwrap_or(0) + 1;
                 remove_apple_double(root, &dest);
-                if let Some(a) = &analysis {
-                    for ext in ["DAT", "EXT", "2EX"] {
-                        remove_apple_double(root, &a.replace(".DAT", &format!(".{ext}")));
-                    }
-                }
                 lib.tracks.push(pdb_track(stick_id, &track, dest, analysis));
                 ids.push(stick_id);
             }
@@ -597,8 +587,37 @@ impl Command for AddToDevicePlaylist {
                 find(lib, whole)?.track_ids.extend(new);
             }
             Ok(out)
-        })
+        })?;
+        out.filled_in = crate::stick_edits::fill_in(ctx, Path::new(&i.path), &present)?;
+        Ok(out)
     }
+}
+
+/// Writes a library track's analysis files for `audio` on the stick:
+/// rekordbox's if it has them, else TuneOx's own. Returns the `.DAT`'s path
+/// there; `None` when there's no analysis.
+pub(crate) fn put_analysis(
+    ctx: &Context,
+    track: &tuneox_core::Track,
+    root: &Path,
+    audio: &str,
+) -> Result<Option<String>> {
+    let cues = ctx.library.cues(track.id)?;
+    let mut dat = None;
+    if let Some(dir) = ctx.library.analysis_dir(track.id)? {
+        let grid = ctx.library.beat_grid(track.id)?;
+        let (dir, grid) = (Path::new(&dir), grid.as_ref());
+        dat = copy_analysis(dir, root, audio, &cues, grid, None, &mut Vec::new())?;
+    }
+    if dat.is_none() {
+        dat = own_analysis(ctx, track, root, audio, &cues, None, &mut Vec::new())?;
+    }
+    if let Some(dat) = &dat {
+        for ext in ["DAT", "EXT", "2EX"] {
+            remove_apple_double(root, &dat.replace(".DAT", &format!(".{ext}")));
+        }
+    }
+    Ok(dat)
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -872,6 +891,100 @@ mod tests {
         let grown = read();
         assert_eq!(grown.tracks.len(), after.tracks.len() + 1);
         assert_eq!(all(&grown).track_ids.len(), grown.tracks.len());
+    }
+
+    /// Files dropped straight on a stick: copied only once they're analysed,
+    /// so they have their waveform, BPM and key there. A copy that went
+    /// without (an older TuneOx) gets them when it's dropped again.
+    #[test]
+    fn new_tracks_reach_a_stick_analysed() {
+        use crate::analysis::tests::{groove, write_signal};
+        let tmp = tempfile::tempdir().unwrap();
+        let stick = tmp.path().join("STICK");
+        std::fs::create_dir_all(&stick).unwrap();
+        let path = stick.display().to_string();
+        let db = tmp.path().join("library.db");
+        // As in the desktop app: analysis runs on other threads.
+        let analyzer = crate::Analyzer::start(&db, None).unwrap();
+        let library = tuneox_library::Library::open(&db).unwrap();
+        let mut ctx = Context::new(library, Some(db)).with_analyzer(analyzer);
+        ctx.music_folder = Some(tmp.path().join("Music"));
+        let add = |ctx: &mut Context, name: &str, bpm: f64| -> TrackId {
+            let file = tmp.path().join(name);
+            let (kick, tau) = (groove(bpm), std::f64::consts::TAU);
+            write_signal(&file, 20.0, move |t, i| {
+                kick(t, i) + 0.2 * (tau * 220.0 * t).sin() + 0.2 * (tau * 261.6 * t).sin()
+            });
+            let out = crate::run_json(ctx, "add_files", serde_json::json!({ "paths": [file] }));
+            out.unwrap()["added"][0].as_i64().unwrap()
+        };
+        add(&mut ctx, "first.wav", 124.0);
+        let export = ExportUsbInput {
+            path: path.clone(),
+            playlist_ids: None,
+            all_tracks: true,
+            replace_existing: false,
+            newer_players: None,
+            dry_run: false,
+        };
+        ExportUsb::run(&mut ctx, export).unwrap();
+        let read = || crate::devices::read_stick(&stick).unwrap();
+        let all = read().playlists[0].id;
+
+        let id = add(&mut ctx, "dropped.wav", 128.0);
+        let drop = |ctx: &mut Context| {
+            let input = AddToDevicePlaylistInput {
+                path: path.clone(),
+                id: all,
+                track_ids: vec![id],
+                position: None,
+            };
+            AddToDevicePlaylist::run(ctx, input).unwrap()
+        };
+        let out = drop(&mut ctx);
+        assert_eq!((out.added, out.filled_in), (1, 0));
+        let dropped = || {
+            let lib = read();
+            lib.tracks
+                .into_iter()
+                .find(|t| t.title == "dropped")
+                .unwrap()
+        };
+        let there = dropped();
+        let info = ctx.library.track(id).unwrap().unwrap().info;
+        assert!(there.bpm.is_some() && there.key.is_some());
+        assert_eq!(there.bpm, info.bpm);
+        assert_eq!(there.key, info.key.map(|k| k.to_string()));
+        let dat = on_stick(&stick, there.analysis_path.as_deref().unwrap());
+        assert!(dat.is_file() && dat.with_extension("EXT").is_file());
+
+        // Nothing missing: a repeat drop changes nothing.
+        let out = drop(&mut ctx);
+        assert_eq!((out.added, out.already_there, out.filled_in), (0, 1, 0));
+
+        // Without its analysis, as it used to arrive.
+        for ext in ["DAT", "EXT", "2EX"] {
+            std::fs::remove_file(dat.with_extension(ext)).unwrap();
+        }
+        let mut bare = there.clone();
+        (bare.bpm, bare.key, bare.analysis_path) = (None, None, None);
+        bare.rating = 3; // Set on the stick: stays.
+        crate::stick_edits::save_rows(&stick, &[(there.clone(), bare)]).unwrap();
+        assert_eq!((dropped().bpm, dropped().analysis_path), (None, None));
+        let out = drop(&mut ctx);
+        assert_eq!((out.added, out.already_there, out.filled_in), (0, 1, 1));
+        let filled = dropped();
+        assert_eq!((filled.bpm, &filled.key), (there.bpm, &there.key));
+        assert_eq!(filled.analysis_path, there.analysis_path);
+        assert_eq!(filled.rating, 3);
+        assert!(dat.is_file() && dat.with_extension("EXT").is_file());
+        // Newer players read it from the other library.
+        let one = stick.join(REKORDBOX_DIR).join("exportLibrary.db");
+        if one.is_file() {
+            let one = onelibrary::read(&one).unwrap();
+            let t = one.tracks.iter().find(|t| t.title == "dropped").unwrap();
+            assert_eq!(t.bpm, there.bpm);
+        }
     }
 
     #[test]

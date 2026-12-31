@@ -161,7 +161,8 @@ fn analyze_one(library: &Library, id: TrackId, job: Job) -> bool {
 struct State {
     /// Tracks to analyse, and whether to redo their grids.
     queue: VecDeque<(TrackId, Job)>,
-    running: u64,
+    /// Tracks being analysed now.
+    running: Vec<TrackId>,
     done: u64,
     failed: u64,
     /// Finished tracks with their sequence numbers, oldest first.
@@ -233,7 +234,7 @@ fn work(
                     continue;
                 }
                 if let Some(job) = s.queue.pop_front() {
-                    s.running += 1;
+                    s.running.push(job.0);
                     break job;
                 }
                 s = wake.wait(s).unwrap_or_else(|e| e.into_inner());
@@ -251,7 +252,9 @@ fn work(
             crate::decks::push_deck_views(engine, library, &[(id, before)]);
         }
         let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
-        s.running -= 1;
+        if let Some(at) = s.running.iter().position(|&r| r == id) {
+            s.running.swap_remove(at);
+        }
         if ok {
             s.done += 1
         } else {
@@ -290,6 +293,56 @@ pub(crate) fn queue_own_waveforms(ctx: &Context, id: TrackId) {
     }
     drop(s);
     analyzer.shared.1.notify_all();
+}
+
+/// Analyses those of `ids` that have no analysis yet and waits for them: a
+/// track copied to a stick just after it was added would go there without a
+/// waveform, beat grid, BPM or key.
+pub(crate) fn finish_first(ctx: &mut Context, ids: &[TrackId]) -> Result<()> {
+    let mut wanted = ctx.library.tracks_to_analyze()?;
+    wanted.retain(|id| ids.contains(id));
+    let total = wanted.len() as u64;
+    if total == 0 {
+        return Ok(());
+    }
+    let job = Job {
+        redo: false,
+        parts: parts_setting(ctx),
+    };
+    let Some(analyzer) = ctx.analyzer.clone() else {
+        for (i, id) in wanted.into_iter().enumerate() {
+            ctx.progress("analyzing", i as u64, total);
+            analyze_one(&ctx.library, id, job);
+        }
+        return Ok(());
+    };
+    {
+        // Ahead of the rest of the queue, each track once.
+        let mut s = analyzer.state();
+        let (mut first, rest): (VecDeque<_>, VecDeque<_>) =
+            s.queue.drain(..).partition(|(id, _)| wanted.contains(id));
+        for &id in &wanted {
+            if !s.running.contains(&id) && !first.iter().any(|(q, _)| *q == id) {
+                first.push_back((id, job));
+            }
+        }
+        first.extend(rest);
+        s.queue = first;
+    }
+    analyzer.shared.1.notify_all();
+    loop {
+        let left = {
+            let s = analyzer.state();
+            let busy =
+                |id: &&TrackId| s.running.contains(id) || s.queue.iter().any(|q| q.0 == **id);
+            wanted.iter().filter(busy).count() as u64
+        };
+        if left == 0 {
+            return Ok(());
+        }
+        ctx.progress("analyzing", total - left, total);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
 }
 
 pub struct AnalyzeTracks;
@@ -383,12 +436,15 @@ impl Command for AnalyzeTracks {
         match &ctx.analyzer {
             Some(analyzer) => {
                 let mut s = analyzer.state();
+                let running = s.running.clone();
                 for id in ids {
                     match s.queue.iter_mut().find(|(q, _)| *q == id) {
                         Some(queued) => {
                             queued.1.redo |= job.redo;
                             queued.1.parts = job.parts;
                         }
+                        // Being analysed for the first time already.
+                        None if !job.redo && running.contains(&id) => {}
                         None => s.queue.push_back((id, job)),
                     }
                 }
@@ -474,7 +530,7 @@ impl Command for AnalysisStatus {
         let s = analyzer.state();
         Ok(AnalysisStatusOutput {
             queued: s.queue.len() as u64,
-            running: s.running,
+            running: s.running.len() as u64,
             done: s.done,
             failed: s.failed,
             seq: s.seq,
@@ -509,7 +565,7 @@ impl Command for CancelAnalysis {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::path::Path;
 
     use serde_json::{Value, json};
@@ -549,7 +605,7 @@ mod tests {
     }
 
     /// A mono 16-bit WAV of `secs` seconds from `f(t)`.
-    fn write_signal(path: &Path, secs: f64, f: impl Fn(f64, u32) -> f64) {
+    pub(crate) fn write_signal(path: &Path, secs: f64, f: impl Fn(f64, u32) -> f64) {
         let rate = 44_100u32;
         let data: Vec<u8> = (0..(secs * rate as f64) as u32)
             .flat_map(|i| {
@@ -573,7 +629,7 @@ mod tests {
     }
 
     /// Kick on the beat, noisy hat on the off-beat.
-    fn groove(bpm: f64) -> impl Fn(f64, u32) -> f64 {
+    pub(crate) fn groove(bpm: f64) -> impl Fn(f64, u32) -> f64 {
         move |t, i| {
             let period = 60.0 / bpm;
             let since = t % period;

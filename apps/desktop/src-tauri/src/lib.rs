@@ -183,8 +183,9 @@ fn open_contexts() -> Result<Contexts, String> {
     let analyzer = Analyzer::start(&path, engine.clone()).map_err(|e| e.to_string())?;
     // The player's too: loading a stick track on a deck queues its own waveforms.
     player = player.with_analyzer(analyzer.clone());
-    library = library.with_analyzer(analyzer);
-    let mut background = Context::new(open()?, Some(path.clone()));
+    library = library.with_analyzer(analyzer.clone());
+    // The background's too: a stick copy waits for new tracks' analysis.
+    let mut background = Context::new(open()?, Some(path.clone())).with_analyzer(analyzer.clone());
     if let Some(engine) = &engine {
         // Not for deck commands: so a stick's cue edits show on the decks.
         background = background.with_engine(engine.clone());

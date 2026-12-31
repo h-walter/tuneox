@@ -336,6 +336,41 @@ fn save(ctx: &Context, root: &Path, ids: &[TrackId], out: &mut SaveToStickOutput
     Ok(())
 }
 
+/// Gives tracks already on a stick what they lack there and the library has:
+/// analysis files, BPM and key. Nothing the stick has is changed. `tracks`
+/// are (library ID, path on the stick). Returns how many got something.
+pub(crate) fn fill_in(ctx: &Context, root: &Path, tracks: &[(TrackId, String)]) -> Result<usize> {
+    if tracks.is_empty() {
+        return Ok(0);
+    }
+    let lib = read_stick(root)?;
+    let mut rows = Vec::new();
+    for (id, path) in tracks {
+        let (Some(track), Some(t)) = (
+            ctx.library.track(*id)?,
+            lib.tracks.iter().find(|t| t.path == *path),
+        ) else {
+            continue;
+        };
+        let mut row = t.clone();
+        let analysed = t.analysis_path.as_deref().map(|p| on_stick(root, p));
+        if !analysed.is_some_and(|dat| dat.is_file()) {
+            let put = crate::device_playlists::put_analysis(ctx, &track, root, path)?;
+            row.analysis_path = put.or(row.analysis_path);
+        }
+        row.bpm = row.bpm.filter(|b| *b > 0.0).or(track.info.bpm);
+        row.key = row.key.or(track.info.key.map(|k| k.to_string()));
+        if row != *t {
+            rows.push((t.clone(), row));
+        }
+    }
+    if !rows.is_empty() {
+        save_rows(root, &rows)?;
+        forget_analysis(root, rows.iter().map(|(_, row)| row))?;
+    }
+    Ok(rows.len())
+}
+
 /// Drops the hashes the last export noted for these tracks' analysis files,
 /// so the next one reads them rather than taking them for its own.
 fn forget_analysis<'a>(root: &Path, rows: impl Iterator<Item = &'a PdbTrack>) -> Result<()> {
@@ -415,7 +450,7 @@ fn save_analysis(
 
 /// Patches changed track rows (before, after) into both of the stick's
 /// libraries.
-fn save_rows(root: &Path, rows: &[(PdbTrack, PdbTrack)]) -> Result<()> {
+pub(crate) fn save_rows(root: &Path, rows: &[(PdbTrack, PdbTrack)]) -> Result<()> {
     let dir = root.join(REKORDBOX_DIR);
     let file = dir.join("export.pdb");
     if file.is_file() {
