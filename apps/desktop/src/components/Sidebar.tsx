@@ -6,6 +6,7 @@ import type { Device, GroupField, HistorySession, MyTag, Playlist, UsbBackup, Us
 import { dialogOpen } from "../dialogs";
 import { clickSelection, PLAYLIST_COLORS, viewTags } from "../model";
 import { LinkExport } from "./LinkExport";
+import { PlayerSettingsDialog } from "./PlayerSettingsDialog";
 import { GROUP_FIELDS } from "./SmartPlaylistDialog";
 import { ContextMenu, Dialog, type MenuItem } from "./decks/Overlays";
 
@@ -220,6 +221,7 @@ export function Sidebar({
     playlist: UsbPlaylist | null;
   } | null>(null);
   const [deviceAsk, setDeviceAsk] = useState<DeviceAsk | null>(null);
+  const [stickSettings, setStickSettings] = useState<Device | null>(null);
   const [backups, setBackups] = useState<UsbBackup[]>([]);
   useEffect(() => {
     if (deviceMenu && !deviceMenu.playlist) deviceEdits.backups().then(setBackups, () => setBackups([]));
@@ -781,12 +783,21 @@ export function Sidebar({
           y={deviceMenu.y}
           onClose={() => setDeviceMenu(null)}
           items={[
-            ...(deviceMenu.playlist ? [] : [{ label: "Export to this stick…", onSelect: () => onExport(deviceMenu.device.path) }]),
+            ...(deviceMenu.playlist
+              ? []
+              : [
+                  { label: "Export to this stick…", onSelect: () => onExport(deviceMenu.device.path) },
+                  {
+                    label: "Device settings (waveform, key display)…",
+                    onSelect: () => setStickSettings(deviceMenu.device),
+                  },
+                ]),
             ...deviceMenuItems(deviceMenu.device, deviceMenu.playlist, setDeviceAsk, deviceEdits),
             ...(deviceMenu.playlist ? [] : backupMenuItems(deviceMenu.device, backups, setDeviceAsk, deviceEdits)),
           ]}
         />
       )}
+      {stickSettings && <PlayerSettingsDialog stick={stickSettings} onClose={() => setStickSettings(null)} />}
       {deviceAsk?.kind === "restore" && (
         <Dialog
           title={`Restore the backup onto ${deviceAsk.name}?`}

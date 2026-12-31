@@ -1832,8 +1832,50 @@ body.dragging-track .tree-drop-new.drop-hover {
 }
 
 .dialog.player-settings {
-  max-height: 80vh;
+  display: flex;
+  flex-direction: column;
+  width: min(600px, calc(100vw - 48px));
+  overflow: hidden;
+}
+/* One height for every section; only the fields scroll. */
+.settings-body {
+  display: flex;
+  flex: 0 1 340px;
+  min-height: 0;
+  margin: 4px -18px 0;
+  border-block: 1px solid var(--border);
+}
+.settings-body nav {
+  display: flex;
+  flex: 0 0 120px;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 8px;
+  border-right: 1px solid var(--border);
+}
+.settings-body nav button {
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  text-align: left;
+}
+.settings-body nav button:hover {
+  color: var(--text);
+}
+.settings-body nav button[aria-current] {
+  background: var(--accent);
+  color: #fff;
+}
+.settings-fields {
+  flex: 1;
+  min-width: 0;
+  padding: 14px 18px 2px;
   overflow-y: auto;
+}
+.settings-fields .dialog-field > span {
+  flex: 0 0 160px;
 }
 
 /* Related Tracks, in the track detail panel */
