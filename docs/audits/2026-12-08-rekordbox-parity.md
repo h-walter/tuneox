@@ -1,5 +1,7 @@
 # TuneOx vs rekordbox 7.3 — audit and implementation backlog
 
+> **Historical snapshot, 8 December 2026.** Most of what it lists as missing has been built since. For what works now, see [status.md](../status.md) and the [parity checklist](../parity/README.md).
+
 Audit date: 8 December 2026 (Melbourne). TuneOx baseline: `3385561249130e116ff42fb6e8fd92e7416fb9bd`. Scope: source review, feature inventory, focused failure reproduction and read-only inspection of the installed reference UI. This is not an exhaustive runtime, audio, security or hardware certification.
 
 ## Assessment

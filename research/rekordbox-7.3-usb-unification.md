@@ -52,7 +52,7 @@ What this means for TuneOx: the Device Library writer has to be our own implemen
 
 ## Still unknown
 
-- What `exportSyncCore.db` holds, and whether players read it or only rekordbox does.
+- ~~What `exportSyncCore.db` holds~~ Answered: the same key, schema and rows as `exportLibrary.db`. Sticks from 7.2 don't have it, so players don't need it ([docs/specs/usb-export.md](../docs/specs/usb-export.md)).
 - Whether the PDB is rewritten in full on each export or updated in place by the DeviceSQL engine.
 
 - The rule behind the suggested pick (`getRecommendLib*`): newest, largest, or something else.

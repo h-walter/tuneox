@@ -1,6 +1,6 @@
 # rekordbox parity checklist
 
-`checklist.toml` lists every rekordbox 7.3 feature we care about: about 150 items across 21 areas. Each item names the commands, UI wiring and tests that prove it's done. `scripts/parity_check.py` checks them and prints a report.
+`checklist.toml` lists every rekordbox 7.3 feature we care about: about 160 items. Each item names the commands, UI wiring and tests that prove it's done. `scripts/parity_check.py` checks them and prints a report.
 
 ```bash
 python3 scripts/parity_check.py                  # static: commands, UI, tests exist

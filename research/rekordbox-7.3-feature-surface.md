@@ -54,7 +54,9 @@ Rough size of each area, from keyword matches over the 5,818 app classes (overla
 - **Library hygiene.** `MissingFileDialog` with batch relocate, `DetailAutoRelocate`, `SearchDuplicatedFile` + `DuplicatedFileMergeDialog`, `SearchDuplicatedPlaylist`, `db::BackupZipBuilder` / `LibraryBackupThread` / `RestoreFromLocalBackupThread`, and a trash (`djmdTrashContent`, `djmdTrashPlaylist`).
 - **Recording.** Auto split on silence, auto normalize, auto import into the collection.
 
-## master.db tables in 7.3 that TuneOx doesn't read
+## master.db tables in 7.3 that TuneOx didn't read
+
+As of 2026-12-08. Most of the prep-data tables are imported since 2026-12-11 (checklist M10, M03).
 
 Table names referenced by the 7.3 binary (`djmd*` strings and `rb::middleware::db::rekordbox::*Entity` DAOs), minus the ones TuneOx's importer or research already cover (`djmdAlbum/Artist/Color/Content/Cue/Genre/History/Key/Label/MixerParam/MyTag/Playlist/Property/SongHistory/SongMyTag/SongPlaylist`):
 

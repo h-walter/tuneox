@@ -1,6 +1,6 @@
 # AI and MCP: an agent can do anything TuneOx can
 
-Status, 2026-12-09: proposal, for deciding. Nothing in it is built unless marked ✅.
+Status, 2026-12-31: the foundations, the artwork job and the AI panel are built. Items marked ✅ are built, 🟡 partly, and ➕ is still a proposal. The marks were checked against the command registry on 2026-12-31.
 
 ## The goal
 
@@ -10,13 +10,13 @@ The list below is long on purpose. Mark each item **yes / later / no**, and the 
 
 ## Where it stands
 
-- ✅ **83 commands, all exposed over MCP.** `tuneox mcp` serves the command registry over stdio (MCP 2026-07-28 and older clients). Each command has a JSON schema, a description written for models, and an effect (read, edit, playback, destructive, device write) that becomes MCP's read-only and destructive hints. Areas: library and search, playlists, tracks and tags, analysis, beat grids, decks and mixer, trash, USB sticks, history.
-- ✅ **The UI already goes through the same commands.** The desktop calls `run_command` for everything (`apps/desktop/src/api.ts`), so a feature in the UI is a command the agent can use. `docs/architecture.md` makes that a rule.
-- ❌ **The app and the agent don't share a live library.** The desktop and `tuneox mcp` each open the database file. Changes an agent makes don't show in the app until it reopens, and two writers can collide. `docs/architecture.md` already plans for the app to own the library and serve commands on a local socket (checklist I12). Most of what follows depends on this.
-- ❌ **No library-wide undo** (I11). Stick edits can be undone, library edits can't. An agent that edits 500 tracks has to be undoable in one step.
-- ❌ **TuneOx can't write into audio files.** `update_tracks` changes the library only. Artwork can be read (`get_artwork`) but not set, and USB export doesn't write artwork yet (`artwork_path: None`), so players show none.
+- ✅ **Every command is exposed over MCP.** `tuneox mcp` serves the command registry over stdio (MCP 2026-07-28 and older clients). Each command has a JSON schema, a description written for models, and an effect that becomes MCP's read-only and destructive hints. Gap: the commands that write to sticks are declared `edit`, so they aren't marked destructive.
+- ✅ **The UI goes through the same commands.** The desktop calls `run_command` for everything (`apps/desktop/src/api.ts`), so a feature in the UI is a command the agent can use.
+- ✅ **The app and the agent share a live library** (I12). The app owns it and serves commands on a local socket; `tuneox mcp` and the CLI connect to that while the app is open.
+- ✅ **Library-wide undo** (I11), with one step for a whole change set.
+- ✅ **TuneOx writes tags and artwork into audio files** (`write_file_tags`, `set_artwork`), and USB export writes artwork.
 - **TuneOx stays offline** (decided 2026-12-09, decision 6). An agent outside TuneOx (Claude Desktop, Claude Code) does the looking up and downloading, and hands TuneOx files on disk. TuneOx only goes online for the AI panel: Claude's API, and images the panel's agent found.
-- 🟡 **The AI panel's agent runs in the core** (`crates/tuneox-agent`, checklist AI04): every command is a tool, plus web search and fetch and `download_image`. `tuneox agent "…"` runs it from the command line, and the ✦ Assistant panel runs it in the app.
+- ✅ **The AI panel's agent runs in the core** (`crates/tuneox-agent`, checklist AI04): every command is a tool, plus web search and fetch and `download_image`. `tuneox agent "…"` runs it from the command line, and the ✦ Assistant panel runs it in the app.
 
 ## Three ways in
 
@@ -31,11 +31,11 @@ The list below is long on purpose. Mark each item **yes / later / no**, and the 
                      library, files, sticks, decks
 ```
 
-1. **External MCP over stdio (✅ today, changes with I12).** `tuneox mcp` stays the way Claude Desktop and Claude Code start TuneOx. Once the app owns the library, it becomes a thin proxy to the running app, so an agent's edits show in the UI as they happen. When the app isn't running, it opens the library itself, as it does now.
-2. **External MCP over HTTP (new, off by default).** The running app also serves MCP over Streamable HTTP on `127.0.0.1` only, with a token shown in Settings, for clients that connect to a URL. It's never reachable from the network unless a later decision says so.
-3. **The AI panel (new).** A panel in the app where you paste an Anthropic API key and talk to an agent. It runs in the core, calling the same commands directly with no MCP hop. The key stays in the macOS Keychain and never reaches the web view.
+1. **External MCP over stdio (✅).** `tuneox mcp` is the way Claude Desktop and Claude Code start TuneOx. While the app is open it's a thin proxy to the running app, so an agent's edits show in the UI as they happen. When the app isn't running, it opens the library itself.
+2. **External MCP over HTTP (not built; off by default).** The running app would also serve MCP over Streamable HTTP on `127.0.0.1` only, with a token shown in Settings, for clients that connect to a URL. It's never reachable from the network unless a later decision says so.
+3. **The AI panel (✅).** A panel in the app where you paste an Anthropic API key and talk to an agent. It runs in the core, calling the same commands directly with no MCP hop. The key stays in the macOS Keychain and never reaches the web view.
 
-Settings gets a **Connect to Claude** section: one button each for Claude Desktop and Claude Code that adds TuneOx as an MCP server (for Claude Code that's `claude mcp add tuneox -- tuneox mcp`). It also shows the HTTP address and token when that's on.
+Not built: a **Connect to Claude** section in Settings, with one button each for Claude Desktop and Claude Code that adds TuneOx as an MCP server (for Claude Code that's `claude mcp add tuneox -- tuneox mcp`). It also shows the HTTP address and token when that's on.
 
 ## The AI panel
 
@@ -89,77 +89,77 @@ You say *"Lots of my tracks have no artwork. Find it and put it in properly."* T
 6. **On the players:** the next USB export writes the artwork onto the stick, in the Device Library and in OneLibrary, so it comes up on the CDJs and XDJs.
 7. **Report:** "Added artwork to 214 tracks. 31 found nothing (list). 9 skipped by you."
 
-Built: tag writing, change sets, undo, `find_tracks_without_artwork` (step 1, reading the files rather than a search filter) and `set_artwork` from an image file. USB export writes artwork, and the app has a review screen for staged change sets (artwork side by side, untick tracks, Apply or Discard). The AI panel will reuse it.
+Built: tag writing, change sets, undo, `find_tracks_without_artwork` (step 1, reading the files rather than a search filter) and `set_artwork` from an image file. USB export writes artwork, and the app has a review screen for staged change sets (artwork side by side, untick tracks, Apply or Discard). The AI panel uses it too.
 
 ## Everything it should be able to do
 
-✅ have · 🟡 partly · ➕ new. IDs are for marking up; checklist IDs are in brackets.
+✅ have · 🟡 partly · ➕ not built. IDs are for marking up; checklist IDs are in brackets.
 
 ### A. Library and search
 | ID | Capability | |
 |---|---|---|
 | A01 | Library summary, counts by genre, key, BPM range and file type | 🟡 counts only |
 | A02 | Search with any filter: text, BPM range, compatible keys, genre, rating, colour, date added, play count, has artwork, analysed, file type, missing file | 🟡 text, BPM, key, genre, playlist |
-| A03 | Saved queries and smart playlists from rules | ➕ |
+| A03 | Saved queries and smart playlists from rules | ✅ `create_smart_playlist` |
 | A04 | Library stats for the agent: BPM histogram, key spread, top artists and labels, growth over time | ➕ |
-| A05 | "Tracks like this one": related tracks by key, BPM, genre, artist, label [B04] | ➕ |
+| A05 | "Tracks like this one": related tracks by key, BPM, genre, artist, label [B04] | ✅ `related_tracks`, `suggest_tracks` |
 | A06 | Ask in plain words ("melodic techno around 124 I haven't played") and get a view | ➕ (agent + A02) |
 
 ### B. Tags and metadata
 | ID | Capability | |
 |---|---|---|
 | B01 | Edit tags in the library, in bulk | ✅ `update_tracks` |
-| B02 | Write tags into the audio files, with a backup and undo | ➕ |
-| B03 | Read a file's tags and show where they differ from the library | ➕ |
+| B02 | Write tags into the audio files, with a backup and undo | ✅ `write_file_tags` |
+| B03 | Read a file's tags and show where they differ from the library | ✅ `read_file_tags` |
 | B04 | Clean-up suggestions: artist casing, "feat." style, strip `(Official Audio)`, `[PREMIERE]`, `scloudsave.com -`, stray track numbers | ➕ |
 | B05 | Fill missing fields from the file name | ➕ |
 | B06 | Fill missing album, label, year, genre and ISRC from MusicBrainz, Discogs, Bandcamp and Beatport | ➕ |
 | B07 | Genre audit: map messy genres onto your own list, find tracks without one | ➕ |
 | B08 | Rename and move files to a pattern (`Artist - Title.ext`), with the library following | ➕ |
-| B09 | Ratings, colours, comments, My Tag in bulk | 🟡 depends on fields |
+| B09 | Ratings, colours, comments, My Tag in bulk | ✅ `update_tracks`, `tag_tracks` |
 
 ### C. Artwork
 | ID | Capability | |
 |---|---|---|
 | C01 | Read a track's artwork | ✅ `get_artwork` |
-| C02 | Find tracks without artwork, grouped by album | ➕ |
-| C03 | Look up candidates (Cover Art Archive, iTunes, Discogs, SoundCloud, Bandcamp, web) | ➕ |
-| C04 | Download, check and stage an image for review | ➕ |
-| C05 | Set artwork: embed in the file, update the cache, undoable [L09] | ➕ |
-| C06 | Same artwork for every track on an album | ➕ |
+| C02 | Find tracks without artwork, grouped by album | ✅ `find_tracks_without_artwork` |
+| C03 | Look up candidates (Cover Art Archive, iTunes, Discogs, SoundCloud, Bandcamp, web) | 🟡 the agent's own web search |
+| C04 | Download, check and stage an image for review | ✅ in the AI panel; outside agents download themselves |
+| C05 | Set artwork: embed in the file, update the cache, undoable [L09] | ✅ `set_artwork` |
+| C06 | Same artwork for every track on an album | ✅ `set_artwork` takes many tracks |
 | C07 | Replace low-resolution artwork (under 500 px) | ➕ |
-| C08 | Export artwork to sticks (Device Library and OneLibrary) | ➕ |
+| C08 | Export artwork to sticks (Device Library and OneLibrary) | ✅ `export_usb` |
 
 ### D. Analysis
 | ID | Capability | |
 |---|---|---|
 | D01 | Analyse, check progress, cancel | ✅ |
-| D02 | Re-analyse a selection, with BPM range and key notation preferences | 🟡 |
+| D02 | Re-analyse a selection, with BPM range and key notation preferences | 🟡 `analyze_tracks` with ids; no BPM range |
 | D03 | Loudness and auto-gain across the library | 🟡 analysed, not exposed as a job |
-| D04 | Energy, mood and vocal presence per track | ➕ |
-| D05 | Phrase and section map (intro, drop, breakdown, outro) | ➕ |
+| D04 | Energy, mood and vocal presence per track | 🟡 vocals only (`get_vocal_regions`) |
+| D05 | Phrase and section map (intro, drop, breakdown, outro) | ✅ `get_phrases`, `detect_phrases` |
 | D06 | Find bad analysis: BPM double or half against the genre's normal range, low key confidence | ➕ |
 
 ### E. Cues and beat grids
 | ID | Capability | |
 |---|---|---|
 | E01 | Grid edits: downbeat, shift, BPM, double, halve | ✅ |
-| E02 | Set hot and memory cues directly (today it's through a deck) | 🟡 |
-| E03 | Automatic cues from rules: first downbeat, drop, last phrase before outro [C08] | ➕ |
+| E02 | Set hot and memory cues directly (today it's through a deck) | ✅ `set_cues` |
+| E03 | Automatic cues from rules: first downbeat, drop, last phrase before outro [C08] | ✅ `generate_cues` |
 | E04 | Cue templates applied to a selection (A = first beat, B = drop, colours, names) | ➕ |
 | E05 | Cue audit: tracks with no cues, cues off the grid, duplicate cues | ➕ |
-| E06 | Copy cues between duplicate copies of a track | ➕ |
+| E06 | Copy cues between duplicate copies of a track | ✅ `copy_cues` |
 
 ### F. Playlists and set building
 | ID | Capability | |
 |---|---|---|
 | F01 | Create, rename, move, delete, merge, reorder, set tracks | ✅ |
 | F02 | Build a set: start and end BPM, key path, energy curve, length | ➕ |
-| F03 | Score a transition between two tracks; suggest the next track | ➕ |
+| F03 | Score a transition between two tracks; suggest the next track | 🟡 `suggest_tracks` scores the next track |
 | F04 | Playlist from a pasted tracklist (text, a screenshot of one, a 1001Tracklists or Spotify link) matched to your library, with what's missing | ➕ |
 | F05 | Sort a playlist by key path, BPM or energy | ➕ |
 | F06 | Remove duplicates from a playlist; find tracks in no playlist | ➕ |
-| F07 | Export a playlist as M3U, a text tracklist, or rekordbox XML | ➕ [M06] |
+| F07 | Export a playlist as M3U, a text tracklist, or rekordbox XML | ✅ `export_playlist_file`, `export_rekordbox_xml` |
 
 ### G. History and stats
 | ID | Capability | |
@@ -174,63 +174,63 @@ Built: tag writing, change sets, undo, `find_tracks_without_artwork` (step 1, re
 | ID | Capability | |
 |---|---|---|
 | H01 | Add files and folders; trash and restore | ✅ |
-| H02 | Missing files: find them, and relocate by searching folders | ➕ |
-| H03 | Duplicates: same audio, same tags, different quality; pick a keeper | ➕ |
+| H02 | Missing files: find them, and relocate by searching folders | ✅ `list_missing_files`, `auto_relocate` |
+| H03 | Duplicates: same audio, same tags, different quality; pick a keeper | ✅ `find_duplicate_tracks` |
 | H04 | Audio files on disk that aren't in the library | ➕ |
-| H05 | Watch folders: new downloads come in by themselves | ➕ |
-| H06 | Formats your players can't play (FLAC on an older CDJ), with conversion | ➕ |
-| H07 | Library backup and restore | ➕ |
+| H05 | Watch folders: new downloads come in by themselves | ✅ `set_watch_folders` |
+| H06 | Formats your players can't play (FLAC on an older CDJ), with conversion | 🟡 `convert_files`; nothing finds them |
+| H07 | Library backup and restore | ✅ `backup_library`, `restore_library` |
 
 ### I. USB sticks and players
 | ID | Capability | |
 |---|---|---|
 | I01 | List sticks, read both formats as one, export, edit playlists, undo | ✅ |
 | I02 | History home | ✅ |
-| I03 | Export preview: what will be copied, removed and replaced, before anything is written [U05] | ➕ |
+| I03 | Export preview: what will be copied, removed and replaced, before anything is written [U05] | ✅ `export_usb` with `dry_run` |
 | I04 | Compare a stick with the library: what's missing, what's out of date | ➕ |
-| I05 | Cue changes and playlists made on players coming home | 🟡 in progress |
-| I06 | Space check and "will it fit" | ➕ |
-| I07 | Player settings on the stick (MYSETTING) [U06] | ➕ |
+| I05 | Cue changes and playlists made on players coming home | ✅ cues, songs and tags; playlists stay on the stick on purpose |
+| I06 | Space check and "will it fit" | ✅ in `export_usb` |
+| I07 | Player settings on the stick (MYSETTING) [U06] | ✅ `set_player_settings` |
 
 ### J. Import and other apps
 | ID | Capability | |
 |---|---|---|
 | J01 | rekordbox library import | ✅ |
-| J02 | rekordbox XML in and out [M06] | ➕ |
+| J02 | rekordbox XML in and out [M06] | ✅ `import_rekordbox_xml`, `export_rekordbox_xml` |
 | J03 | Serato, Traktor, Engine DJ import | ➕ |
-| J04 | Apple Music, Spotify, Beatport, SoundCloud playlist import (matched to your files, with what you don't own) | ➕ |
+| J04 | Apple Music, Spotify, Beatport, SoundCloud playlist import (matched to your files, with what you don't own) | 🟡 Apple Music only |
 
 ### K. Decks and playback
 | ID | Capability | |
 |---|---|---|
 | K01 | Load, play, cue, loop, sync, tempo, hot cues, mixer | ✅ |
-| K02 | Preview a part of a track ("play me the drop") | 🟡 preview exists |
+| K02 | Preview a part of a track ("play me the drop") | ✅ `preview_play` from a position |
 | K03 | What's playing and what's coming up | 🟡 `player_status` |
-| K04 | Automix and mix recording, controlled by the agent | ➕ |
+| K04 | Automix and mix recording, controlled by the agent | ✅ `automix_start`, `record_start` |
 
 ### L. Listening for the agent
 | ID | Capability | |
 |---|---|---|
 | L01 | Waveform data | ✅ `get_waveform` |
 | L02 | A short text summary of a track's sound: energy curve, sections, vocals, key confidence | ➕ |
-| L03 | Similar-sounding tracks from audio embeddings, all local [B05] | ➕ |
+| L03 | Similar-sounding tracks from audio embeddings, all local [B05] | ✅ `suggest_tracks` |
 
 ### M. Driving the app
 | ID | Capability | |
 |---|---|---|
 | M01 | Open a playlist, stick or view; select tracks; show results in the track list | ➕ |
-| M02 | Show a message or change-set review to the user | ➕ |
-| M03 | Undo and redo, list recent changes [I11] | ➕ |
-| M04 | Read and change settings | ➕ |
-| M05 | Follow changes live (`subscribe_events`) [I12] | ➕ |
+| M02 | Show a message or change-set review to the user | ✅ `stage_changes` |
+| M03 | Undo and redo, list recent changes [I11] | ✅ `undo`, `redo`, `list_history_of_edits` |
+| M04 | Read and change settings | ✅ `get_settings`, `set_settings` |
+| M05 | Follow changes live (`subscribe_events`) [I12] | ✅ `subscribe_events` |
 
 ### N. Agent plumbing
 | ID | Capability | |
 |---|---|---|
-| N01 | Long jobs with progress and cancel | 🟡 progress exists |
+| N01 | Long jobs with progress and cancel | ✅ analysis and export |
 | N02 | `dry_run` on every bulk edit | 🟡 some commands |
-| N03 | Change sets: stage, review, apply, discard, undo | ➕ |
-| N04 | Agent log | ➕ |
+| N03 | Change sets: stage, review, apply, discard, undo | ✅ `stage_changes`, `apply_change_set` |
+| N04 | Agent log | ✅ `list_history_of_edits` |
 | N05 | MCP resources: the library, a playlist, a track as readable resources | ➕ (architecture says yes) |
 | N06 | MCP prompts: the recipes as prompts any MCP client lists | ➕ |
 | N07 | Batching: one call for 1,000 tracks, not 1,000 calls | 🟡 |
@@ -245,11 +245,13 @@ A rekordbox MCP server is already installed here (reklawdbox). Several of its to
 3. **Tests over the catalog**, in CI:
    - every command appears in `tools/list` with a schema, a description and its effect hints;
    - every description passes a short lint (says what it returns, names its units, mentions `dry_run` where there is one);
-   - a generated `docs/mcp-tools.md` must match the registry, so the diff shows each change to what agents see.
+   - (not built) a generated `docs/mcp-tools.md` that must match the registry, so the diff shows each change to what agents see.
 4. **The parity checklist names commands.** `scripts/parity_check.py` already lists checklist commands that don't exist yet. That's the MCP to-do list.
 5. **Agent evals** (decision 9). A small set of real jobs ("add artwork to these 10 tracks", "build a 60-minute set from this playlist", "find the duplicates") run against a fixture library through the panel's agent, with checks on the result. They run on demand or nightly with the API key secret, and catch a renamed field or vague description before users do. Each run costs a little money.
 
 ## Suggested order
+
+Steps 1, 2 and 4 are built.
 
 1. **Foundations** (decided: these come first; done): the app owns the library and serves commands on a socket (I12), library undo (I11) with backups for every agent change (AI01), change sets (AI03), tag writing (L07). No HTTP client: TuneOx stays offline (decision 6).
 2. **The artwork job** (checklist AI02), end to end, once the foundations are in.
