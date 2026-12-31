@@ -445,7 +445,7 @@ pub(crate) mod tests {
 
     use crate::{Context, run_json};
 
-    /// One second of 16-bit mono silence. (No tags: symphonia drops WAV INFO tags.)
+    /// One second of 16-bit mono silence. No tags.
     pub(crate) fn write_wav(path: &Path) {
         let rate = 44_100u32;
         let data = vec![0u8; rate as usize * 2];
@@ -502,6 +502,36 @@ pub(crate) mod tests {
         let path = dir.path().join("a.mp3");
         write_mp3(&path, &[(b"TDRC", "1987-05-01")]);
         assert_eq!(tuneox_audio::read_tags(&path).unwrap().year, Some(1987));
+    }
+
+    #[test]
+    fn a_wav_s_info_tags_are_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("spotiget.com_Someone_Song.wav");
+        write_wav(&path);
+        // As ffmpeg writes them: a LIST INFO chunk of NUL-terminated strings.
+        let mut info = b"INFO".to_vec();
+        for (id, text) in [(b"IART", "Someone"), (b"INAM", "A Song"), (b"ICRD", "2016")] {
+            let mut text = format!("{text}\0").into_bytes();
+            info.extend(id);
+            info.extend((text.len() as u32).to_le_bytes());
+            text.resize(text.len().next_multiple_of(2), 0);
+            info.extend(text);
+        }
+        let mut wav = std::fs::read(&path).unwrap();
+        let mut list = b"LIST".to_vec();
+        list.extend((info.len() as u32).to_le_bytes());
+        list.extend(info);
+        wav.splice(36..36, list); // Between "fmt " and "data".
+        let size = (wav.len() as u32 - 8).to_le_bytes();
+        wav[4..8].copy_from_slice(&size);
+        std::fs::write(&path, wav).unwrap();
+
+        let tags = tuneox_audio::read_tags(&path).unwrap();
+        assert_eq!(tags.title, "A Song");
+        assert_eq!(tags.artist.as_deref(), Some("Someone"));
+        assert_eq!(tags.year, Some(2016));
+        assert!((tags.duration_secs.unwrap() - 1.0).abs() < 0.01);
     }
 
     #[test]

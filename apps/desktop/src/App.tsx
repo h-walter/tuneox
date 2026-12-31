@@ -561,6 +561,8 @@ export default function App() {
       }),
     [attempt],
   );
+  /** The last stick edit gave tracks on it their missing analysis. */
+  const stickFilledIn = useRef(false);
   /** A stick edit, undone by putting the stick's previous export.pdb back. */
   const stickStep = <T,>(path: string, label: string | ((r: T) => string), edit: Promise<T>) =>
     // Wrapped: some edits answer with nothing, which isn't a failure.
@@ -641,6 +643,8 @@ export default function App() {
       const n = (k: number) => `${k} ${k === 1 ? "track" : "tracks"}`;
       const parts = [r.added ? `Added ${n(r.added)} to ${stick}` : `Nothing new for ${stick}`];
       if (r.already_there) parts.push(`${n(r.already_there)} already on it`);
+      if (r.filled_in) stickFilledIn.current = true;
+      if (r.filled_in) parts.push(`filled in the missing waveform, BPM or key of ${n(r.filled_in)}`);
       if (r.missing.length) parts.push(`${r.missing.length} missing their audio file`);
       if (r.added) pushStickUndo(parts.join(" · ") + note, () => api.undoDeviceEdit(path));
       else toast(parts.join(" · ") + note);
@@ -831,6 +835,14 @@ export default function App() {
         histories: library.histories.map((h) => ({ ...h, track_ids: h.track_ids.flatMap((id) => toLibrary.get(id) ?? []) })),
       };
       rememberStickTracks(ids);
+      if (stickFilledIn.current) {
+        // Their empty waveforms are cached.
+        stickFilledIn.current = false;
+        for (const id of ids) {
+          forgetThumbnail(id);
+          trackData.forget(id);
+        }
+      }
       if (current) setUsb({ path: devicePath, library: mapped, stickIds: new Map(library.tracks.map((t, i) => [ids[i], t.id])) });
     })().catch((e) => current && setError(`Couldn't read the USB stick: ${e}`));
     return () => {
