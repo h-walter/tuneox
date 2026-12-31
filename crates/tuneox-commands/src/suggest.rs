@@ -199,7 +199,7 @@ const HOT_CUES: u8 = 8;
 
 impl Command for GenerateCues {
     const NAME: &'static str = "generate_cues";
-    const DESCRIPTION: &'static str = "Generates cues for a track, rule-based and local, only on 2-bar lines from the first downbeat, or from the second where the bass shows the phrases start there (mostly the 4- and 8-bar ones): Intro at the first downbeat with sound, Drop and Break where the bass of the 4 bars after differs (in power) from the 4 bars before (by 3 dB, or 1.5 dB where a phrase starts, from rekordbox's phrase analysis or set_phrases), Outro at the outro phrase, and Vocal where the vocals come in after 8 bars without (from get_vocal_regions; pieces less than a bar apart joined; merged into a cue within 2 bars). A Break 4 bars or less before a Drop is left out, and nothing goes in the last 4 bars. Needs a beat grid. `apply` saves them, named after the suggestion, on the free hot cue pads A–H in time order (a Vocal on its own always as a memory cue) and then as memory cues, replacing cues it generated before (by name) and skipping places within 2 bars of other cues.";
+    const DESCRIPTION: &'static str = "Generates cues for a track, rule-based and local, only on 2-bar lines from the first downbeat, or from the second where the bass shows the phrases start there (mostly the 4- and 8-bar ones): Intro at the first downbeat with sound, Drop and Break where the bass of the 4 bars after differs (in power) from the 4 bars before (by 3 dB, or 1.5 dB where a phrase starts, from rekordbox's phrase analysis or set_phrases) and one side is within 6 dB of the track's full bass, Outro at the outro phrase, and Vocal where the vocals come in after 8 bars without (from get_vocal_regions; pieces less than a bar apart joined; merged into a cue within 2 bars). A Break 4 bars or less before a Drop is left out, and nothing goes in the last 4 bars. Needs a beat grid. `apply` saves them, named after the suggestion, on the free hot cue pads A–H in time order (a Vocal on its own always as a memory cue) and then as memory cues, replacing cues it generated before (by name) and skipping places within 2 bars of other cues.";
     const EFFECT: Effect = Effect::Edit;
     type Input = GenerateCuesInput;
     type Output = GenerateCuesOutput;
@@ -327,12 +327,21 @@ pub(crate) fn generate_cues(
         },
     }];
     let mut last_line = 0;
+    // A drop comes up to the track's full bass and a break leaves it: a step
+    // between two quiet parts is neither.
+    let mut sorted = levels.clone();
+    sorted.sort_by(f32::total_cmp);
+    let full = sorted[sorted.len() * 9 / 10];
+    let near_full = |i: usize| {
+        let after = mean(&levels[i..(i + 2).min(levels.len())]);
+        after.max(after - change[i]) >= full - 6.0
+    };
     // ponytail: fixed dB steps on the bass; a learned model (rekordbox's)
     // also hears builds and melody changes.
     for i in 1..levels.len() {
         let enough = if phrase_near(i) { 1.5 } else { 3.0 };
         let peak = score(i) > score(i - 1) && score(i) >= score(i + 1);
-        if change[i].abs() < enough || !peak {
+        if change[i].abs() < enough || !peak || !near_full(i) {
             continue;
         }
         // Off the 4-bar lines, the 4-bar line next to it takes the cue
