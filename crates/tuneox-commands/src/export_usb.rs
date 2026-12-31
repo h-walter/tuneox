@@ -1391,7 +1391,7 @@ pub(crate) mod tests {
         let total = ext.len() as u32;
         ext[8..12].copy_from_slice(&total.to_be_bytes());
         std::fs::write(anlz.join("ANLZ0000.EXT"), ext).unwrap();
-        for (name, body) in [("a.mp3", "aaaa"), ("b:c.mp3", "bbbbbb")] {
+        for (name, body) in [("a.mp3", "aaaa".repeat(4)), ("b:c.mp3", "bbbbbb".repeat(4))] {
             std::fs::write(music.join(name), body).unwrap();
         }
         let import = lib.import("rekordbox", "db").unwrap();
@@ -1494,7 +1494,10 @@ pub(crate) mod tests {
         assert_eq!(names, [("Gigs", 0), ("Friday", 2), ("Saturday", 1)]);
         let a = &lib.tracks[0];
         assert_eq!(a.path, "/Contents/Art_ist/UnknownAlbum/a.mp3");
-        assert_eq!(std::fs::read(on_stick(&stick, &a.path)).unwrap(), b"aaaa");
+        assert_eq!(
+            std::fs::read(on_stick(&stick, &a.path)).unwrap(),
+            "aaaa".repeat(4).as_bytes()
+        );
         assert_eq!(lib.tracks[1].path, "/Contents/Two/UnknownAlbum/b_c.mp3");
         let dat = AnlzFile::parse(
             std::fs::read(on_stick(&stick, a.analysis_path.as_ref().unwrap())).unwrap(),
@@ -1822,7 +1825,7 @@ pub(crate) mod tests {
         let m = stick_manifest::read(&stick).unwrap();
         let a = "/Contents/Art_ist/UnknownAlbum/a.mp3";
         assert!(!m.stick_id.is_empty());
-        assert_eq!(m.files[a].size, 4);
+        assert_eq!(m.files[a].size, 16);
         assert!(m.files.keys().any(|f| f.ends_with("ANLZ0000.DAT")));
         assert!(
             m.files
@@ -2250,7 +2253,7 @@ pub(crate) mod tests {
         let mut ctx = setup(&music);
         let out = export(&mut ctx, &stick, true).unwrap();
         assert_eq!((out.tracks, out.playlists, out.missing.len()), (2, 2, 1));
-        assert_eq!((out.audio_to_copy, out.bytes_to_copy), (2, 10));
+        assert_eq!((out.audio_to_copy, out.bytes_to_copy), (2, 40));
         assert!(is_empty(&stick));
 
         // After a real export, a dry run has nothing left to copy.

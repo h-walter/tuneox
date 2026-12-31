@@ -545,15 +545,18 @@ impl Command for AddToDevicePlaylist {
                     out.missing.push(track.info.path.clone());
                     continue;
                 }
-                // Already on the stick: same place it would be copied to, same size.
+                // Already on the stick: the same file name and audio, best where
+                // it would be copied to, but its folder keeps the artist and
+                // album it had then.
                 let natural = stick_path(&track, &mut HashSet::new());
-                let size = std::fs::metadata(source)?.len();
-                if let Some(t) = lib.tracks.iter().find(|t| {
-                    t.path == natural
-                        && std::fs::metadata(on_stick(root, &t.path)).is_ok_and(|m| m.len() == size)
-                }) {
+                let name = |p: &str| p.rsplit('/').next().map(str::to_lowercase);
+                let there = lib.tracks.iter().filter(|t| {
+                    name(&t.path) == name(&natural)
+                        && crate::stick_manifest::same_audio(source, &on_stick(root, &t.path))
+                });
+                if let Some(t) = there.max_by_key(|t| t.path == natural) {
                     ids.push(t.id);
-                    present.push((*id, natural));
+                    present.push((*id, t.path.clone()));
                     continue;
                 }
                 let dest = stick_path(&track, &mut used);
@@ -988,6 +991,46 @@ mod tests {
             let t = one.tracks.iter().find(|t| t.title == "dropped").unwrap();
             assert_eq!(t.bpm, there.bpm);
         }
+    }
+
+    /// Its folder on the stick is named after the artist and album it had.
+    #[test]
+    fn a_track_renamed_since_isnt_copied_to_the_stick_again() {
+        use crate::analysis::tests::{groove, write_signal};
+        use serde_json::json;
+        let tmp = tempfile::tempdir().unwrap();
+        let stick = tmp.path().join("STICK");
+        std::fs::create_dir_all(&stick).unwrap();
+        let (file, other) = (tmp.path().join("a.wav"), tmp.path().join("b/a.wav"));
+        std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+        write_signal(&file, 4.0, groove(124.0));
+        write_signal(&other, 4.0, groove(140.0));
+        let mut ctx = Context::new(tuneox_library::Library::open_in_memory().unwrap(), None);
+        crate::run_json(&mut ctx, "add_files", json!({ "paths": [file] })).unwrap();
+        let export = json!({ "path": stick, "all_tracks": true });
+        crate::run_json(&mut ctx, "export_usb", export).unwrap();
+        let edit = tuneox_library::TrackEdit {
+            artist: Some(Some("Someone".into())),
+            ..Default::default()
+        };
+        ctx.library.update_tracks(&[1], &edit).unwrap();
+        crate::run_json(&mut ctx, "add_files", json!({ "paths": [other] })).unwrap();
+        let read = || pdb::read(stick.join("PIONEER/rekordbox/export.pdb")).unwrap();
+        let all = read().playlists[0].id;
+        let mut drop = |id: i64| {
+            let input = json!({ "path": stick, "id": all, "track_ids": [id] });
+            crate::run_json(&mut ctx, "add_to_device_playlist", input).unwrap()
+        };
+        let out = drop(1);
+        assert_eq!(
+            (&out["already_there"], &out["audio_copied"]),
+            (&json!(1), &json!(0)),
+            "{out}"
+        );
+        assert_eq!(read().tracks.len(), 1);
+        // Another song with the same file name is still added.
+        assert_eq!(drop(2)["audio_copied"], 1);
+        assert_eq!(read().tracks.len(), 2);
     }
 
     /// Without the app (the CLI), the export analyses by itself: not as part
